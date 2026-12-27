@@ -71,9 +71,44 @@ public final class PotionStrategyTest {
         assert BURST.bonus(drink(energy),160,false)>BURST.bonus(energy,160,false);
     }
 
+    private static void pilots() {
+        State root=duel(Potion.BLESSING_OF_THE_FORGE,0);
+        root.price[0]=14;
+        root.hand.add(root.create("AscendersBane",false));
+        root.hand.add(root.create("Strike_G",true));
+        assert preferred(root,0)==-1;
+        root.hand.add(root.create("Neutralize",false));
+        root.hand.add(root.create("Defend_G",false));
+        assert preferred(root,0)==0;
+        State s=drink(root);
+        assert preference(root,s,0)==32*14 && s.potionPrice==14;
+        s.potions[0]=Potion.STEROID_POTION.id;
+        s.potency[0]=5;
+        s.price[0]=9;
+        State again=drink(s);
+        assert preference(root,again,0)==32*14 && again.potionPrice==23;
+        assert preferred(again,0)==-1;
+        root.policy[0]=-1;
+        assert preferred(root,0)==-1;
+        root.policy[0]=1;
+        assert preferred(root,0)==-1;
+        State temp=duel(Potion.STEROID_POTION,0);
+        assert preferred(temp,sustained(temp))==-1;
+        State permanent=duel(Potion.STRENGTH_POTION,0);
+        assert preferred(permanent,sustained(permanent))==0;
+        State block=duel(Potion.BLOCK_POTION,0);
+        block.player.block=7;
+        assert covered(block,drink(block),19,19)==12;
+        assert covered(block,drink(block),15,19)==8;
+        assert covered(block,drink(block),7,19)==0;
+        block.player.block=0;
+        block.counter("Orichalcum",-1);
+        assert covered(block,drink(block),20,12)==6;
+    }
+
     public static void main(String[] args) {
         if(!PotionStrategyTest.class.desiredAssertionStatus()) throw new AssertionError("Enable -ea");
-        reserve(); scaling(); burst();
+        reserve(); scaling(); burst(); pilots();
         System.out.println("PotionStrategyTest OK");
     }
 }

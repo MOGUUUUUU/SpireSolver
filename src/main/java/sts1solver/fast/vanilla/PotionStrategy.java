@@ -11,6 +11,48 @@ import sts1solver.fast.vanilla.ItemIndex.Potion;
 enum PotionStrategy {
     SAVE, GROWTH, BURST;
 
+    // Choose one SMART slot for a short independent ranking. A large hand of
+    // upgradeable cards competes with persistent buffs. The chosen bottle
+    // remains legal at any step, including after drawing more cards.
+    static int preferred(State root,int sustained) {
+        int best=-1,priority=0;
+        for(int i=0;i<root.potions.length;i++) {
+            if(root.policy[i]!=0 || (root.used&(1<<i))!=0) continue;
+            Potion p=ItemIndex.potion(root.potions[i]);
+            if(p==null) continue;
+            int value=0;
+            if(p==Potion.BLESSING_OF_THE_FORGE) {
+                for(int j=0;j<root.hand.n;j++) {
+                    Face f=root.card(root.hand.a[j]);
+                    if(CardIndex.canUpgrade(f)) value+=f.starterStrike || f.starterDefend?1:2;
+                }
+                if(value<3) continue;
+            } else if((sustained&(1<<i))!=0) {
+                if(p==Potion.FOCUS_POTION && root.orbSlots==0) continue;
+                if(p==Potion.REGEN_POTION && root.player.hp==root.player.maxHp) continue;
+                value=5;
+            }
+            if(value>priority) { priority=value; best=i; }
+        }
+        return best;
+    }
+
+    // Neutralize the initial price in this beam only. A refill in the
+    // same slot never earns another credit. The actual state keeps its
+    // full price for comparison, replay and resume.
+    static long preference(State root,State s,int slot) {
+        return (s.used&(1<<slot))==0?-130L:32L*root.price[slot];
+    }
+
+    // Only value the new block that could absorb incoming damage. In
+    // particular, drinking at zero block can turn off Orichalcum.
+    static int covered(State before,State after,int threat,int block) {
+        int old=before.player.block;
+        if(old==0 && before.relic("Orichalcum")) old=6;
+        int extra=Math.max(0,after.player.block-old);
+        return Math.max(0,Math.min(threat,block)-Math.max(0,block-extra));
+    }
+
     // In a separate pass explore sustained buffs without spending the
     // rest of the belt. This is a preference for initial slot choices,
     // never a restriction on using generated bottles or required slots.

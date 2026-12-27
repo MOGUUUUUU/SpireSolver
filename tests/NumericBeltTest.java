@@ -39,6 +39,14 @@ public final class NumericBeltTest {
         return plan;
     }
     public static void main(String[] args) {
+        // A second bottle activates multi-slot ranking. Completion must
+        // still break a tie in favour of keeping both bottles.
+        NumericBelt keep=new NumericBelt();
+        keep.add(0,STRENGTH,2,11,false);
+        keep.add(1,BLOCK,12,11,false);
+        HandOrderPlanner.Plan preserved=solve(keep,24,1);
+        assert preserved.loss==11 && preserved.slots==0;
+        assert java.util.Arrays.equals(preserved.moves,solve(keep,24,128).moves);
         for(int price:new int[]{0,10,11,12}) {
             NumericBelt belt=new NumericBelt();
             belt.add(2,EXPLOSIVE,10,price,false);

@@ -184,7 +184,9 @@ public final class BattlePlanner {
     private enum Mode { NORMAL, SETUP, RESCUE, GOLD, SHORTEN, PROTECT, GROWTH, SAVE, BURST, FOCUS_FIRE,
         ENCOUNTER, SYNERGY, DRAW_ORDER }
     private static final Mode[] EXPLORE={Mode.GROWTH,Mode.SAVE,Mode.PROTECT,Mode.BURST};
-    private final int sustained;
+    private final int sustained,preferred;
+    private boolean savedEarly,focusedEarly;
+    private int potionWork;
     private final EncounterStrategy encounter;
     private int tacticalPasses,orderWork;
     private boolean orderExplored;
@@ -235,6 +237,9 @@ public final class BattlePlanner {
         alreadyRecovered=thieves && canCollect?recovered(root):0;
         longFight=pool>=150;
         sustained=PotionStrategy.sustained(root);
+        // Long encounters already get two early stat-scaling passes.
+        // They do not account for the persistent card upgrades from Forge.
+        preferred=root.required==0?PotionStrategy.preferred(root,longFight?0:sustained):-1;
         encounter=new EncounterStrategy(root);
         begin();
     }
@@ -246,6 +251,7 @@ public final class BattlePlanner {
     public int pass() { return passes; }
     public int tacticalPasses() { return tacticalPasses; }
     public int orderWork() { return orderWork; }
+    public int potionWork() { return potionWork; }
     public int depth() { return trial==null?regular.round:trial.round; }
     public String failure() { return firstFailure; }
     public Result best() { return best; }
@@ -273,7 +279,9 @@ public final class BattlePlanner {
         if(longFight && pass==1 && scalingPasses<2) {
             scalingPasses++;
             regular=new Beam(Mode.SETUP,pass,28);
-        } else if(pass==1 && best==null && !rescued) {
+        } else if(pass==1 && !primaryWin && !rescued) {
+            // A victory found only by a potion trial should not suppress
+            // the rescue pass that the ordinary beams would have needed.
             rescued=true;
             regular=new Beam(Mode.RESCUE,pass,48);
         } else if(pass==2 && !goldExplored && (canEarn || thieves)) {
@@ -298,6 +306,7 @@ public final class BattlePlanner {
         final DrawOrder drawOrder;
         final int pass,width,start=generated;
         final Result incumbent=best;
+        boolean early;
         final ArrayList<Move> moves=new ArrayList<>();
         Frontier layer,next,ends;
         int index,action,depth,round,answers;
@@ -323,7 +332,7 @@ public final class BattlePlanner {
         }
         // The integer heuristic only orders incomplete positions. Every win,
         // even a very expensive one, is ranked by the exact session objective.
-        private long rank(boolean boundary) {
+        private long rank(boolean boundary,State before,Move move) {
             State s=scratch;
             Unit p=s.player;
             int left=0,threat=0,live=0,debuff=0,defense=0;
@@ -419,7 +428,12 @@ public final class BattlePlanner {
                 case SYNERGY: return score+encounter.deckBonus(s);
                 // One fewer attacker is often worth taking a hit now.
                 case FOCUS_FIRE: return score+80L*p.hp-256L*live;
-                case PROTECT: return score+80L*p.hp;
+                case PROTECT:
+                    if(early) score+=PotionStrategy.preference(root,s,preferred);
+                    else if(!boundary && move.kind==Move.DRINK &&
+                            ItemIndex.potion(before.potions[move.slot])==ItemIndex.Potion.BLOCK_POTION)
+                        score+=32L*PotionStrategy.covered(before,s,threat,block);
+                    return score+80L*p.hp;
                 case SAVE: return score+PotionStrategy.SAVE.bonus(s,left,boundary);
                 case GROWTH: return score+PotionStrategy.GROWTH.bonus(s,left,boundary)
                         +PotionStrategy.reserve(s,sustained);
@@ -443,6 +457,7 @@ public final class BattlePlanner {
                 } else for(int i=0;i<s.enemies.length;i++)
                     if(c.canPlay(slot,i)) moves.add(action(PLAYS,slot,i));
             }
+            if(early && mode==Mode.SAVE) return;
             for(int slot=0;slot<s.potions.length;slot++) {
                 if(s.potions[slot]==null || s.policy[slot]<0) continue;
                 if(!ItemRules.targeted(s.potions[slot])) {
@@ -475,6 +490,7 @@ public final class BattlePlanner {
             if(moves.isEmpty()) enumerate(parent);
             Move base=moves.get(action);
             generated++;
+            if(early) potionWork++;
             if(rescue) rescueWork++;
             if(goldPass) goldWork++;
             scratch.copyFrom(parent.state);
@@ -488,7 +504,7 @@ public final class BattlePlanner {
                         best=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
                 } else if(!scratch.ended && !scratch.lost()) {
                     boolean boundary=scratch.turn!=parent.state.turn;
-                    (boundary?ends:next).offer(scratch,parent.path,base,ranks,rank(boundary));
+                    (boundary?ends:next).offer(scratch,parent.path,base,ranks,rank(boundary,parent.state,base));
                 }
             } catch(Combat.Invalid | CombatRng.Unavailable invalidBranch) {
                 if(invalid++==0) firstFailure=invalidBranch.getMessage();
@@ -549,6 +565,7 @@ public final class BattlePlanner {
                 continue;
             }
             Mode mode=EXPLORE[strategy++];
+            if(tier==1 && (mode==Mode.SAVE && savedEarly || mode==Mode.PROTECT && focusedEarly)) continue;
             if(mode==Mode.GROWTH && sustained==0) continue;
             trial=new Beam(mode,tier,WIDTH[tier]);
             return true;
@@ -609,12 +626,33 @@ public final class BattlePlanner {
         return true;
     }
 
+    // Move the existing width-32 SAVE and PROTECT trials ahead of wide
+    // hand permutations. Both share the usual counter, deadline and best.
+    // Never change potion policy or the actual price of a winning path.
+    private boolean startPotionTrial() {
+        if(preferred<0 || pass!=1 || regular.mode!=Mode.NORMAL || requested ||
+                best!=null && lowCost()) return false;
+        if(!savedEarly) {
+            savedEarly=true;
+            trial=new Beam(Mode.SAVE,1,WIDTH[1]);
+        } else if(!focusedEarly) {
+            focusedEarly=true;
+            trial=new Beam(Mode.PROTECT,1,WIDTH[1]);
+        } else return false;
+        trial.early=true;
+        return true;
+    }
+
     private boolean standardStep() {
         if(trial!=null) {
             trial.advanceOne();
             // Limit each *additional* pass so that a large choice tree
             // cannot take all the time intended for the other preferences.
             if(!trial.passDone && generated-trial.start<trial.width*1200) return false;
+            if(trial.early) {
+                trial=null;
+                return false;
+            }
             if(best!=trial.incumbent) improved=trial.mode;
             trial=null;
             if(best!=null && lowCost()) { explored=true; return true; }
@@ -623,7 +661,10 @@ public final class BattlePlanner {
             // abandon the wider regular passes.
             if(best!=null && !critical() && (!costly() || pass>=5)) return true;
         }
-        if(regular.passDone) begin();
+        if(regular.passDone) {
+            if(startPotionTrial()) return false;
+            begin();
+        }
         regular.advanceOne();
         if(regular.goldPass && goldWork>=GOLD_LIMIT && !regular.passDone)
             regular.truncated=regular.passDone=true;

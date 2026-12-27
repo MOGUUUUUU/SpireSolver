@@ -170,6 +170,7 @@ final class NativeTactics {
     private String plannerCounts() {
         return vanilla==null?finalPlannerCounts:" vanillaPass="+vanilla.pass()+" encounterPasses="+vanilla.tacticalPasses()
                 +" orderCandidates="+vanilla.orderWork()
+                +" potionCandidates="+vanilla.potionWork()
                 +" invalid="+vanilla.invalid()
                 +" deferred="+vanilla.deferred();
     }

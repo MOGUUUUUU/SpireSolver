@@ -104,6 +104,25 @@ public final class HandOrderPlanner {
                     (s.playerVulnerable()>0?3:2)*(s.stance==WRATH?2:1)/8;
         }
         int damage=Math.max(0,incoming-s.block);
+        if(kernel.belt!=null && Integer.bitCount(kernel.belt.slots())>1) {
+            if(in.orichalcum && s.block==0) damage=Math.max(0,damage-6);
+            // Multiple drink orders compete with the first few attacks in
+            // the bounded queue. Credit recurring stats for up to four
+            // turns and let damage dealt compete with already sunk HP.
+            // Keep temporary stats out of this credit. Only improves()
+            // compares completed routes, using the full configured price.
+            int turns=Math.min(4,(hp+15)/16);
+            int growth=0;
+            for(int mask=s.usedSlots();mask!=0;mask&=mask-1) {
+                int slot=Integer.numberOfTrailingZeros(mask);
+                NumericBelt.Kind kind=kernel.belt.kind(slot);
+                if(kind==NumericBelt.Kind.STRENGTH || kind==NumericBelt.Kind.DEXTERITY ||
+                        kind==NumericBelt.Kind.FOCUS && in.slots>0)
+                    growth+=Math.min(kernel.belt.price(1<<slot),turns*kernel.belt.potency(slot));
+            }
+            return hp*24+(s.loss+price(s)-growth)*16+damage*12+
+                    s.round*8-Math.min(5,s.energy)*6-s.n;
+        }
         return hp*12+(s.loss+price(s))*40+damage*7+
                 s.round*8-Math.min(5,s.energy)*6-s.n;
     }
