@@ -357,6 +357,22 @@ public final class OptionalPotionTest {
                     && fire.potions==(use?1:0) && fire.round==(use?0:1),"fire price "+price);
         }
 
+        // At 80/80 a nine point hit costs only three HP after Burning Blood.
+        in.victoryHeal=6; in.maxHp=80;
+        for(int price:new int[]{2,3,4}) {
+            in.potionExpectedHp=price;
+            Route fire=TurnPlanner.solve(in,1000000,Long.MAX_VALUE);
+            require(fire.settled && fire.moves!=null && fire.potions==(price<3?1:0),
+                    "capped victory healing and potion price "+price);
+        }
+        in.hp=70;
+        Route wounded=TurnPlanner.solve(in,1000000,Long.MAX_VALUE);
+        require(wounded.potions==1,"both routes receive the full heal when wounded");
+        in=duel(12,12,0,pile(HIT),pile(HIT),6);
+        in.victoryHeal=6; in.maxHp=80;
+        Route cappedHeal=Job.belt(in,1000000,1000000000L).advance(Long.MAX_VALUE);
+        require(cappedHeal!=null && cappedHeal.moves!=null && cappedHeal.loss==6 && cappedHeal.potions==0,
+                "keep a free bottle if the heal already reaches max HP");
         trial="belt limits";
         in=duel(8,0,2,pile(HIT),pile(HIT),0);
         in.frames[1]=null;

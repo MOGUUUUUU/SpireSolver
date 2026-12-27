@@ -344,7 +344,7 @@ public final class PhasePlanner extends PhaseKernel {
         return result;
     }
     private boolean better(int loss,int used,int round) {
-        return TurnPlanner.prefer(in.potionExpectedHp,loss,in.forced?1:used,round,bestLoss,bestUsed,bestRound);
+        return in.preferWin(in.potionExpectedHp,loss,in.forced?1:used,round,bestLoss,bestUsed,bestRound);
     }
     private static int remaining(Position s) {
         int sum=0;

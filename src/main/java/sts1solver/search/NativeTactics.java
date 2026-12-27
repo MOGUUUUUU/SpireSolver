@@ -155,7 +155,7 @@ final class NativeTactics {
         PhasePlanner.Proposal prior=phasePlan!=null?phasePlan:incumbent;
         Estimate active=phaseSearch==null?null:phaseSearch.estimate();
         if(prior==null || !prior.win) return active;
-        if(active!=null && TurnPlanner.prefer(in.potionExpectedHp,active.loss,active.potions,active.round,
+        if(active!=null && in.preferWin(in.potionExpectedHp,active.loss,active.potions,active.round,
                 prior.loss,prior.used,prior.round)) return active;
         return new Estimate(prior.loss,prior.used,prior.round);
     }
@@ -337,9 +337,8 @@ final class NativeTactics {
         // flight. An empty hand still has END and possibly a potion.
         if(turn<1 || !p.limbo.isEmpty() || p.hand.size()>10
                 || p.hand.size()+p.drawPile.size()+p.discardPile.size()>32) return false;
-        // Burning Blood can grant HP outside the combat objective. Never
-        // credit that heal here. Both verifiers require exact pre-reward HP
-        // from the terminal native step, including when starting wounded.
+        in.maxHp=p.maxHealth;
+        in.victoryHeal=check.afterVictory;
         check.stage="relics";
         for(AbstractRelic r:p.relics) {
             if(r.getClass()==com.megacrit.cardcrawl.relics.Orichalcum.class) {
@@ -705,20 +704,20 @@ final class NativeTactics {
         if(pass==PhasePass.ACID) phaseSearch.focusAcid();
         if(pass==PhasePass.SPLIT_SETUP || pass==PhasePass.QUIET_PAIR) phaseSearch.prepareSplit();
     }
-    private static boolean preferred(PhasePlanner.Proposal a,PhasePlanner.Proposal b,int price) {
+    private static boolean preferred(PhasePlanner.Proposal a,PhasePlanner.Proposal b,Input input) {
         if(a.moves==null) return false;
         if(b==null || a.win!=b.win) return b==null || a.win;
         if(!a.win) return a.remaining<b.remaining;
-        return TurnPlanner.prefer(price,a.loss,a.used,a.round,b.loss,b.used,b.round);
+        return input.preferWin(input.potionExpectedHp,a.loss,a.used,a.round,b.loss,b.used,b.round);
     }
     // Each completed pass owns its proposal. Only strict improvements
     // displace the incumbent, so the most recent displaced win ranks first.
     // Reuse its existing checkpoints without retaining the old search.
     static final class PhaseBackups {
         private final ArrayDeque<PhasePlanner.Proposal> wins=new ArrayDeque<>(2);
-        private final int price;
+        private final Input input=new Input();
         PhaseBackups() { this(0); }
-        PhaseBackups(int price) { this.price=price; }
+        PhaseBackups(int price) { input.potionExpectedHp=price; }
         private static boolean complete(PhasePlanner.Proposal p) {
             if(p==null || !p.win || p.moves==null || p.moves.length==0 ||
                     p.checkpoints==null || p.checkpoints.length!=p.moves.length) return false;
@@ -726,7 +725,7 @@ final class NativeTactics {
             return true;
         }
         void displaced(PhasePlanner.Proposal prior,PhasePlanner.Proposal winner) {
-            if(!complete(prior) || !complete(winner) || !preferred(winner,prior,price)) return;
+            if(!complete(prior) || !complete(winner) || !preferred(winner,prior,input)) return;
             wins.removeIf(p->Arrays.equals(p.moves,winner.moves) || Arrays.equals(p.moves,prior.moves));
             if(Arrays.equals(prior.moves,winner.moves)) return;
             if(wins.size()==2) wins.removeLast();
@@ -752,7 +751,7 @@ final class NativeTactics {
             // first-pass line with an actual win.
             boolean winOnly=phasePass==PhasePass.DIVERSITY || phasePass==PhasePass.ACID
                     || phasePass==PhasePass.SPLIT_SETUP || phasePass==PhasePass.QUIET_PAIR;
-            if((!winOnly || proposed.win) && preferred(proposed,incumbent,in.potionExpectedHp)) {
+            if((!winOnly || proposed.win) && preferred(proposed,incumbent,in)) {
                 phaseSearch.fillCheckpoints();
 
                 incumbent=proposed;
@@ -1408,7 +1407,8 @@ final class NativeTactics {
             if(!ready) return null;
         }
         Estimate win=candidate();
-        if(win==null || retained!=null && win.order.compare(win.loss,
+        if(win==null || retained!=null && win.order.compare(
+                vanilla!=null?vanilla.best().victoryLoss:finish!=null?finish.victoryLoss():in.victoryLoss(win.loss),
                 potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,
                 Solver.netValueOf(retained),retained.potionHpSpent,
                 retained.potionsUsed,retained.goldDelta,retained.predictedTurns)>=0) {

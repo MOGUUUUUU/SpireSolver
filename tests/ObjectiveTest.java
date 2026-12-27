@@ -51,7 +51,15 @@ public final class ObjectiveTest {
                 "Keep more gold during refinement");
         check(sts1solver.ui.RouteMetrics.replay(thief).improves(sts1solver.ui.RouteMetrics.replay(gold)),
                 "The panel uses the verified order");
-        zero.postHeal = 20;
+        Solver.Result bone = line(true, false, 19, 2, false);
+        bone.postHeal=18;
+        zero.postHeal=6;
+        check(Solver.betterForTest(bone,zero) && Solver.netValueOf(bone)==-7,
+                "A half-health trigger can finish above a no-damage route");
+        check(sts1solver.ui.RouteMetrics.replay(bone).improves(sts1solver.ui.RouteMetrics.replay(zero)),
+                "The preview and the solver agree about victory healing");
+        check(bone.endHp()==19 && Solver.netValueOf(zero)==-6,"Replay HP stays pre-reward");
+        zero.postHeal=0;
         check(!escape.win && !escape.completeVictory, "No escape may count as a victory");
         check(heal.potionHpSpent == 9 && Solver.bestOf(new Solver.Result[]{escape, zero, heal}) == zero,
                 "A one-HP gain does not justify a standard bottle");
@@ -60,7 +68,7 @@ public final class ObjectiveTest {
         check(Solver.bestOf(new Solver.Result[]{tie, zero}) == zero,
                 "Keep a bottle when healing equals the expectation");
         check(Solver.bestOf(new Solver.Result[]{escape, zero, drink}) == drink,
-                "Ignore post-combat HP, count in-combat healing above the expectation");
+                "Count in-combat healing above the expectation");
         check(CombatObjective.compare(true, false, 0, 14, 2, 1, true, false, 5, 9, 1, 2) > 0,
                 "Two drinks saving exactly the extra cost lose to one drink");
         check(CombatObjective.compare(true, false, 0, 14, 2, 1, true, false, 6, 9, 1, 2) < 0,
@@ -76,7 +84,7 @@ public final class ObjectiveTest {
         heal.planVerified = false;
         check(Solver.betterForTest(zero, heal), "Reject incomplete replays");
         check(!zero.provenOptimal && !PlanText.headline(zero).contains("已证明"), "No false proof");
-        check(Solver.netHpLossForTest(4, 8, 10, 7) == 4, "No strategic credits");
+        check(Solver.netHpLossForTest(4, 8, 2, 7) == 2, "Only actual victory healing reduces HP loss");
         System.out.println("ObjectiveTest OK");
     }
 }

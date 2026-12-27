@@ -229,9 +229,8 @@ final class ContinuationBound {
                     if(planning) check.missing="遗物 "+r.relicId;
                     return UNKNOWN;
                 }
-                // The replay score uses HP on the last combat step. Only
-                // vanilla Burning Blood is known to pay out after that step.
-                // Keep its conservative ceiling for the native beam.
+                // The compact planner needs the uncapped heal: the final
+                // missing HP depends on the route, not the opening board.
                 if (planning && BLOOD.equals(r.getClass().getName()))
                     check.afterVictory=next.healAllowance-out.healAllowance;
                 out=next;

@@ -144,6 +144,25 @@ public final class VanillaBattleTest {
         }
         return planner;
     }
+    private static void victoryHealth() {
+        // Self Repair before lethal wins the HP comparison, even though combat HP is identical.
+        State s=room(6,"Strike_B","Self Repair");
+        s.player.hp=30;
+        BattlePlanner.Result win=solve(s).best();
+        assert win.hp==30 && win.victoryLoss==-7 && win.moves.size()==2;
+        // Deliberately taking six beats a lethal Strike now when it triggers Meat.
+        s=room(6,"Strike_R");
+        s.player.hp=46;
+        s.counter("Meat on the Bone",-1);
+        s.counter("Burning Blood",-1);
+        s.draw.add(s.create("Strike_R",false));
+        win=solve(s).best();
+        assert win.hp==40 && win.victoryLoss==-12 : win.hp+" "+win.victoryLoss;
+        s.counter("Mark of the Bloom",-1);
+        win=solve(s).best();
+        assert win.hp==46 && win.victoryLoss==0;
+    }
+
     private static Unit fleeing(int kind,int stolen) {
         Unit m=new Unit(6);
         m.enemy=new int[]{kind,10,12};
@@ -317,7 +336,7 @@ public final class VanillaBattleTest {
         assert s.discard.a[0]==serial && s.card(serial).turnCost==0;
     }
     public static void main(String[] args) {
-        isolation(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold();
+        isolation(); victoryHealth(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold();
         System.out.println("VanillaBattleTest passed");
     }
 }

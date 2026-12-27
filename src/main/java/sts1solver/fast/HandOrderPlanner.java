@@ -80,10 +80,8 @@ public final class HandOrderPlanner {
     }
     private boolean improves(State n) {
         if(win==null) return true;
-        int cost=n.loss+price(n), previous=win.loss+price(win);
-        if(cost!=previous) return cost<previous;
-        if(n.used!=win.used) return n.used<win.used;
-        return n.loss!=win.loss?n.loss<win.loss:n.round<win.round;
+        return VictoryOrder.HP_FIRST.compare(in.victoryLoss(n.loss),price(n),n.used,0,n.round,
+                in.victoryLoss(win.loss),price(win),win.used,0,win.round)<0;
     }
     private boolean duplicate(Node n) {
         int k=(n.bucket() ^ n.hp ^ n.armor*31 ^ n.block*127 ^ n.energy*47)&(seen.length-1);

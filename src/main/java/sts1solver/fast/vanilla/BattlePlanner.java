@@ -43,19 +43,23 @@ public final class BattlePlanner {
         }
     }
     public static final class Result {
-        public final int hp,turns,price,used,loss,turn,goldDelta;
+        // hp/loss describe the replayed combat action. victoryLoss includes room healing.
+        public final int hp,turns,price,used,loss,victoryLoss,turn,goldDelta;
+        private final int maxHp,repair;
         public final VictoryOrder order;
         public final List<Move> moves;
         private Result(State root,State state,Path path,int goldDelta,VictoryOrder order) {
             this.goldDelta=goldDelta; this.order=order;
             hp=state.player.hp; loss=root.player.hp-hp; turn=state.turn;
+            victoryLoss=root.player.hp-ItemRules.victoryHp(state);
+            maxHp=state.player.maxHp; repair=state.player.power("Repair");
             turns=turn-root.turn; price=state.potionPrice; used=state.consumed;
             Move[] route=new Move[path.length];
             for(Path link=path;link!=null;link=link.prior) route[link.length-1]=link.move;
             moves=Collections.unmodifiableList(Arrays.asList(route));
         }
         public TurnPlanner.Estimate estimate() {
-            return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order);
+            return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order,maxHp,repair);
         }
     }
 
@@ -151,6 +155,7 @@ public final class BattlePlanner {
         }
     }
     private final State root,scratch=new State();
+    private final int openingHeal;
     private final boolean canGrow,longFight;
     private final boolean canEarn,thieves,canCollect;
     private final VictoryOrder order;
@@ -181,6 +186,7 @@ public final class BattlePlanner {
         if(state==null || state.ended || state.player.hp<=0 ||
                 state.enemies.length==0 || state.turn<1) throw new IllegalArgumentException("Invalid combat root");
         root=state.copy();
+        openingHeal=ItemRules.victoryHp(root)-root.player.hp;
         boolean growth=false,earn=false;
         for(int i=1;i<=root.count();i++) {
             int kind=root.card(i).kind;
@@ -331,7 +337,9 @@ public final class BattlePlanner {
                 if(s.relic("Ice Cream")) growth+=Math.min(12,s.energy)*3;
                 if(live>1) growth-=live*25;
             }
-            int value=p.hp-s.potionPrice;
+            // Reward setting up Repair and crossing the Meat threshold. Keep danger
+            // and survival checks on current HP: a dead player cannot collect healing.
+            int value=(p.has("Repair") || s.relic("Meat on the Bone") ? ItemRules.victoryHp(s) : p.hp)-s.potionPrice;
             int required=Integer.bitCount(s.required&~s.used);
             int weight=shorten || goldPass?16:setup?(scalingPasses==1?16:31):(pass%3==0?16:pass%3==1?31:23);
             int debt=(p.power("Vulnerable")+p.power("Frail")+p.power("Weakened"))*3;
@@ -440,8 +448,8 @@ public final class BattlePlanner {
                 if(scratch.won()) {
                     if(this==regular && !rescue) primaryWin=true;
                     int gold=goldDelta(scratch);
-                    if(best==null || order.compare(root.player.hp-scratch.player.hp,scratch.potionPrice,
-                            scratch.consumed,gold,scratch.turn,best.loss,best.price,best.used,best.goldDelta,best.turn)<0)
+                    if(best==null || order.compare(root.player.hp-ItemRules.victoryHp(scratch),scratch.potionPrice,
+                            scratch.consumed,gold,scratch.turn,best.victoryLoss,best.price,best.used,best.goldDelta,best.turn)<0)
                         best=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
                 } else if(!scratch.ended && !scratch.lost()) {
                     boolean boundary=scratch.turn!=parent.state.turn;
@@ -469,18 +477,22 @@ public final class BattlePlanner {
         }
     }
     private boolean highQuality() {
-        return !canGrow && !canEarn && !thieves && best!=null && best.hp>=root.player.maxHp && best.used==Integer.bitCount(root.required)
-                && best.price==0;
+        return !canGrow && !canEarn && !thieves && best!=null &&
+                root.player.hp-best.victoryLoss>=root.player.maxHp+(root.relic("FaceOfCleric")?1:0) &&
+                best.used==Integer.bitCount(root.required) && best.price==0;
     }
+    // Compare against immediately winning at the opening HP. A guaranteed
+    // heal common to every route must not shorten the search budget.
+    private int avoidableLoss() { return best.victoryLoss+openingHeal; }
     private boolean lowCost() {
-        return best.loss<=Math.min(6,root.player.hp/12) && best.price==0 &&
+        return avoidableLoss()<=Math.min(6,root.player.hp/12) && best.price==0 &&
                 best.used==Integer.bitCount(root.required);
     }
     private boolean costly() {
-        return (long)best.loss+best.price>=Math.max(10,root.player.hp/5);
+        return (long)avoidableLoss()+best.price>=Math.max(10,root.player.hp/5);
     }
     private boolean critical() {
-        return 2L*best.loss>=root.player.hp;
+        return 2L*avoidableLoss()>=root.player.hp;
     }
 
     // The old delivery point is a checkpoint. Keep every win that would

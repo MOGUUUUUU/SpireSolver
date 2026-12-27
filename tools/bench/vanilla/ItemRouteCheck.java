@@ -884,6 +884,25 @@ public final class ItemRouteCheck {
         });
     }
 
+    // Settle the selected route in a disposable game world. Run the real
+    // onVictory callbacks independently of either HP projection.
+    private static void checkSettlement(Solver.Result result,int expected) {
+        World copy=World.captureLive().fork();
+        copy.install();
+        try {
+            for(Solver.Step step:result.plan) {
+                Legal.applyOrRefuse(step.action);
+                Solver.answerForReplay(step.action);
+            }
+            AbstractPlayer player=AbstractDungeon.player;
+            check(player.currentHealth==result.endHp(),"combat HP changed on replay");
+            if(player.hasRelic(MEAT_ON_THE_BONE.id)) player.getRelic(MEAT_ON_THE_BONE.id).onTrigger();
+            player.onVictory();
+            check(player.currentHealth==expected && expected==result.startHp-Solver.netValueOf(result),
+                    "actual victory HP "+player.currentHealth+" vs expected "+expected);
+        } finally { copy.uninstall(); }
+    }
+
     private static void rewards() {
         for(int price:new int[]{10,11,12}) trial("Reward.bone."+price,()->{
             AbstractPlayer p=start(79820,6);
@@ -894,13 +913,15 @@ public final class ItemRouteCheck {
             give(p,BURNING_BLOOD);
             give(p,MEAT_ON_THE_BONE);
             equip(p,0,BLOCK_POTION,"SMART",price);
-            // Absorb 11 now or trigger +12 from Meat on the Bone later.
-            // The objective measures combat HP, even at exactly half.
-            int loss=price<11?0:11;
-            Solver.Result r=solve(51-loss,price<11?1:0,price<11?price:0);
+            // Drinking ends at 51+6=57. Taking the hit ends at 40+12+6=58.
+            Solver.Result r=solve(40,0,0);
             requireTurns(r,1);
-            check(r.hpLoss==loss && Solver.netOf(r)==loss && Solver.netValueOf(r)==loss,
-                    "post-combat reward changed the cost");
+            checkSettlement(r,58);
+            check(r.hpLoss==11 && Solver.netOf(r)==0 && Solver.netValueOf(r)==-7,
+                    "expected 11 combat damage and 7 net healing");
+            sts1solver.ui.RouteMetrics summary=sts1solver.ui.RouteMetrics.replay(r,40);
+            check(summary.endHp==58 && summary.loss==-7 && summary.budget().contains("HP 变化 -11 / +7"),
+                    "wrong half-HP summary: "+summary.budget());
         });
         for(boolean bloom:new boolean[]{false,true}) trial("Reward.reaper."+bloom,()->{
             AbstractPlayer p=start(79821,4);
@@ -910,9 +931,15 @@ public final class ItemRouteCheck {
             give(p,BLACK_BLOOD); give(p,MEAT_ON_THE_BONE);
             give(p,MAGIC_FLOWER); give(p,FACE_OF_CLERIC);
             if(bloom) give(p,MARK_OF_THE_BLOOM);
-            Solver.Result r=solve(bloom?40:46,0,0);
-            check(Solver.netValueOf(r)==(bloom?0:-6) && Solver.netOf(r)==0,
+            // Immediate Reaper ends at 46+18+2=66. After taking 11, Reaper
+            // ends at 35 and Meat also fires, giving 35+18+18+2=73.
+            Solver.Result r=solve(bloom?40:35,0,0);
+            checkSettlement(r,bloom?40:73);
+            check(Solver.netValueOf(r)==(bloom?0:-33) && Solver.netOf(r)==0,
                     "lost signed healing on the killing blow");
+            sts1solver.ui.RouteMetrics summary=sts1solver.ui.RouteMetrics.replay(r);
+            check(summary.endHp==(bloom?40:73) && summary.loss==40-summary.endHp,
+                    "killing blow, relics or Bloom counted incorrectly: "+summary.budget());
         });
     }
 

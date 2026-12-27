@@ -68,6 +68,24 @@ public final class ItemRules {
         return amount;
     }
 
+    /** Project the room's victory hooks without changing the combat state used for replay. */
+    public static int victoryHp(State s) {
+        int hp=s.player.hp, max=s.player.maxHp;
+        if(hp<=0 || s.relic(MARK_OF_THE_BLOOM.id)) return hp;
+        boolean flower=s.relic(MAGIC_FLOWER.id);
+        if(hp<=max/2 && s.relic(MEAT_ON_THE_BONE.id))
+            hp=Math.min(max,hp+(flower?18:12));
+        // Meat triggers before onVictory. Other relics retain their acquisition order.
+        for(int i=0;i<s.relics.n;i++) {
+            String id=s.relics.keys[i];
+            if(BURNING_BLOOD.id.equals(id)) hp=Math.min(max,hp+(flower?9:6));
+            else if(BLACK_BLOOD.id.equals(id)) hp=Math.min(max,hp+(flower?18:12));
+            else if(FACE_OF_CLERIC.id.equals(id)) hp=Math.min(++max,hp+(flower?2:1));
+        }
+        int repair=Math.max(0,s.player.power("Repair"));
+        return Math.min(max,hp+(flower?Math.round(repair*1.5f):repair));
+    }
+
     public static int modifyHeal(Combat c,int amount) {
         if(c.s.relic(MARK_OF_THE_BLOOM.id)) return 0;
         return c.s.relic(MAGIC_FLOWER.id)?Math.round(amount*1.5f):amount;

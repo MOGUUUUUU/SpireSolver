@@ -38,10 +38,13 @@ final class ItemVictoryCheck {
                         "post-combat HP counted before victory");
                 String endDigest=Digest.ofCurrent(),endRng=RngStamp.of();
                 int estimate=PostCombatHealing.bound();
+                require(sts1solver.fast.vanilla.ItemRules.victoryHp(s)==hp+healed && s.player.hp==hp,
+                        "numeric victory HP differs from the game or changed the combat state");
+                require(PostCombatHealing.projected(hp,80,repair)==healed,"preview HP mismatch");
                 String text=PostCombatHealing.describe();
                 require(endDigest.equals(Digest.ofCurrent()) && endRng.equals(RngStamp.of()),
                         "reading the panel changed the board");
-                require(healed==0 && text.isEmpty() || text.contains("此刻胜利预计回血 +"+healed+"，不计入战损"),
+                require(healed==0 && text.isEmpty() || text.contains("此刻胜利预计回血 +"+healed+"（"),
                         "wrong display "+text);
                 if(growth!=0) require(text.contains("上限 +1"),"missing max HP growth");
                 // AbstractRoom.endBattle calls these in this order. Do not

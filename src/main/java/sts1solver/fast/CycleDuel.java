@@ -78,7 +78,7 @@ final class CycleDuel {
     // their second shuffle earlier than others. Keep a lower bound for every
     // such continuation after the enemy attack, before the next draw.
     void boundary(State s) {
-        if(s.loss<nextLoss || s.loss==nextLoss && s.round<nextRound) {
+        if(in.preferWin(0,s.loss,0,s.round,nextLoss,0,nextRound)) {
             nextLoss=s.loss;
             nextRound=s.round;
         }

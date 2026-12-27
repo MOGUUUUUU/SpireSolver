@@ -67,7 +67,7 @@ public final class PhaseContinuation {
         if(candidate.win!=best.win) return candidate.win;
         if(!candidate.win) return candidate.remaining<best.remaining ||
                 candidate.remaining==best.remaining && candidate.round>best.round;
-        return TurnPlanner.prefer(planner.in.potionExpectedHp,candidate.loss,candidate.used,candidate.round,
+        return planner.in.preferWin(planner.in.potionExpectedHp,candidate.loss,candidate.used,candidate.round,
                 best.loss,best.used,best.round);
     }
 }

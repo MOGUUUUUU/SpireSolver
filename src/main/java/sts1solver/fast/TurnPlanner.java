@@ -112,8 +112,19 @@ public final class TurnPlanner {
         public int fire, statusToken, shivToken;
         // Single, non-targeted SMART potion in the ordered duel search only.
         public int blockPotion, strengthPotion;
-        /** Expected HP saved by the single modeled SMART bottle. Zero keeps raw-HP ordering. */
+        /** Expected HP saved by the single modeled SMART bottle. Zero compares post-victory HP directly. */
         public int potionExpectedHp;
+        // In this compact model only Burning Blood can heal, and only after victory.
+        // Keep raw loss in states for survival, replay and dominance checks.
+        public int victoryHeal, maxHp;
+        public int victoryLoss(int loss) {
+            if(victoryHeal==0 || loss==Integer.MAX_VALUE) return loss;
+            return Math.max(hp-maxHp,loss-victoryHeal);
+        }
+        boolean cappedHeal() { return victoryHeal>maxHp-hp && victoryHeal>0; }
+        public boolean preferWin(int price,int loss,int used,int round,int priorLoss,int priorUsed,int priorRound) {
+            return prefer(price,victoryLoss(loss),used,round,victoryLoss(priorLoss),priorUsed,priorRound);
+        }
         public boolean utilityPotion() { return blockPotion>0 || strengthPotion>0; }
         public boolean contains(int kind) {
             for(Card c:cards) if(c!=null && c.kind==kind) return true;
@@ -138,11 +149,16 @@ public final class TurnPlanner {
     /** Display-only win seen between slices. Does not expose the mutable move buffer. */
     public static final class Estimate {
         public final int loss, potions, round, goldDelta;
+        public final int maxHp, repair;
         public final VictoryOrder order;
         public Estimate(int loss,int potions,int round) {
             this(loss,potions,round,0,VictoryOrder.HP_FIRST);
         }
         public Estimate(int loss,int potions,int round,int goldDelta,VictoryOrder order) {
+            this(loss,potions,round,goldDelta,order,-1,-1);
+        }
+        public Estimate(int loss,int potions,int round,int goldDelta,VictoryOrder order,int maxHp,int repair) {
+            this.maxHp=maxHp; this.repair=repair;
             this.loss=loss; this.potions=potions; this.round=round;
             this.goldDelta=goldDelta; this.order=order;
         }
@@ -374,7 +390,8 @@ public final class TurnPlanner {
                 in.curl!=0 || in.fire!=0 || in.forced || in.blockPotion!=0 || in.strengthPotion!=0 ||
                 in.contains(SLAM))
             return null;
-        if(Math.min(original.loss,potency)<=in.potionExpectedHp) return original;
+        if(in.victoryLoss(original.loss)-in.victoryLoss(Math.max(0,original.loss-potency))<=in.potionExpectedHp)
+            return original;
         if(original.loss<potency) return null;
         State[] path=checkpoints(in,original);
         for(int i=0;i+1<path.length;i++) {
@@ -438,6 +455,7 @@ public final class TurnPlanner {
             search.diverse=input.attrition;
             if(ordered) {
                 if(!perfect) search.labelLimit=120000;
+                search.perfect=perfect;
                 if(perfect) search.potionPrice=0; // constrained to actual zero-loss wins
                 // Unmodeled items can only be skipped on a zero-loss win.
                 // With a complete belt model any surviving win is eligible.
@@ -848,6 +866,7 @@ public final class TurnPlanner {
         int expanded,generated,queued;
         State origin,leader;
         int leaderScore;
+        boolean perfect;
         int bestLoss=Integer.MAX_VALUE,bestUsed=2,bestRound=Integer.MAX_VALUE;
         int potionPrice;
         int omittedLoss=Integer.MAX_VALUE,omittedUsed=2,omittedRound=Integer.MAX_VALUE;
@@ -873,7 +892,9 @@ public final class TurnPlanner {
             potionPrice=input.forced?0:input.potionExpectedHp;
             // Implicitly absorbing the largest hit would erase a winning line
             // that keeps the potion when the saving is below its price.
-            explicitBlock=input.blockPotion>0 && (potionPrice>0 || input.contains(SLAM));
+            // Even a free bottle can be unnecessary when Burning Blood caps both outcomes.
+            explicitBlock=input.blockPotion>0 && (potionPrice>0 || input.contains(SLAM) ||
+                    input.cappedHeal());
             horizon=limit==0 && !input.attrition?null:DrawHorizon.inspect(input);
             attritionSearch=input.attrition && horizon!=null;
             resources=new HandResources(input,horizon);
@@ -1168,19 +1189,23 @@ public final class TurnPlanner {
             endings.addFirst(next);
         }
         boolean competitive(int loss,int used,int round) {
-            return prefer(potionPrice,loss,in.forced?1:used,round,bestLoss,bestUsed,bestRound);
+            if(perfect && loss>0) return false;
+            return in.preferWin(potionPrice,loss,in.forced?1:used,round,bestLoss,bestUsed,bestRound);
         }
         // Damage bounds operate on actual HP. An incumbent which drank can
         // still be beaten by a bottle-free win taking this much more damage.
         private int lossCeiling() {
-            return best==null || bestUsed==0 ? bestLoss : bestLoss+potionPrice;
+            if(best==null || perfect) return bestLoss;
+            // Near full HP several raw losses can finish at the cap. A faster
+            // win or a saved potion can therefore beat a less injured line.
+            return in.victoryLoss(bestLoss)+in.victoryHeal+(bestUsed==0?0:potionPrice);
         }
         void omit(int loss,int used,int round) {
             // A forced potion is owed on every winning continuation, including
             // an omitted prefix that has not yet spent it. Use the same lower
             // bound as competitive(), so a later prefix cannot mask an earlier one.
             if(in.forced) used=1;
-            if(prefer(potionPrice,loss,used,round,omittedLoss,omittedUsed,omittedRound)) {
+            if(in.preferWin(potionPrice,loss,used,round,omittedLoss,omittedUsed,omittedRound)) {
                 omittedLoss=loss; omittedUsed=used; omittedRound=round;
             }
         }
@@ -1745,7 +1770,7 @@ public final class TurnPlanner {
             // Any strictly positive unavoidable injury requires a Block
             // Potion to attain the adjusted floor. Keep this lexicographic
             // lower bound separate from the bottle actually spent.
-            int boundUsed=floor>0 && in.blockPotion>0 && potionPrice==0?1:s.used;
+            int boundUsed=floor>0 && in.blockPotion>0 && potionPrice==0 && !in.cappedHeal()?1:s.used;
             if(floor>0 && in.blockPotion>0 && (!explicitBlock || s.used==0))
                 floor-=Math.max(0,Math.min(in.blockPotion,floor)-s.absorbed);
             int loss=s.loss+Math.max(0,floor);
@@ -1849,7 +1874,7 @@ public final class TurnPlanner {
                 // A zero bound still rules out a tie on the current turn.
                 int injury=duel==null?resources.unavoidable(s,lossCeiling()):duel.floor(s,lossCeiling());
                 if(injury>=0) {
-                    int boundUsed=injury>0 && in.blockPotion>0 && potionPrice==0?1:s.used;
+                    int boundUsed=injury>0 && in.blockPotion>0 && potionPrice==0 && !in.cappedHeal()?1:s.used;
                     if(in.blockPotion>0 && (!explicitBlock || s.used==0))
                         injury-=Math.max(0,Math.min(in.blockPotion,injury)-s.absorbed);
                     int lower=s.loss+injury;

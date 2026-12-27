@@ -43,6 +43,7 @@ import static sts1solver.fast.RecoveryFinish.*;
 final class RecoverySnapshot {
     private final RecoveryFinish plan;
     private final int hp,turn;
+    private int victoryHeal;
     private final String[] uuids,prints,enemies;
     private final String rng,reason;
     private boolean attempted;
@@ -172,7 +173,8 @@ final class RecoverySnapshot {
         // Give every Reaper every Flex and Vulnerable on every enemy.
         // Flex expires before it can stack across turns. The enemies
         // admitted above cannot restore HP. Burning Blood pays out only
-        // after the last combat step, outside the objective.
+        // after the last combat step. Reaching both HP and growth ceilings
+        // also maximizes HP after that capped heal.
         drain+=reapers*flex;
         if(bash) drain=drain*3/2;
         int growth=0;
@@ -181,11 +183,16 @@ final class RecoverySnapshot {
         if(!neow && ceiling<=p.currentHealth) return null;
         RecoveryFinish plan=new RecoveryFinish(p.currentHealth,p.maxHealth,EnergyPanel.totalCount,
                 p.currentBlock,ceiling,hand,health,armor,curl);
-        return new RecoverySnapshot(plan,p.currentHealth,uuids,prints,enemies,ceiling>p.currentHealth);
+        RecoverySnapshot snapshot=new RecoverySnapshot(plan,p.currentHealth,uuids,prints,enemies,ceiling>p.currentHealth);
+        snapshot.victoryHeal=p.hasRelic("Burning Blood")?6:0;
+        return snapshot;
     }
 
     boolean solve() { return plan.solve(); }
     int startHp() { return hp; }
+    int victoryLoss() {
+        return hp-Math.min(plan.at(plan.length()).maxHp,finalHp()+victoryHeal);
+    }
     int finalHp() { return plan.length()==0?hp:plan.at(plan.length()).hp; }
     int generated() { return plan.generated; }
     int expanded() { return plan.expanded; }

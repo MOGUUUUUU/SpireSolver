@@ -36,7 +36,8 @@ public final class RouteMetrics {
         int turns=steps.isEmpty()?0:steps.get(steps.size()-1).turn-steps.get(0).turn+1;
         int hp=result.endHp();
         int loss=result.startHp>=0 && hp>=0?result.startHp-hp:result.hpLoss;
-        RouteMetrics metrics=new RouteMetrics(turns, loss, result.potionsUsed, hp, result.potionHpSpent,
+        int healing=result.win && !result.escaped && hp>0 ? result.postHeal : 0;
+        RouteMetrics metrics=new RouteMetrics(turns, loss-healing, result.potionsUsed, hp+healing, result.potionHpSpent,
                 result.potionsUsed == 0 ? "" : PotionNames.replay(steps));
         if(result.startHp>=0 && liveHp>=0) metrics.currentDelta=liveHp-result.startHp;
         metrics.goldDelta=result.goldDelta;
@@ -46,9 +47,13 @@ public final class RouteMetrics {
     }
 
     public static RouteMetrics projected(TurnPlanner.Estimate estimate, int startHp, String potionName) {
+        return projected(estimate,startHp,potionName,0);
+    }
+
+    public static RouteMetrics projected(TurnPlanner.Estimate estimate, int startHp, String potionName, int healing) {
         if (estimate == null) return null;
-        RouteMetrics metrics=new RouteMetrics(estimate.round + 1, estimate.loss, estimate.potions,
-                startHp - estimate.loss, 0, potionName);
+        RouteMetrics metrics=new RouteMetrics(estimate.round + 1, estimate.loss-healing, estimate.potions,
+                startHp - estimate.loss + healing, 0, potionName);
         metrics.goldDelta=estimate.goldDelta;
         metrics.order=estimate.order;
         return metrics;

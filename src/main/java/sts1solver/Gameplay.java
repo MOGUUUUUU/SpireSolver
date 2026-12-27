@@ -488,7 +488,10 @@ public final class Gameplay {
     private static int openingHp = -1, openingEnergy = -1;
     public static RouteMetrics previewSummary() {
         if (previewMetrics != null) return previewMetrics;
-        return quick == null ? null : RouteMetrics.projected(quick.estimate(), openingHp, quick.estimatePotionName());
+        sts1solver.fast.TurnPlanner.Estimate estimate=quick==null?null:quick.estimate();
+        if(estimate==null) return null;
+        int healing=PostCombatHealing.projected(openingHp-estimate.loss,estimate.maxHp,estimate.repair);
+        return RouteMetrics.projected(estimate, openingHp, quick.estimatePotionName(), healing);
     }
     public static String previewBudget() {
         RouteMetrics summary = previewSummary();

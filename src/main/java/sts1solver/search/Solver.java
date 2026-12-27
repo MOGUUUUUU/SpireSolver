@@ -859,8 +859,8 @@ public final class Solver {
         if (b == null) return true;
         if (!a.win && !b.win) return a.score > b.score;
         if (a.win != b.win) return a.win;
-        return CombatObjective.compare(true, false, a.hpLoss, a.potionCost(), usedBy(a), a.turn,
-                true, false, b.hpLoss, b.potionCost(), usedBy(b), b.turn) < 0;
+        return CombatObjective.compare(true, false, a.hpLoss-a.postHeal, a.potionCost(), usedBy(a), a.turn,
+                true, false, b.hpLoss-b.postHeal, b.potionCost(), usedBy(b), b.turn) < 0;
     }
 
     private static int usedBy(Node n) {
@@ -900,8 +900,8 @@ public final class Solver {
                                     int hpLoss, int postHeal, int potionHp, int turns, int layers,
                                     boolean win2, boolean escaped2, int deathSaves2,
                                     int hpLoss2, int postHeal2, int potionHp2, int turns2, int layers2) {
-        return CombatObjective.compare(win, escaped, hpLoss, potionHp, turns,
-                win2, escaped2, hpLoss2, potionHp2, turns2);
+        return CombatObjective.compare(win, escaped, win && !escaped ? hpLoss-postHeal : hpLoss, potionHp, turns,
+                win2, escaped2, win2 && !escaped2 ? hpLoss2-postHeal2 : hpLoss2, potionHp2, turns2);
     }
 
     private static void noteExpandFailure(Throwable throwable) {
@@ -1877,6 +1877,7 @@ public final class Solver {
         choice.dead = sts1solver.drive.Driver.playerDead() || choice.hp <= 0;
         choice.win = !choice.dead && Solver.monstersDead();
         choice.escaped = Solver.roomEscaped();
+        choice.postHeal = choice.win && !choice.escaped ? PostCombatHealing.bound() : 0;
         choice.monsters = Solver.monsterCount();
         // G3 (JUDGMENT.md): both death saves are observable after the fact -- Lizard Tail flips its
         // counter to -2, and Fairy in a Bottle can only leave the potion bar through death.
@@ -2098,7 +2099,8 @@ public final class Solver {
                                     Math.max(choice2.turn, action.turnBefore), choice2.win,
                                     choice2.dead, choice2.monsters, saves2, choice2.digest);
                             node4.positionKey = choice2.positionKey;
-                            node4.netHpLoss = Math.max(0, n20);
+                            node4.postHeal = choice2.postHeal;
+                            node4.netHpLoss = Math.max(0, n20 - node4.postHeal);
                             node4.netHpValue = n20;
                             if (preferNode(node4, node2)) {
                                 node2 = node4;
@@ -2212,7 +2214,7 @@ public final class Solver {
                         combined.add(sub.plan.get(i).action);
                     }
                     if (combined.size() > arrayList.size()) {
-                        int combinedHp = n10 - choice.hp + netValueOf(sub);
+                        int combinedHp = n10 - choice.hp + combatValueOf(sub);
                         arrayList = combined;
                         n15 = combined.size();
                         if (sub.win) {
@@ -2220,7 +2222,8 @@ public final class Solver {
                             int sscore = Solver.score(combinedHp, 0, true, false, sub.predictedTurns, 0, 0, 0, saves2);
                             node2 = new Node(choice.child, combined, sscore, sscore, combinedHp,
                                     sub.predictedTurns, true, false, choice.monsters, saves2, choice.digest);
-                            node2.netHpLoss = Math.max(0, combinedHp);
+                            node2.postHeal = sub.postHeal;
+                            node2.netHpLoss = Math.max(0, combinedHp-sub.postHeal);
                             node2.netHpValue = combinedHp;
                             bl = false;
                             string2 = "win";
@@ -2307,7 +2310,7 @@ public final class Solver {
                 if (sub.plan == null || sub.plan.isEmpty()) {
                     continue;
                 }
-                int combinedHp = entry.hpLoss + netValueOf(sub);
+                int combinedHp = entry.hpLoss + combatValueOf(sub);
                 if (sub.win && sub.planVerified) {
                     ArrayList<Action> combined = new ArrayList<Action>(entry.path);
                     for (int s = 0; s < sub.plan.size(); ++s) {
@@ -2320,10 +2323,11 @@ public final class Solver {
                     int sscore = Solver.score(combinedHp, 0, true, false, sub.predictedTurns, 0, 0, 0, saves2);
                     Node promotedNode = new Node(seed, combined, sscore, sscore, combinedHp,
                             sub.predictedTurns, true, false, node2.monsters, saves2, entry.digest);
+                    promotedNode.postHeal = sub.postHeal;
                     if (!preferNode(promotedNode, node2)) continue;
                     node2 = promotedNode;
                     bl = false;
-                    node2.netHpLoss = Math.max(0, combinedHp);
+                    node2.netHpLoss = Math.max(0, combinedHp-sub.postHeal);
                     node2.netHpValue = combinedHp;
                     string2 = "win";
                     if (bestWinLayer < 0) {
@@ -2394,7 +2398,7 @@ public final class Solver {
                 System.currentTimeMillis() - l2, string2, n16, n17, Legal.promptCards(),
                 Solver.planEscaped((List<Step>)object, bl), n2, n13, n14, n15, node2.deathSaves, n5 != 0);
         result5.startHp = n10;
-        result5.netHpLoss = result5.hpLoss;
+        result5.netHpLoss = Math.max(0, loss-result5.postHeal);
         result5.netHpValue = loss;
         result5.planVerified = verified;
         result5.planFailedAt = failedAt;
@@ -2528,6 +2532,8 @@ public final class Solver {
                             Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames());
                     if (i == list.size() - 1) {
                         replayStep.victory = replayStep.hp > 0 && !Driver.playerDead() && Solver.monstersDead();
+                        // Read victory effects before uninstalling this route's world.
+                        if (replayStep.victory) replayStep.postHeal = PostCombatHealing.bound();
                     }
                     stats.finish(replayStep);
                     replayStep.handPosition = handPosition;
@@ -3051,22 +3057,25 @@ public final class Solver {
         return score(hpLost, potionHp, win, dead, layers, monsterHp, block, monstersAlive, deathSaves, goldDelta);
     }
 
-    // The legacy signatures stay available to diagnostic callers. Every HP number
-    // is measured on the combat board, before estimated post-combat effects.
+    // Potion estimates are compared separately. Only HP actually restored counts.
     static int netHpLoss(int hpLoss, int growthHp, int postHeal, int potionHp) {
-        return Math.max(0, hpLoss);
+        return Math.max(0, netHpValue(hpLoss,growthHp,postHeal,potionHp));
     }
 
     static int netOf(Result result) {
         return Math.max(0, netValueOf(result));
     }
 
-    static int netValueOf(Result result) {
+    private static int combatValueOf(Result result) {
         return result.netHpValue != NO_NET ? result.netHpValue : result.hpLoss;
     }
 
+    static int netValueOf(Result result) {
+        return combatValueOf(result) - (result.win && !result.escaped ? result.postHeal : 0);
+    }
+
     static int netHpValue(int hpLoss, int growthHp, int postHeal, int potionHp) {
-        return hpLoss;
+        return hpLoss - postHeal;
     }
 
     /** B173: gate hook -- the ruler itself is package-private. */
@@ -3550,7 +3559,7 @@ public final class Solver {
         /** Current HP after the final simulated action, or -1 if unavailable. */
         public int endHp() {
             if (plan != null && !plan.isEmpty()) return plan.get(plan.size() - 1).hp;
-            return startHp < 0 ? -1 : startHp - netValueOf(this);
+            return startHp < 0 ? -1 : startHp - combatValueOf(this);
         }
 
         /**
@@ -3597,24 +3606,12 @@ public final class Solver {
         /** How many steps the search's own line had (the printed plan may be a shorter prefix). */
         public int planRequested;
 
-        /**
-         * m22600: HP this winning line heals after the battle (PostCombatHealing, which reads the
-         * relics and powers of the line's final board). Route ordering subtracts it from the HP lost.
-         */
+        /** Pending victory healing. Applied once when comparing wins, never to replay HP. */
         public int postHeal;
 
-        /**
-         * B173 (user m21300): the HP this line costs on the shared ruler (growth, post-combat heal
-         * and loot credited; potions added back). This is the number the panel prints and the one
-         * {@link Solver#better} orders routes by. -1 when the line came from a path that never set
-         * it (gates, the deepen path): {@link Solver#netOf} falls back to the old formula then.
-         */
+        /** Nonnegative net loss when available. Use netOf for uninitialized results. */
         public int netHpLoss = -1;
-        /**
-         * m00420 (user m00420): the SIGNED counterpart of {@link #netHpLoss}. Negative means the
-         * line ended the fight with more HP than it opened with (heal / growth credit), which is a
-         * real gain the search must rank, not a zero. {@link #netHpLoss} stays floored for display.
-         */
+        /** Signed loss before room rewards. netValueOf subtracts postHeal once. */
         public int netHpValue = NO_NET;
 
         /**
@@ -3707,6 +3704,8 @@ public final class Solver {
             this.deathSaves = saves;
             this.deepestRoute = bl3;
             this.completeVictory = this.win && list != null && !list.isEmpty();
+            if (this.completeVictory && list.get(list.size()-1)!=null)
+                this.postHeal = list.get(list.size()-1).postHeal;
             this.totalNodes = n4;
             this.totalExpansions = n5;
             this.passNodes = n4;
@@ -4570,6 +4569,7 @@ public final class Solver {
         public int damageDealt, damagePrevented, passiveUsed, passivePrice;
         public String passiveNames = "";
         private boolean victory;
+        int postHeal;
         public boolean endsInVictory() { return victory; }
         private int handPosition;
 
@@ -4784,7 +4784,7 @@ public final class Solver {
             if (!end.endsInVictory() || end.hp != this.startHp-this.best.hpLoss
                     || end.turnAfter != this.best.turn || end.monsterHp == null || end.monsterHp.length == 0) return;
             for (int hp:end.monsterHp) if (hp>0) return;
-            this.certifiedLoss = this.best.hpLoss;
+            this.certifiedLoss = this.best.hpLoss-end.postHeal;
             this.certifiedTurn = end.turnAfter;
             this.reachedBound = this.mustUse.isEmpty() && this.certifiedLoss==this.minLoss
                     && this.certifiedTurn==this.window.earliest;
@@ -5625,7 +5625,8 @@ public final class Solver {
                         : Solver.potionUses(node3.path);
                 node3.positionKey = choice.positionKey;
                 node3.source=choice.source;
-                node3.netHpLoss = Math.max(0, n);
+                node3.postHeal = choice.postHeal;
+                node3.netHpLoss = Math.max(0, n - node3.postHeal);
                 node3.netHpValue = n;
                 // m00448: a line that skips a FORCED potion is not a candidate. Rejecting it here (not
                 // only at the end) keeps the search looking for a line that does satisfy the policy
@@ -6083,7 +6084,7 @@ public final class Solver {
             r.totalExpansions = this.expansions;
             r.passes = this.rung + 1;
             r.startHp = this.startHp;
-            r.netHpLoss = r.hpLoss;
+            r.netHpLoss = Math.max(0, loss-r.postHeal);
             r.netHpValue = loss;
             r.planVerified = verified;
             r.planFailedAt = failedAt;

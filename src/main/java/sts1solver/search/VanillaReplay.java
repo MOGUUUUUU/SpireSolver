@@ -226,6 +226,9 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         Solver.Result result=new Solver.Result(steps,true,Math.max(0,route.loss),route.turn,0,0,
                 System.currentTimeMillis()-startedAt,"vanilla",0,0,Collections.<String>emptyList(),
                 false,0,0,0,steps.size(),0,false);
+        if(route.loss-result.postHeal!=route.victoryLoss) {
+            reason="战后生命不一致"; return null;
+        }
         if(result.potionsUsed!=route.used || result.potionHpSpent!=route.price) {
             reason="药水数量或估值不一致"; return null;
         }
@@ -244,7 +247,7 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         result.startHp=states.get(0).player.hp;
         result.goldDelta=route.goldDelta;
         result.order=route.order;
-        result.netHpLoss=Math.max(0,route.loss);
+        result.netHpLoss=Math.max(0,route.victoryLoss);
         result.netHpValue=route.loss;
         result.projected=work;
         result.planVerified=true; result.planRequested=steps.size();

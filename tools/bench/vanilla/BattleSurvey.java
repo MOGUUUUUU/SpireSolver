@@ -104,7 +104,7 @@ public final class BattleSurvey {
             throw new AssertionError("Validation altered root "+label);
         if(victory!=result.win || !victory && (!result.plan.isEmpty() || result.planVerified)
                 || victory && (result.escaped || result.forcedUnsatisfied ||
-                Solver.netValueOf(result)!=p.currentHealth-result.endHp()))
+                Solver.netValueOf(result)!=p.currentHealth-result.endHp()-result.postHeal))
             throw new AssertionError("Incorrect result or exposed prefix "+label);
         boolean mismatch="mismatch".equals(job.numericStatus()) || victory!=confirmed;
         if(field(job,"samples")>1 || field(job,"attempts")>EXTEND+1 ||

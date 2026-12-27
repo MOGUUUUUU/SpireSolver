@@ -70,7 +70,7 @@ public final class TurnContinuation {
             if(s==null) stack[depth+1]=s=new State();
             if(!kernel.step(parent,s,move)) { truncated=true; continue; }
             // No healing or potion generation is admitted to this search.
-            if(s.loss>=in.hp || !prefer(in.potionExpectedHp,s.loss,s.used,s.round,loss,used,turn)) continue;
+            if(s.loss>=in.hp || !in.preferWin(in.potionExpectedHp,s.loss,s.used,s.round,loss,used,turn)) continue;
             if(s.hp==0) {
                 if(in.forced && s.used==0) continue;
                 loss=s.loss; used=s.used; turn=s.round;
