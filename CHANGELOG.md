@@ -1,0 +1,13 @@
+# Changelog
+
+English | [中文](CHANGELOG.zh-CN.md)
+## Unreleased
+- Added English and Chinese documentation with language navigation.
+- Adopted [MITNC-1.0](LICENSE) for new maintainer-owned code.
+
+## [0.4.0-dev.d894f3b3](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3)
+- Added numeric search across turns, potion decisions and hand reordering.
+- Added native replay checks before execution.
+- Won three more A20 challenge cases and reduced HP loss by 48.8% on shared wins. Both builds won 1,148 of 1,160 standard cases. Runtime rose 2.9%.
+
+[Paired results](docs/benchmarks/vanilla.csv)
