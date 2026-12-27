@@ -4,7 +4,7 @@ English | [中文](guide.zh-CN.md)
 [Installation](../README.md#install) · [Release notes](../CHANGELOG.md)
 
 ## Read a route
-Wait for the opening draw. The panel groups actions by turn. Each verified step shows the running totals for this turn, including damage dealt, damage prevented, HP change and consumables used. **HP 变化** shows your HP change since the start of the plan followed by the projected total change. Positive values indicate healing. The summary lists consumables only when used, including automatic revivals and Omamori charges. Potion slots are numbered from the left.
+Wait for the opening draw. The panel groups actions by turn. The active step uses its action color, including red for attacks and blue for skills. After verification, the right column shows ⚔️ damage dealt and ⚡ energy spent. A blue shield shows damage prevented when fully protected. If damage gets through, a red cracked shield shows HP lost to those hits. The 🧪 count appears only when a potion is used. **HP 变化** shows your HP change since the start of the plan followed by the projected net change after victory. Both route selection and the summary use HP after victory effects such as Burning Blood, Meat on the Bone and Self Repair. The solver may take a hit to trigger Meat on the Bone when doing so leaves you with more HP after combat. Positive values indicate healing. The summary lists consumables only when used, including automatic revivals and Omamori charges. Potion slots are numbered from the left.
 
 ## Control the search
 - **自动搜索** starts a search when the board settles.

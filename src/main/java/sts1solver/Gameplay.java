@@ -2052,7 +2052,8 @@ public final class Gameplay {
         if (quick == null || elapsed < previewAfterMs || elapsed < nextPreviewMs) return;
         nextPreviewMs = elapsed + 180;
         Solver.Result verified = quick.verifiedWinner();
-        if (verified != null && verified != previewReplay) {
+        if (verified != null && verified == previewReplay) return;
+        if (verified != null) {
             RouteMetrics metrics = RouteMetrics.replay(verified);
             if (metrics.improves(previewMetrics) || (previewReplay == null && !previewMetrics.improves(metrics))) {
                 previewMetrics = metrics;
@@ -4763,7 +4764,7 @@ public final class Gameplay {
      * them, so a player comparing the plan with the fight sees the two 防御 that 唐 played instead of
      * a plan that looks one card short.
      */
-    private static String autoPlaySuffix(Action action) {
+    public static String autoPlaySuffix(Action action) {
         if (action == null || action.autoPlays == null || action.autoPlays.isEmpty()) {
             return "";
         }

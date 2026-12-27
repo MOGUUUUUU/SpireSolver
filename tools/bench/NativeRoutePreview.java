@@ -31,8 +31,8 @@ public final class NativeRoutePreview {
             BattleView view=new BattleView(s);
             if(!s.won || !s.canCopy || s.turns.size()!=(belt?1:2) || s.turns.get(0).pills.size()!=(belt?4:2) ||
                     !s.outcome.contains((belt?1:2)+" 回合") || !s.outcome.contains("HP 变化") || s.outcome.contains("用药")!=belt ||
-                    !s.speed.endsWith("节点/秒") || !s.turns.get(0).stats.contains("HP ") ||
-                    !s.turns.get(0).resources.matches("能量 \\d+ → \\d+") ||
+                    !s.speed.endsWith("节点/秒") || !s.turns.get(0).columns[0].matches("⚔ \\d+") ||
+                    !s.turns.get(0).columns[2].matches("⚡ \\d+") ||
                     !belt && s.turns.get(1).pills.size()!=1  ||
                     !"close".equals(view.at(s.width+BattleView.SIDE-42,28)))
                 throw new AssertionError("Incorrect live plan or right-side layout");
@@ -41,7 +41,7 @@ public final class NativeRoutePreview {
                 if(!s.ready || !row.pills.get(0).startsWith("药水槽 2 · ") || row.count(1)!=3 ||
                         !row.pills.get(1).contains("×3  敌 0/") || s.bottles.size()<2 ||
                         !row.potionNames.equals(s.bottles.get(1).name) || !s.outcome.contains(row.potionNames) ||
-                        !s.turns.get(0).potions.equals("用药 "+row.potionNames) || row.damaged ||
+                        !s.turns.get(0).columns[3].equals("🧪 1") || row.damaged ||
                         s.bottles.get(0).mode!=Mode.DISABLED || s.bottles.get(1).mode!=Mode.SMART ||
                         !"slot2".equals(view.at(s.width+BattleView.GAP+56,209)) ||
                         !"hp2".equals(view.at(s.width+BattleView.SIDE-54,209)))

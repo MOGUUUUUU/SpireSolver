@@ -15,6 +15,11 @@ public class BattleViewTest {
         new File("dist").mkdirs();
         ImageIO.write(view.image,"png",new File("dist/"+name+".png"));
     }
+    private static int iconX(BattleView view,int mid,int color) {
+        for(int x=550;x<800;x++) for(int y=mid-6;y<=mid+6;y++)
+            if((view.image.getRGB(x,y)&0xffffff)==color) return x;
+        return -1;
+    }
     private static boolean hasRed(BattleView view,int x,int y,int w,int h) {
         for(int i=x;i<x+w;i++) for(int j=y;j<y+h;j++)
             if((view.image.getRGB(i,j)&0xffffff)==RED) return true;
@@ -78,16 +83,31 @@ public class BattleViewTest {
         s.message="预计获胜     第 1 / 10 步";
         s.details="12846 个候选 · 已回放    ·    28 ms    ·    未证明全局最优";
         s.memory=846; s.limit=2048;
-        s.turns.add(new Turn("第 1 回合","HP 69 → 67","能量 3 → 0",true,"")
-            .add("痛击 → 大颚虫",ATTACK,0).add("防御",SKILL,1).add("结束回合  预计 -2 HP",MUTED,2));
-        s.turns.add(new Turn("第 2 回合","HP 67 → 65","能量 3 → 0",true,"")
+        s.turns.add(new Turn(new RouteRow("第 1 回合","HP 69 → 67","",true,"",8,5,2,3,0))
+            .add("痛击 → 大颚虫",ATTACK,0).add("防御",SKILL,1).add("结束回合",MUTED,2));
+        s.turns.add(new Turn(new RouteRow("第 2 回合","HP 67 → 65","",true,"",18,0,2,4,0))
             .add("打击 → 大颚虫  ×2",ATTACK,3).add("防御",SKILL,5).add("结束回合",MUTED,6));
-        s.turns.add(new Turn("第 3 回合","HP 65 → 65","能量 3 → 1",false,"火焰药水")
+        s.turns.add(new Turn(new RouteRow("第 3 回合","HP 65 → 65","",false,"火焰药水",32,8,0,2,1))
             .add("药水槽 1 · 火焰药水 → 大颚虫",POTION,7).add("打击 → 大颚虫  ×2",ATTACK,8));
+        check(s.turns.get(0).columns[3].isEmpty() && s.turns.get(2).columns[3].equals("🧪 1"),"Potions only when used");
+        check(s.turns.get(1).columns[2].equals("⚡ 4"),"Show energy payments");
         BattleView view=new BattleView(s);
         check(hasRed(view,128,65,660,36),"Loss in the summary is red");
-        check(hasRed(view,620,110,171,44),"Lost HP is red");
-        check(hasRed(view,282,115,260,35),"End-turn damage warning is red");
+        check(hasRed(view,620,110,171,23),"Broken shield and lost HP are red");
+        check(s.turns.get(0).columns[1].endsWith(" 2") && s.turns.get(2).columns[1].equals("🛡 8"),"Shield values");
+        for(int color:new int[]{0xffb76e,GOLD}) {
+            int first=iconX(view,132,color);
+            check(first>=0 && first==iconX(view,184,color) && first==iconX(view,236,color),"Aligned turn icons");
+        }
+        check(iconX(view,236,0x60d8b6)>iconX(view,236,GOLD),"Potion follows energy on the same line");
+        check((view.image.getRGB(104,130)&0xffffff)==ATTACK,"Active attack border");
+        s.current=1;
+        BattleView skillView=new BattleView(s);
+        boolean skillBorder=false;
+        for(int x=104;x<540;x++) if((skillView.image.getRGB(x,118)&0xffffff)==SKILL) skillBorder=true;
+        check(skillBorder,"Active skill border");
+        s.current=0;
+        check(!hasRed(view,20,115,540,35),"No combat stats on the left or inside actions");
         check(!hasRed(view,620,214,171,44),"Unchanged HP is neutral");
         check(view.maxScroll==0,"Three normal turns must fit");
         check("potion".equals(view.at(575,24)),"Header");
@@ -105,6 +125,19 @@ public class BattleViewTest {
         s.ready=true;
         check("size".equals(view.at(812,432)),"Resize");
         save(view,"battle");
+        check(!hasRed(view,420,273,370,35),"Idle status has no turn stats");
+        s.play=true; s.status="执行中"; s.current=1; s.message="预计获胜     第 2 / 10 步";
+        BattleView playing=new BattleView(s);
+        check(hasRed(playing,420,273,370,35),"Execution shows current turn's broken shield");
+        save(playing,"execution");
+        s.current=7;
+        BattleView later=new BattleView(s);
+        check(!hasRed(later,420,273,370,35) && iconX(later,292,0x60d8b6)>0,"Switch to turn with potion");
+        s.width=560; s.height=354; s.scroll=0;
+        BattleView scrolled=new BattleView(s);
+        check(scrolled.actualScroll==0 && !hasRed(scrolled,320,188,210,35),"Follow execution while scrolled");
+        s.width=820; s.height=440; s.current=0; s.play=false; s.status="当前最佳";
+        s.message="预计获胜     第 1 / 10 步";
         State failed=new State();
         failed.noWin=failed.hasPlan=true;
         failed.memory=s.memory; failed.limit=s.limit;
@@ -123,7 +156,7 @@ public class BattleViewTest {
         narrow.turns.add(s.turns.get(0));
         BattleView compact=new BattleView(narrow);
         check(!hasRed(compact,128,65,410,48),"Zero damage stays neutral");
-        check(hasRed(compact,104,155,146,17),"Compact HP changes are red");
+        check(hasRed(compact,350,124,180,40),"Compact broken shield is red");
         s.bottles.add(new Bottle("火焰药水","Fire Potion",Mode.SMART,9));
         s.bottles.add(new Bottle("格挡药水","Block Potion",Mode.DISABLED,9));
         s.bottles.add(null);

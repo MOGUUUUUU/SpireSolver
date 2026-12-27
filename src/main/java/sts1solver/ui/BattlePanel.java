@@ -235,20 +235,19 @@ public final class BattlePanel {
     }
     private static void route(Solver.Result r) {
         s.turns.clear();
-        String[] progress=r==null?null:RouteMetrics.progress(r);
         for(RouteRow row:Gameplay.route()) {
-            BattleView.Turn t=new BattleView.Turn(row.label,row.health,row.resources,row.damaged,row.potionNames);
+            BattleView.Turn t=new BattleView.Turn(row);
             for(int i=0;i<row.size();i++) {
                 int step=row.steps.get(i);
-                if(progress==null || step<0 || step+row.count(i)>progress.length) {
+                if(r==null || step<0 || step+row.count(i)>r.plan.size()) {
                     t.add(row.pills.get(i),marker(null),step);
                     continue;
                 }
                 for(int k=step;k<step+row.count(i);k++) {
                     Solver.Step st=r.plan.get(k);
-                    String label=row.count(i)==1?row.pills.get(i):st.routeLabel()+"  "+st.targetDelta();
-                    if(!st.passiveNames.isEmpty()) label+="  ·  "+st.passiveNames;
-                    t.add(label,marker(st.action),k,progress[k]);
+                    String label=st.routeLabel()+Gameplay.autoPlaySuffix(st.action);
+                    if(st.action.rngNormalized) label+=" *";
+                    t.add(label,marker(st.action),k);
                 }
             }
             s.turns.add(t);

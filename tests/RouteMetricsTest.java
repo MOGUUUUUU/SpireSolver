@@ -38,7 +38,29 @@ public final class RouteMetricsTest {
         assert budget.turns == 4 && budget.loss == -3 && budget.potions == 1;
         assert budget.budget().contains("HP 变化 0 / +3") && budget.budget().contains("用药 1 瓶（格挡药水）");
         assert budget.budget().equals(RouteMetrics.preview(path, 62, 0).budget());
+        card.damageDealt=12;
+        end.damageDealt=3;
+        end.damagePrevented=17;
+        end.damageThrough=2;
+        card.energySpent=3;
+        pass.passiveUsed=1;
+        heal.fairyUsed=1;
+        heal.postHeal=6;
+        Solver.Result victory = new Solver.Result(r.plan, true, 0, 8, 5, 1, 100, "test", 0, 0,
+                java.util.Collections.<String>emptyList(), false, 0, 0, 0, 5, 0, false);
+        victory.startHp=62;
+        RouteMetrics settled=RouteMetrics.replay(victory,60);
+        assert settled.endHp==71 && settled.loss==-9 && victory.endHp()==65;
+        assert settled.budget().contains("HP 变化 -2 / +9");
+        assert RouteMetrics.replay(victory,71).budget().contains("HP 变化 +9 / +9");
+        assert RouteMetrics.projected(new TurnPlanner.Estimate(11,0,1),51,"",18).endHp==58;
+        heal.postHeal=0;
         RouteRow first = RouteMetrics.turn(r, 0);
+        assert first.damageDealt==15 && first.damagePrevented==17 && first.damageThrough==2;
+        assert first.energySpent==3 && first.potionsUsed==1;
+        assert RouteMetrics.turn(r, 3).damageDealt==0 && RouteMetrics.turn(r, 3).damageThrough==0;
+        assert RouteMetrics.turn(r, 3).potionsUsed==0;
+        assert RouteMetrics.turn(r, 4).potionsUsed==1;
         assert first.health.equals("HP 62 → 60") && first.damaged;
         assert first.potionNames.equals("格挡药水") && first.head.contains("用药 格挡药水");
         assert first.resources.equals("能量 2 → 1");
@@ -47,6 +69,7 @@ public final class RouteMetricsTest {
         for (int i : new int[]{0,3,4}) {
             RouteRow preview = RouteMetrics.previewTurn(path, i, path.get(i).turnBefore, 62, 2);
             assert !preview.head.contains("格挡 0");
+            assert preview.damageDealt<0 && preview.energySpent<0;
             assert preview.damaged == RouteMetrics.turn(r, i).damaged;
             assert preview.stats.equals(RouteMetrics.turn(r, i).stats);
         }

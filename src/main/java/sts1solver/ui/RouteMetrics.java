@@ -98,25 +98,6 @@ public final class RouteMetrics {
 
     private static String signed(int n) { return n>0?"+"+n:Integer.toString(n); }
 
-    /** Each line includes all decisions so far in this turn, including enemy settlement. */
-    static String[] progress(Solver.Result result) {
-        String[] lines=new String[result.plan.size()];
-        int turn=-1, damage=0, prevented=0, used=0, hp=result.startHp;
-        for(int i=0;i<lines.length;i++) {
-            Solver.Step step=result.plan.get(i);
-            if(i==0 || step.turn!=turn) {
-                turn=step.turn;
-                if(i>0) hp=result.plan.get(i-1).hp;
-                damage=prevented=used=0;
-            }
-            damage+=step.damageDealt;
-            prevented+=step.damagePrevented;
-            used+=step.passiveUsed+(step.action.isPotion()?1:0);
-            lines[i]="伤害 "+damage+"  减免 "+prevented+"  HP "+(hp<0?"—":signed(step.hp-hp))+"  药 "+used;
-        }
-        return lines;
-    }
-
     String budget(boolean showNames) {
         return turns + " 回合    ·    " + lossText() + (goldDelta==0?"":"    ·    金币 "+signed(goldDelta))
                 + (potions==0?"":"    ·    用药 " + potions + (passive?" 次":" 瓶"))
@@ -133,13 +114,20 @@ public final class RouteMetrics {
         List<Solver.Step> steps = result.plan;
         Solver.Step start = steps.get(first), last = start;
         PotionNames names = new PotionNames();
+        int damage=0, prevented=0, through=0, spent=0, used=0;
         for (int i=first; i < steps.size() && steps.get(i).turn == start.turn; i++) {
             last = steps.get(i);
             names.addStep(last);
+            damage+=last.damageDealt;
+            prevented+=last.damagePrevented;
+            through+=last.damageThrough;
+            spent+=last.energySpent;
+            used+=last.fairyUsed+(last.action.isPotion()?1:0);
         }
         int hp = first == 0 ? result.startHp : steps.get(first-1).hp;
         boolean ends = last.action.isEndTurn();
-        return row(start.turn, names, hp, last.hp, start.energyBefore, ends ? last.energyBefore : last.energy);
+        return row(start.turn, names, hp, last.hp, start.energyBefore, ends ? last.energyBefore : last.energy,
+                damage, prevented, through, spent, used);
     }
 
     public static RouteRow previewTurn(List<Action> path, int first, int turn,
@@ -150,23 +138,25 @@ public final class RouteMetrics {
             energy = prior.previewEnergy;
         }
         PotionNames names = new PotionNames();
-        int endHp = -1, endEnergy = energy;
+        int endHp = -1, endEnergy = energy, used = 0;
         for (int i=first; i < path.size(); i++) {
             Action a = path.get(i);
             if (i > first && a.turnBefore >= 0 && a.turnBefore != turn) break;
             endHp = a.previewHp;
             names.add(a);
+            if(a.isPotion()) used++;
             if (a.isEndTurn()) break;
             endEnergy = a.previewEnergy;
             if (a.turnAfter > turn) break;
         }
-        return row(turn, names, hp, endHp, energy, endEnergy);
+        return row(turn, names, hp, endHp, energy, endEnergy, -1, 0, 0, -1, used);
     }
 
     private static RouteRow row(int turn, PotionNames names, int hp, int endHp,
-                                int energy, int endEnergy) {
+                                int energy, int endEnergy, int damage, int prevented, int through, int spent, int used) {
         return new RouteRow("第 " + turn + " 回合", delta("HP", hp, endHp),
-                delta("能量", energy, endEnergy), endHp >= 0 && hp > endHp, names.text());
+                delta("能量", energy, endEnergy), endHp >= 0 && hp > endHp, names.text(),
+                damage, prevented, through, spent, used);
     }
 
     private static String delta(String label, int before, int after) {

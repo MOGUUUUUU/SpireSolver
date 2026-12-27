@@ -4566,7 +4566,7 @@ public final class Solver {
         public final int turnAfter;
         /** Energy immediately before the replayed decision, including a bare end turn. */
         public int energyBefore = -1;
-        public int damageDealt, damagePrevented, passiveUsed, passivePrice;
+        public int damageDealt, damagePrevented, damageThrough, energySpent, fairyUsed, passiveUsed, passivePrice;
         public String passiveNames = "";
         private boolean victory;
         int postHeal;

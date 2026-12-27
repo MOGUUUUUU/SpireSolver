@@ -21,6 +21,7 @@ public final class RouteRow {
     /** Right-aligned numbers, e.g. HP 55 → 50   能量 3 (may be empty). */
     public final String stats;
     public final String health, resources, potionNames;
+    public final int damageDealt, damagePrevented, damageThrough, energySpent, potionsUsed;
     public final boolean damaged;
 
     /** Legacy single-string header ({@code label + "   " + stats}); kept for older callers. */
@@ -36,10 +37,16 @@ public final class RouteRow {
     private final List<Integer> counts = new ArrayList<Integer>();
 
     public RouteRow(String label, String stats) {
-        this(label, stats, "", false, "");
+        this(label, stats, "", false, "", -1, 0, 0, -1, 0);
     }
 
-    RouteRow(String label, String health, String resources, boolean damaged, String potionNames) {
+    RouteRow(String label, String health, String resources, boolean damaged, String potionNames,
+             int damageDealt, int damagePrevented, int damageThrough, int energySpent, int potionsUsed) {
+        this.energySpent=energySpent;
+        this.potionsUsed=potionsUsed;
+        this.damageDealt=damageDealt;
+        this.damagePrevented=damagePrevented;
+        this.damageThrough=damageThrough;
         this.damaged = damaged;
         this.potionNames = potionNames;
         this.label = label == null ? "" : label;

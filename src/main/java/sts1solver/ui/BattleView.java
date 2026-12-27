@@ -32,27 +32,34 @@ final class BattleView {
         boolean goldFirst;
         void closeMenu() { dropdown=menuBottle=""; menuScroll=-1; }
     }
+    private static final String BROKEN_SHIELD="\uE000";
     static final class Turn {
-        final String title, stats, resources, potions;
-        final boolean damaged;
+        final String title;
+        final String[] columns;
         final List<Pill> pills = new ArrayList<>();
-        Turn(String title, String stats, String resources, boolean damaged, String potionNames) {
-            this.title=title; this.stats=stats; this.resources=resources;
-            this.damaged=damaged; this.potions=potionNames.isEmpty()?"":"用药 "+potionNames;
+        Turn(RouteRow row) {
+            title=row.label;
+            columns=new String[]{
+                row.damageDealt<0?"":"⚔ "+row.damageDealt,
+                row.damageDealt<0?"":row.damageThrough>0?BROKEN_SHIELD+" "+row.damageThrough:"🛡 "+row.damagePrevented,
+                row.energySpent<0?"":"⚡ "+row.energySpent,
+                row.potionsUsed==0?"":"🧪 "+row.potionsUsed
+            };
         }
-        Turn add(String text, int color, int step) {
-            return add(text,color,step,"");
-        }
-        Turn add(String text,int color,int step,String detail) {
-            pills.add(new Pill(text,color,step,detail));
+        Turn add(String text,int color,int step) {
+            pills.add(new Pill(text,color,step));
             return this;
         }
     }
     private static final class Pill {
-        final String text, detail;
+        final String text;
         final int color, step;
         int x,y,w;
-        Pill(String text,int color,int step,String detail) { this.detail=detail; this.text=text; this.color=color; this.step=step; }
+        Pill(String text,int color,int step) {
+            this.text=text;
+            this.color=color;
+            this.step=step;
+        }
     }
     private static final class Area extends Rectangle {
         final String name;
@@ -128,18 +135,66 @@ final class BattleView {
         g.setFont(font.deriveFont(size==16?Font.BOLD:Font.PLAIN,(float)size));
         return g.getFontMetrics();
     }
+    // Reserve one full-width space per icon. Java 8 cannot mix emoji and Chinese
+    // glyphs reliably in a single physical font.
+    private static final Font EMOJI=new Font("Segoe UI Emoji",Font.PLAIN,14);
+    private static final String[] ICONS={"⚔","🛡","🧪","⚡",BROKEN_SHIELD};
+    private static final int[] ICON_COLORS={0xffb76e,0x83bfff,0x60d8b6,GOLD,RED};
+    private static final String[] FALLBACK={"攻","防","药","能","破"};
+    private static String iconSpaces(String value) {
+        for(String icon:ICONS) if(value.contains(icon)) value=value.replace(icon,"　");
+        return value;
+    }
+    private void icons(String value,int left,int cy,FontMetrics fm) {
+        int size=fm.getFont().getSize();
+        Font emoji=EMOJI.deriveFont((float)size);
+        for(int k=0;k<ICONS.length;k++) {
+            String icon=ICONS[k];
+            for(int i=value.indexOf(icon);i>=0;i=value.indexOf(icon,i+icon.length())) {
+                int x=left+fm.stringWidth(iconSpaces(value.substring(0,i)));
+                if(icon.equals(BROKEN_SHIELD)) {
+                    // Two shield fragments with a transparent zigzag crack.
+                    Graphics2D shield=(Graphics2D)g.create();
+                    shield.translate(x,cy-size/2);
+                    shield.scale(size/14.0,size/14.0);
+                    shield.setColor(color(RED));
+                    shield.fillPolygon(new int[]{1,7,5,7,4,2,1},new int[]{2,0,7,7,12,9,6},7);
+                    shield.fillPolygon(new int[]{9,13,13,11,7,6,10,7},new int[]{1,2,6,10,14,13,5,5},8);
+                    shield.dispose();
+                    continue;
+                }
+                boolean available=emoji.canDisplay(icon.codePointAt(0));
+                g.setFont(available?emoji:fm.getFont());
+                g.setColor(color(ICON_COLORS[k]));
+                String glyph=available?icon:FALLBACK[k];
+                Rectangle bounds=g.getFont().createGlyphVector(g.getFontRenderContext(),glyph).getPixelBounds(null,0,0);
+                g.drawString(glyph,x+(size-bounds.width)/2-bounds.x,cy-bounds.height/2-bounds.y);
+            }
+        }
+        g.setFont(fm.getFont());
+    }
     private void text(String str,int x,int cy,int w,int size,int tint,int align) {
         text(str,x,cy,w,size,tint,align,"");
     }
     private void text(String str,int x,int cy,int w,int size,int tint,int align,String damage) {
         if(str.isEmpty() || w<10) return;
         FontMetrics fm=metrics(size);
+        String original=str;
+        str=iconSpaces(str);
+        boolean hasIcons=!original.equals(str);
+        int visible=str.length();
         if(fm.stringWidth(str)>w) {
             int i=0;
             while(i<str.length() && fm.stringWidth(str.substring(0,i+1)+"…")<=w) i++;
+            visible=i;
             str=str.substring(0,i)+"…";
         }
         int left=x+(w-fm.stringWidth(str))*align/2, base=cy+(fm.getAscent()-fm.getDescent())/2;
+        if(hasIcons) {
+            int count=str.codePointCount(0,visible);
+            icons(original.substring(0,original.offsetByCodePoints(0,count)),left,cy,fm);
+        }
+        damage=iconSpaces(damage);
         int mark=damage.isEmpty()?-1:str.indexOf(damage);
         g.setColor(color(tint));
         if(mark<0) {
@@ -184,44 +239,76 @@ final class BattleView {
         text(wrap?s.summary.budget(false):s.outcome,128,wrap?79:83,w-150,size,
                 s.noWin?RED:s.won?GREEN:s.search?SOFT:GOLD,2,damage);
         if(wrap) text(s.summary.potionNames,128,100,w-150,13,POTION,2);
-        routes(w,h-292-extra,110+extra);
+        Turn active=routes(w,h-292-extra,110+extra);
         int y=h-174;
         box(12,y,w-24,51,6,SURFACE,LINE);
         box(22,y+7,82,23,4,RAISED,LINE);
         text(s.status,22,y+18,82,13,s.noWin?RED:s.search?BLUE:s.won?GREEN:GOLD,1);
-        text(s.message,116,y+18,w-142,15,s.noWin && s.message.contains("未找到胜局")?RED:WHITE,0);
-        text(s.notice.isEmpty()?s.details:s.notice,24,y+38,w-48,13,s.notice.isEmpty()?SOFT:GOLD,0);
+        int edge=w-24;
+        if(s.play && !s.search && !s.settling && active!=null)
+            edge=executionStats(active,w,y);
+        text(s.message,116,y+18,edge-118,15,s.noWin && s.message.contains("未找到胜局")?RED:WHITE,0);
+        text(s.notice.isEmpty()?s.details:s.notice,24,y+38,edge-24,13,s.notice.isEmpty()?SOFT:GOLD,0);
         box(12,h-115,w-24,1,0,BORDER,BORDER);
     }
-    private void routes(int w,int view,int top) {
-        boolean compact=w<700;
-        int end=w-(compact?30:238), y=0;
+    // Keep the executing turn visible even when the route is scrolled elsewhere.
+    private int executionStats(Turn turn,int w,int y) {
+        int size=w<660?14:17, gap=w<660?10:20;
+        int x=w-28;
+        FontMetrics fm=metrics(size);
+        for(int j=turn.columns.length-1;j>=0;j--) {
+            String cell=turn.columns[j];
+            if(cell.isEmpty()) continue;
+            int width=fm.stringWidth(iconSpaces(cell));
+            x-=width;
+            text(cell,x,y+26,width,size,cell.startsWith(BROKEN_SHIELD)?RED:WHITE,0);
+            x-=gap;
+        }
+        int titleWidth=metrics(14).stringWidth(turn.title);
+        if(x-titleWidth>=340) {
+            x-=titleWidth;
+            text(turn.title,x,y+26,titleWidth,14,BLUE,0);
+            x-=gap;
+        }
+        box(x,y+10,1,31,0,BORDER,BORDER);
+        return x-10;
+    }
+    private Turn routes(int w,int view,int top) {
+        int y=0;
         hit("routes",12,top,w-24,view);
         if(s.turns.isEmpty()) {
             text(s.noWin?"本轮未找到胜局":s.search?"正在搜索整场路线…":"等待搜索结果",
                     12,top+view/2,w-24,14,s.noWin?RED:MUTED,1);
-            return;
+            return null;
         }
         int n=s.turns.size(), active=-1;
         int[] heights=new int[n];
+        // Measure the full route so scrolling and empty potion cells never shift icons.
+        int left=104, gap=w<700?8:14;
+        int[] widths=new int[4];
+        FontMetrics statsFont=metrics(13);
+        for(Turn t:s.turns) {
+            for(int j=0;j<widths.length;j++)
+                widths[j]=Math.max(widths[j],statsFont.stringWidth(iconSpaces(t.columns[j])));
+        }
+        int end=w-32;
+        for(int width:widths) if(width>0) end-=width+gap;
         int focus=0;
         FontMetrics fm=metrics(14);
         for(int i=0;i<n;i++) {
             Turn row=s.turns.get(i);
-            int x=104, py=8;
-            int line=row.pills.isEmpty() || row.pills.get(0).detail.isEmpty()?34:52;
+            int x=left, py=8;
+            int line=34;
             for(Pill p:row.pills) {
-                p.w=Math.min(end-104,Math.max(fm.stringWidth(p.text),metrics(12).stringWidth(p.detail))+26);
-                if(x+p.w>end) {x=104;py+=line;}
+                p.w=Math.min(end-left,fm.stringWidth(p.text)+26);
+                if(x+p.w>end) {x=left;py+=line;}
                 p.x=x; p.y=py; x+=p.w+6;
                 if(p.step>=0 && p.step<=s.current) {
                     active=i;
                     focus=y+py;
                 }
             }
-            heights[i]=py+line+2+(compact && !row.stats.isEmpty()?20:0);
-            if(!row.potions.isEmpty() && metrics(13).stringWidth(row.potions)>(compact?w-330:w-end-35))
-                heights[i]+=20;
+            heights[i]=py+line+2;
             y+=heights[i]+8;
         }
         maxScroll=Math.max(0,y-8-view);
@@ -238,33 +325,24 @@ final class BattleView {
                 if(i<active) g.setComposite(AlphaComposite.SrcOver.derive(.55f));
                 box(12,y,w-32,rh,6,current?RAISED:SURFACE,current?0x395363:LINE);
                 if(current) box(20,y+8,3,rh-16,1,BLUE,BLUE);
-                text(t.title,32,y+rh/2,70,14,current?BLUE:WHITE,0);
-                boolean separate=!t.potions.isEmpty() && metrics(13).stringWidth(t.potions)>(compact?w-330:w-end-35);
-                int bottom=y+rh-(separate?20:0);
-                String damage=t.damaged?t.stats:"";
-                if(compact || !t.potions.isEmpty() && !separate) {
-                    int tx=compact?104:end+5, tw=w-tx-30;
-                    int cy=compact?bottom-15:(y+bottom)/2-9;
-                    text(t.stats+"    "+t.resources,tx,cy,tw,13,SOFT,compact?0:2,damage);
-                    if(compact && !separate) text(t.potions,tx+194,cy,tw-194,13,POTION,0);
-                    if(!compact) text(t.potions,tx,cy+18,tw,13,POTION,2);
-                } else {
-                    int mid=(y+bottom)/2;
-                    text(t.stats,end+5,t.resources.isEmpty()?mid:mid-9,w-end-35,13,t.damaged?RED:WHITE,2);
-                    text(t.resources,end+5,mid+9,w-end-35,13,SOFT,2);
+                int mid=y+rh/2;
+                text(t.title,32,mid,left-40,14,current?BLUE:WHITE,0);
+                int x=end;
+                for(int j=0;j<widths.length;j++) {
+                    if(widths[j]==0) continue;
+                    x+=gap;
+                    String cell=t.columns[j];
+                    text(cell,x,mid,widths[j],13,cell.startsWith(BROKEN_SHIELD)?RED:WHITE,0);
+                    x+=widths[j];
                 }
-                if(separate) text(t.potions,104,y+rh-15,w-136,13,POTION,2);
                 for(Pill p:t.pills) {
                     boolean next=p.step==s.current && current;
                     boolean past=p.step>=0 && p.step<s.current;
                     int py=y+p.y;
-                    int ph=p.detail.isEmpty()?28:46;
-                    box(p.x,py,p.w,ph,4,next?0x343133:RAISED,next?GOLD:current?BORDER:LINE);
+                    int ph=28;
+                    box(p.x,py,p.w,ph,4,next?BG:RAISED,next?p.color:current?BORDER:LINE);
                     box(p.x+8,py+7,3,ph-14,0,past?MUTED:p.color,past?MUTED:p.color);
-                    int loss=p.text.lastIndexOf("预计 -");
-                    text(p.text,p.x+16,py+14,p.w-21,14,next?0xffdf7a:past?MUTED:WHITE,0,
-                            loss<0?"":p.text.substring(loss));
-                    if(!p.detail.isEmpty()) text(p.detail,p.x+16,py+33,p.w-21,12,past?MUTED:SOFT,0);
+                    text(p.text,p.x+16,py+14,p.w-21,14,next?p.color:past?MUTED:WHITE,0);
                 }
                 g.setComposite(AlphaComposite.SrcOver);
             }
@@ -276,6 +354,7 @@ final class BattleView {
             box(w-16,top,4,view,2,RAISED,RAISED);
             box(w-16,top+(view-knob)*scroll/maxScroll,4,knob,2,MUTED,MUTED);
         }
+        return active<0?null:s.turns.get(active);
     }
     private void toggle(String id,String label,int y,boolean on,boolean enabled) {
         text(label,14,y+17,64,14,enabled?WHITE:MUTED,0);
