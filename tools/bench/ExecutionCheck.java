@@ -12,6 +12,9 @@ import com.megacrit.cardcrawl.potions.AbstractPotion;
 import com.megacrit.cardcrawl.potions.FirePotion;
 import com.megacrit.cardcrawl.potions.PoisonPotion;
 import com.megacrit.cardcrawl.potions.PotionSlot;
+import com.megacrit.cardcrawl.vfx.AbstractGameEffect;
+import com.megacrit.cardcrawl.vfx.cardManip.ExhaustCardEffect;
+import com.megacrit.cardcrawl.vfx.combat.BattleStartEffect;
 import java.io.File;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -220,6 +223,65 @@ public final class ExecutionCheck {
                 && Gameplay.lastDriftStepForTest() == (drift ? 1 : 0), "Wrong post-transfer verdict");
         require(enemy().hasPower("Poison") != drift, "Wrong follow-up after Eviscerate");
         Log.info("Eviscerate transfer checked discarded=" + discarded + " drift=" + drift);
+    }
+
+    private static void exhaustReturn(boolean recover) {
+        String next = recover ? "Exhume" : "Strike_G";
+        AbstractPlayer p = room("Impervious", next, "Wound", "Wound", "Wound");
+        AbstractCard card = p.hand.findCardById("Impervious");
+        card.setCostForTurn(0);
+        plan(offered("Impervious", -1), offered(next, -1));
+        require(Gameplay.executeStep(), "Discounted Impervious was not queued");
+        boolean observed = false;
+        for (int i = 0; i < 400 && Gameplay.executing(); i++) {
+            AbstractDungeon.getCurrRoom().souls.update();
+            AbstractDungeon.actionManager.update();
+            for (AbstractGameEffect fx : AbstractDungeon.effectList) {
+                if (recover && fx instanceof ExhaustCardEffect && !fx.isDone) fx.update();
+            }
+            if (p.exhaustPile.contains(card) && card.costForTurn == 0) observed = true;
+            Gameplay.tick();
+        }
+        require(observed && Gameplay.verifiedSteps() == 2 && Gameplay.lastDriftStepForTest() == 0,
+                "Discounted exhaust interfered with " + next);
+        if (recover) {
+            require(p.hand.contains(card) && card.costForTurn == card.cost,
+                    "Exhume retrieved a card before its turn cost reset");
+        } else {
+            require(p.exhaustPile.contains(card) && card.costForTurn == 0,
+                    "An unrelated attack must not need the exhaust animation to finish");
+        }
+        Log.info("Discounted exhaust followed by " + next + " verified");
+    }
+
+    private static void drawPileTransfer() {
+        AbstractPlayer p = room();
+        AbstractCard card = p.hand.findCardById("Strike_G");
+        card.setCostForTurn(0);
+        p.hand.moveToDeck(card, false);
+        require(p.drawPile.contains(card) && !Gameplay.engineSettledForTest(), "Early draw pile verdict");
+        for (int i = 0; i < 400 && !Gameplay.engineSettledForTest(); i++)
+            AbstractDungeon.getCurrRoom().souls.update();
+        require(card.costForTurn == card.cost && Gameplay.engineSettledForTest(), "Draw pile transfer stalled");
+        card.setCostForTurn(0);
+        require(Gameplay.engineSettledForTest(), "Resting discount mistaken for a pending transfer");
+        Log.info("Draw pile transfer verified");
+    }
+
+    private static void openingIntent() {
+        room();
+        AbstractMonster m = enemy();
+        AbstractMonster.Intent rolled = m.intent;
+        m.intent = AbstractMonster.Intent.DEBUG;
+        BattleStartEffect effect = new BattleStartEffect(false);
+        AbstractDungeon.topLevelEffects.add(effect);
+        require(!Gameplay.engineSettledForTest(), "Search could capture an uncommitted intent");
+        Gameplay.startQuickSolve();
+        require(Gameplay.solveQueuedForTest(), "Manual search ran before the intent reveal");
+        for (int i = 0; i < 300 && m.intent == AbstractMonster.Intent.DEBUG; i++) effect.update();
+        require(m.intent == rolled && !effect.isDone && Gameplay.engineSettledForTest(),
+                "Opening did not become ready when the game revealed its intent");
+        Log.info("Opening intent verified");
     }
 
     private static void equip(int slot, AbstractPotion potion) {
@@ -794,6 +856,10 @@ public final class ExecutionCheck {
             discountedAttack(2, false);
             discountedAttack(3, false);
             discountedAttack(1, true);
+            exhaustReturn(true);
+            exhaustReturn(false);
+            drawPileTransfer();
+            openingIntent();
         }
         guardedDiscard();
         // The executor fixtures change the policy for two physical slots.

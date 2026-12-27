@@ -98,7 +98,7 @@ public final class Gameplay {
 
     // Keep engineSettled strict for steps already in flight.
     private static boolean readyForStep() {
-        if(!openingSelection()) return engineSettled();
+        if(!openingSelection()) return engineSettled(hasPlan() ? plan.plan.get(step).action : null);
         return winningRoute() && sts1solver.search.VanillaOpening.ready() && selectionAnswerFits(plan.plan.get(0).action);
     }
 
@@ -5666,6 +5666,19 @@ public final class Gameplay {
     }
 
     private static boolean engineSettled() {
+        return engineSettled(null);
+    }
+
+    private static boolean animationPending(Action next) {
+        // A fresh search reads every pile. Ordinary plays can overlap an
+        // exhaust animation unless the next step can bring the card back.
+        boolean readExhaust = next == null ? pending == null
+                : "Exhume".equals(next.cardId) || !next.autoPlays.isEmpty();
+        return sts1solver.search.VanillaCardSnapshot.pendingCostReset()
+                || sts1solver.mirror.EffectSettle.pendingLive(readExhaust);
+    }
+
+    private static boolean engineSettled(Action next) {
         try {
             GameActionManager gameActionManager = AbstractDungeon.actionManager;
             if (gameActionManager == null) {
@@ -5692,7 +5705,7 @@ public final class Gameplay {
                 return false;
             }
             return AbstractDungeon.player == null || !AbstractDungeon.player.isEndingTurn
-                    && !sts1solver.search.VanillaCardSnapshot.pendingCostReset();
+                    && !animationPending(next);
         }
         catch (Throwable throwable) {
             return false;
@@ -6058,6 +6071,7 @@ public final class Gameplay {
             if (pick && !answerStep) {
                 return "a screen is open";
             }
+            if (!pick && animationPending(answering)) return "engine busy";
             return null;
         }
         catch (Throwable throwable) {

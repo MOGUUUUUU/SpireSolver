@@ -1,8 +1,12 @@
 package sts1solver.mirror;
 
 import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.monsters.AbstractMonster;
+import com.megacrit.cardcrawl.vfx.AbstractGameEffect;
 import com.megacrit.cardcrawl.vfx.cardManip.ExhaustCardEffect;
+import com.megacrit.cardcrawl.vfx.combat.BattleStartEffect;
 import sts1solver.util.Log;
 
 import java.lang.reflect.Field;
@@ -15,9 +19,8 @@ import java.util.Set;
  * combat state that lands only at the END of their animation. Those have to be settled before the
  * object disappears, otherwise the sandbox keeps a value the live game would have cleared.
  *
- * <p>Audited the whole jar (all 293 {@code AbstractGameEffect} subclasses, see
- * {@code docs/ENGINE-FLOW.md}): exactly one class writes combat state in {@code update()} --
- * {@code com.megacrit.cardcrawl.vfx.cardManip.ExhaustCardEffect}, which at the end of its animation
+ * <p>The opening effect commits enemy intents before search. During replay,
+ * {@code ExhaustCardEffect} at the end of its animation
  * calls {@code AbstractCard.resetAttributes()} (block/damage/magicNumber/costForTurn) and, 0.3s in,
  * sets {@code fadingOut} when the card is not in hand. {@link ExhaustAttrs} covered the exhaust-pile
  * call site only; the other two call sites (a fizzled card in {@code limbo}:
@@ -42,6 +45,31 @@ public final class EffectSettle {
     private static boolean fieldLookupFailed;
 
     private EffectSettle() {
+    }
+
+    /** Read live effects only. The game owns their updates, including the initial
+     * showIntent call and the cost reset on a card that Exhume can recover. */
+    public static boolean pendingLive(boolean readExhaust) {
+        AbstractPlayer p = AbstractDungeon.player;
+        if (p == null) return false;
+        if (AbstractDungeon.topLevelEffects != null) {
+            for (AbstractGameEffect effect : AbstractDungeon.topLevelEffects) {
+                if (!(effect instanceof BattleStartEffect) || effect.isDone) continue;
+                for (AbstractMonster enemy : AbstractDungeon.getMonsters().monsters) {
+                    if (!enemy.isDeadOrEscaped() && enemy.intent == AbstractMonster.Intent.DEBUG)
+                        return true;
+                }
+            }
+        }
+        if (AbstractDungeon.effectList == null) return false;
+        for (AbstractGameEffect effect : AbstractDungeon.effectList) {
+            if (!(effect instanceof ExhaustCardEffect) || effect.isDone) continue;
+            AbstractCard c = cardOf((ExhaustCardEffect) effect);
+            if (c == null || c.costForTurn == c.cost) continue;
+            if (p.hand.contains(c) || p.drawPile.contains(c) || p.discardPile.contains(c)
+                    || readExhaust && p.exhaustPile.contains(c)) return true;
+        }
+        return false;
     }
 
     /** Applies the terminal state of state-carrying effects, then forgets them. Call before clearing. */
