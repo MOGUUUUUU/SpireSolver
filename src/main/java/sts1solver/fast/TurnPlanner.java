@@ -137,9 +137,14 @@ public final class TurnPlanner {
 
     /** Display-only win seen between slices. Does not expose the mutable move buffer. */
     public static final class Estimate {
-        public final int loss, potions, round;
+        public final int loss, potions, round, goldDelta;
+        public final VictoryOrder order;
         public Estimate(int loss,int potions,int round) {
+            this(loss,potions,round,0,VictoryOrder.HP_FIRST);
+        }
+        public Estimate(int loss,int potions,int round,int goldDelta,VictoryOrder order) {
             this.loss=loss; this.potions=potions; this.round=round;
+            this.goldDelta=goldDelta; this.order=order;
         }
     }
 

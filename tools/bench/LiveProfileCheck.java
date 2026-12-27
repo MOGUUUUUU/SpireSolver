@@ -107,7 +107,8 @@ final class LiveProfileCheck {
         for(int i=0;i<200 && Gameplay.searching();i++) Gameplay.advanceQuickForTest(50L);
         Solver.Result r=Gameplay.currentPlan();
         require(r!=null && r.win && r.planVerified && Gameplay.canExecute() && "tactical".equals(r.reason)
-                && r.endHp()==59 && r.potionsUsed==0 && r.plan.size()==1 && r.plan.get(0).endsInVictory(),
+                && r.endHp()==59 && r.potionsUsed==0 && r.plan.size()==1 && r.plan.get(0).endsInVictory()
+                && r.plan.get(0).damageDealt==1,
                 "Silent opening rejected with achievement and map mods");
         VanillaSnapshot.forSearch();
         rejectExtraMod();

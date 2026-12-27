@@ -13,6 +13,16 @@ public final class PotionNames {
         String name = action.label;
         if (name == null || name.isEmpty()) name = action.cardId;
         if (name == null || name.isEmpty()) name = "药水槽 " + (action.potionSlot + 1);
+        addName(name);
+    }
+
+    public void addStep(Solver.Step step) {
+        add(step.action);
+        if(!step.passiveNames.isEmpty())
+            for(String name:step.passiveNames.split("、")) addName(name);
+    }
+
+    private void addName(String name) {
         if (counts == null) counts = new LinkedHashMap<>();
         counts.merge(name, 1, Integer::sum);
     }
@@ -30,7 +40,7 @@ public final class PotionNames {
 
     public static String replay(List<Solver.Step> steps) {
         PotionNames names = new PotionNames();
-        for (Solver.Step step : steps) names.add(step.action);
+        for (Solver.Step step : steps) names.addStep(step);
         return names.text();
     }
 }

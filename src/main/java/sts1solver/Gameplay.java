@@ -24,6 +24,7 @@ import sts1solver.modsupport.ContentOrigin;
 import sts1solver.reflect.Reflect;
 import sts1solver.search.Action;
 import sts1solver.search.BossSplit;
+import sts1solver.search.CombatObjective;
 import sts1solver.search.EscapePolicy;
 import sts1solver.search.GrowthCredit;
 import sts1solver.search.Limits;
@@ -170,6 +171,11 @@ public final class Gameplay {
 
     private static String position(String digest) {
         StringBuilder key = new StringBuilder(Digest.stable(digest));
+        key.append('|').append(CombatObjective.thiefOrder()).append('|').append(AbstractDungeon.player.gold);
+        for (AbstractMonster m : AbstractDungeon.getMonsters().monsters) {
+            if ("Looter".equals(m.id) || "Mugger".equals(m.id))
+                key.append('|').append(Reflect.get(m.getClass(), "stolenGold", m));
+        }
         for (AbstractPotion potion : AbstractDungeon.player.potions) {
             key.append('|').append(potion == null ? "-" : potion.ID);
         }
@@ -1569,15 +1575,23 @@ public final class Gameplay {
         }
     }
 
+    public static boolean selectGoldFirst(boolean enabled) {
+        if (pending != null || executing() || deep != null ||
+                enabled == (CombatObjective.thiefOrder() == sts1solver.fast.VictoryOrder.GOLD_FIRST)) return false;
+        CombatObjective.setGoldFirst(enabled);
+        afterPolicyChange("盗贼战优先级");
+        return true;
+    }
+
     /**
-     * B222 (user m01003): a potion policy change invalidates work done under the old one.
+     * A policy change invalidates work done under the old one.
      *
      * <p>The parked tree is dropped (its search never saw the new directive) and a running quick
      * search is restarted the same way a second 计算 press does it, so the answer on screen is never
      * one that obeys the policy the player just changed away from. Deep search is left alone: it is a
      * separate job and it stores under the key it started with.
      */
-    private static void afterPotionPolicyChange() {
+    private static void afterPolicyChange(String policy) {
         executablePlan = null;
         plan = null;
         step = 0;
@@ -1585,12 +1599,12 @@ public final class Gameplay {
         clearPreview();
         clearTierViews();
         Hud.markStep(-1, -1, false);
-        Gameplay.releaseParked("the potion policy changed");
+        Gameplay.releaseParked("search policy changed");
         if (quick != null) {
             quickRestartRequested = true;
             Gameplay.stopQuickSolve();
         } else {
-            status = "药水策略已更新，请重新搜索";
+            status = policy + "已更新，请重新搜索";
             Hud.set(lines());
         }
     }
@@ -1635,7 +1649,7 @@ public final class Gameplay {
                 PotionPolicy.setMode(slot, current.id, modes[value]);
             }
         }
-        afterPotionPolicyChange();
+        afterPolicyChange("药水策略");
         return true;
     }
 
@@ -1646,7 +1660,7 @@ public final class Gameplay {
             if (row <= 0) {
                 sts1solver.search.Limits.setPotionsBanned(sts1solver.search.Limits.potionsOffered());
                 // B222 (user m01003): the parked tree was searched under the old policy.
-                Gameplay.afterPotionPolicyChange();
+                Gameplay.afterPolicyChange("药水策略");
                 Log.info("potion policy (m00448): whole belt -> "
                         + (sts1solver.search.Limits.potionsOffered() ? "allowed" : "banned"));
                 return;
@@ -1661,7 +1675,7 @@ public final class Gameplay {
             }
             PotionPolicy.cycle(slot, p.ID);
             // B222 (user m01003): a paused tree must not be resumed under a policy it never saw.
-            Gameplay.afterPotionPolicyChange();
+            Gameplay.afterPolicyChange("药水策略");
             // The label and the search both read this; make the next frame show the new state.
             Hud.set(Gameplay.lines());
         } catch (Throwable t) {

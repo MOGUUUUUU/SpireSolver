@@ -14,6 +14,10 @@ public final class Unit {
     public Unit() {}
     public Unit(int hp) { this.hp=maxHp=hp; }
     public boolean alive() { return hp>0 && !dead && !escaped && !halfDead; }
+    public boolean thief() {
+        int kind=EnemyOps.kind(this);
+        return kind==EnemyCatalog.LOOTER || kind==EnemyCatalog.MUGGER;
+    }
     public int power(String id) { return powers.get(id); }
     public boolean has(String id) { return powers.has(id); }
     public void set(String id,int amount) { powers.put(id,amount); }

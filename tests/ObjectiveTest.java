@@ -39,6 +39,18 @@ public final class ObjectiveTest {
         Solver.Result heal = line(true, false, 31, 5, true);
         Solver.Result zero = line(true, false, 30, 1, false);
         Solver.Result escape = line(true, true, 35, 1, false);
+        Solver.Result gold = line(true, false, 30, 5, false);
+        gold.goldDelta = 30;
+        check(Solver.betterForTest(gold, zero), "Gold beats faster lethal on equal HP");
+        check(sts1solver.ui.RouteMetrics.replay(gold).budget().contains("金币 +30"), "Show gold on replay");
+        Solver.Result thief = line(true, false, 28, 1, false);
+        thief.goldDelta = 55;
+        check(Solver.betterForTest(gold, thief), "Keep HP by default");
+        thief.order = gold.order = sts1solver.fast.VictoryOrder.GOLD_FIRST;
+        check(Solver.betterForTest(thief, gold) && !Solver.betterForTest(gold, thief),
+                "Keep more gold during refinement");
+        check(sts1solver.ui.RouteMetrics.replay(thief).improves(sts1solver.ui.RouteMetrics.replay(gold)),
+                "The panel uses the verified order");
         zero.postHeal = 20;
         check(!escape.win && !escape.completeVictory, "No escape may count as a victory");
         check(heal.potionHpSpent == 9 && Solver.bestOf(new Solver.Result[]{escape, zero, heal}) == zero,

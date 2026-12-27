@@ -29,7 +29,7 @@ final class BattleView {
         RouteMetrics summary;
         List<Bottle> bottles = new ArrayList<>();
         List<Turn> turns = new ArrayList<>();
-        List<String> items = new ArrayList<>();
+        boolean goldFirst;
         void closeMenu() { dropdown=menuBottle=""; menuScroll=-1; }
     }
     static final class Turn {
@@ -41,15 +41,18 @@ final class BattleView {
             this.damaged=damaged; this.potions=potionNames.isEmpty()?"":"用药 "+potionNames;
         }
         Turn add(String text, int color, int step) {
-            pills.add(new Pill(text,color,step));
+            return add(text,color,step,"");
+        }
+        Turn add(String text,int color,int step,String detail) {
+            pills.add(new Pill(text,color,step,detail));
             return this;
         }
     }
     private static final class Pill {
-        final String text;
+        final String text, detail;
         final int color, step;
         int x,y,w;
-        Pill(String text,int color,int step) { this.text=text; this.color=color; this.step=step; }
+        Pill(String text,int color,int step,String detail) { this.detail=detail; this.text=text; this.color=color; this.step=step; }
     }
     private static final class Area extends Rectangle {
         final String name;
@@ -152,7 +155,7 @@ final class BattleView {
         g.drawString(str.substring(mark+damage.length()),left+fm.stringWidth(damage),base);
     }
     private void button(String id,String name,int x,int y,int w,boolean enabled) {
-        boolean selected=id.equals(s.side);
+        boolean selected=id.equals(s.side) || id.equals(s.goldFirst?"goldFirst":"hpFirst");
         boolean hover=enabled && id.equals(s.hover);
         boolean stop=id.equals("stop") || id.equals("halt");
         box(x,y,w,34,6,!enabled?SURFACE:hover?HOVER:selected?0x233949:RAISED,
@@ -206,16 +209,17 @@ final class BattleView {
         for(int i=0;i<n;i++) {
             Turn row=s.turns.get(i);
             int x=104, py=8;
+            int line=row.pills.isEmpty() || row.pills.get(0).detail.isEmpty()?34:52;
             for(Pill p:row.pills) {
-                p.w=Math.min(end-104,fm.stringWidth(p.text)+26);
-                if(x+p.w>end) {x=104;py+=34;}
+                p.w=Math.min(end-104,Math.max(fm.stringWidth(p.text),metrics(12).stringWidth(p.detail))+26);
+                if(x+p.w>end) {x=104;py+=line;}
                 p.x=x; p.y=py; x+=p.w+6;
                 if(p.step>=0 && p.step<=s.current) {
                     active=i;
                     focus=y+py;
                 }
             }
-            heights[i]=py+36+(compact && !row.stats.isEmpty()?20:0);
+            heights[i]=py+line+2+(compact && !row.stats.isEmpty()?20:0);
             if(!row.potions.isEmpty() && metrics(13).stringWidth(row.potions)>(compact?w-330:w-end-35))
                 heights[i]+=20;
             y+=heights[i]+8;
@@ -254,11 +258,13 @@ final class BattleView {
                     boolean next=p.step==s.current && current;
                     boolean past=p.step>=0 && p.step<s.current;
                     int py=y+p.y;
-                    box(p.x,py,p.w,28,4,next?0x343133:RAISED,next?GOLD:current?BORDER:LINE);
-                    box(p.x+8,py+7,3,14,0,past?MUTED:p.color,past?MUTED:p.color);
+                    int ph=p.detail.isEmpty()?28:46;
+                    box(p.x,py,p.w,ph,4,next?0x343133:RAISED,next?GOLD:current?BORDER:LINE);
+                    box(p.x+8,py+7,3,ph-14,0,past?MUTED:p.color,past?MUTED:p.color);
                     int loss=p.text.lastIndexOf("预计 -");
                     text(p.text,p.x+16,py+14,p.w-21,14,next?0xffdf7a:past?MUTED:WHITE,0,
                             loss<0?"":p.text.substring(loss));
+                    if(!p.detail.isEmpty()) text(p.detail,p.x+16,py+33,p.w-21,12,past?MUTED:SOFT,0);
                 }
                 g.setComposite(AlphaComposite.SrcOver);
             }
@@ -404,9 +410,22 @@ final class BattleView {
             text("预期省血",104,y+40,60,13,smart?SOFT:MUTED,0);
             select("hp"+(i+1),bottle.hp,HP,168,y+23,86,active && smart);
         }
-        text("智能仅在省血超过预期时用药，胜利优先。",14,h-33,w-28,12,SOFT,0);
+        text(s.goldFirst?"盗贼战可能用药追回金币，胜利优先。":"智能仅在省血超过预期时用药，胜利优先。",14,h-33,w-28,12,SOFT,0);
         text(s.dropdown.startsWith("hp")?"滚轮选择 0 至 99 HP":maxSide>0?
                 "滚轮查看更多药水    "+(start+1)+" / "+s.bottles.size():"修改后请重新搜索。",14,h-15,w-28,13,MUTED,0);
+    }
+    private void growth(int w) {
+        text("盗贼战优先级",16,81,w-32,15,WHITE,0);
+        boolean editable=!s.play && !s.settling;
+        button("hpFirst","血量优先",16,101,115,editable);
+        button("goldFirst","金币优先",w-131,101,115,editable);
+        text(s.goldFirst?"先保住金币，可能多掉血或用药。":"先减少战损，同等战损多拿金币。",16,161,w-32,14,GOLD,0);
+        text("两种模式都优先获胜。金币包括",16,193,w-32,14,SOFT,0);
+        text("追回的赃款和盗贼战的金币奖励。",16,216,w-32,14,SOFT,0);
+        box(16,241,w-32,1,0,LINE,LINE);
+        text("其他战斗",16,267,w-32,15,WHITE,0);
+        text("血量和用药成本相同时，优先用",16,295,w-32,14,SOFT,0);
+        text("许愿等卡牌赚取更多金币。",16,318,w-32,14,SOFT,0);
     }
     private void sidebar(int w,int h) {
         panel(w,h);
@@ -418,7 +437,6 @@ final class BattleView {
         box(12,55,w-24,1,0,BORDER,BORDER);
         if(config) settings(w,h);
         else if(pot) potions(w,h);
-        else for(int i=0;i<s.items.size();i++)
-            text(s.items.get(i),16,83+i*42,w-32,14,SOFT,0);
+        else growth(w);
     }
 }

@@ -1,8 +1,15 @@
 package sts1solver.search;
 
+import sts1solver.fast.VictoryOrder;
+
 /** Lexicographic objective for routes from the same combat snapshot. */
 public final class CombatObjective {
     private CombatObjective() {}
+    private static VictoryOrder thiefOrder = VictoryOrder.HP_FIRST;
+    public static VictoryOrder thiefOrder() { return thiefOrder; }
+    public static void setGoldFirst(boolean enabled) {
+        thiefOrder = enabled ? VictoryOrder.GOLD_FIRST : VictoryOrder.HP_FIRST;
+    }
 
     /**
      * Negative means the first route is preferable. Loss is signed opening HP minus
@@ -27,11 +34,7 @@ public final class CombatObjective {
         boolean victory = won && !escaped;
         boolean otherVictory = otherWon && !otherEscaped;
         if (victory != otherVictory) return victory ? -1 : 1;
-        int cost = victory ? Long.compare((long) loss + expectedHp, (long) otherLoss + otherExpectedHp)
-                : Integer.compare(loss, otherLoss);
-        if (cost != 0) return cost;
-        if (potions != otherPotions) return Integer.compare(potions, otherPotions);
-        if (loss != otherLoss) return Integer.compare(loss, otherLoss);
-        return Integer.compare(turn, otherTurn);
+        return VictoryOrder.HP_FIRST.compare(loss, victory ? expectedHp : 0, potions, 0, turn,
+                otherLoss, victory ? otherExpectedHp : 0, otherPotions, 0, otherTurn);
     }
 }

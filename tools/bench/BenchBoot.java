@@ -64,6 +64,14 @@ public final class BenchBoot extends ApplicationAdapter {
             player.getDeclaredMethod("obtainPotion",new javassist.CtClass[]{
                 pool.get("com.megacrit.cardcrawl.potions.AbstractPotion")
             }).instrument(sts1solver.mirror.PotionFlashQuiet.Site01.instrument());
+            if(pool.find("sts1solver.search.ReplayStats")!=null) {
+                java.lang.reflect.Method editor=Class.forName("sts1solver.search.ReplayStats")
+                        .getMethod("editor",boolean.class);
+                player.getDeclaredMethod("damage").instrument((javassist.expr.ExprEditor)editor.invoke(null,true));
+                javassist.CtClass monster=pool.get("com.megacrit.cardcrawl.monsters.AbstractMonster");
+                monster.getDeclaredMethod("damage").instrument((javassist.expr.ExprEditor)editor.invoke(null,false));
+                monster.toClass();
+            }
             player.toClass();
             // Old solver jars do not ship the optional sampler hooks.
             if (pool.find("sts1solver.mirror.TrailGrid")!=null) {

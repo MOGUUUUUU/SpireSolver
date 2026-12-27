@@ -238,6 +238,18 @@ public final class VanillaSnapshot {
         List<AbstractMonster> room=AbstractDungeon.getMonsters().monsters;
         s.enemies=new Unit[room.size()];
         for(int i=0;i<room.size();i++) enemy(i,room.get(i));
+        // The ordinary reward differs between lines only if the whole group can flee.
+        // Roll on a detached stream, never on the live dungeon RNG.
+        for(Unit u:s.enemies) if(u.alive() && u.thief()) {
+            int reward=0;
+            if(AbstractDungeon.getCurrRoom() instanceof com.megacrit.cardcrawl.rooms.MonsterRoom) {
+                reward=Settings.isDailyRun || AbstractDungeon.treasureRng==null ? 15 :
+                        rng(AbstractDungeon.treasureRng).random(10,20);
+                if(p.hasRelic("Golden Idol")) reward+=Math.round(reward*.25f);
+            }
+            s.vars.put("thiefRoomGold",reward);
+            break;
+        }
         for(AbstractRelic r:p.relics) {
             if(s.relic(r.relicId)) throw unknown("重复遗物",r.relicId);
             s.relics.put(r.relicId,r.counter);
@@ -250,7 +262,7 @@ public final class VanillaSnapshot {
             PotionPolicy.Mode mode=PotionPolicy.modeFor(i,potion.ID);
             s.policy[i]=mode==PotionPolicy.Mode.DISABLED?-1:mode==PotionPolicy.Mode.FORCE?1:0;
             if(s.policy[i]==1) s.required|=1<<i;
-            else if(s.policy[i]==0) s.price[i]=PotionPolicy.expectedHp(i,potion.ID);
+            if(s.policy[i]==0 || DeathSaves.FAIRY_POTION.equals(potion.ID)) s.price[i]=PotionPolicy.expectedHp(i,potion.ID);
         }
         s.cardRandom=rng(AbstractDungeon.cardRandomRng);
         s.shuffle=rng(AbstractDungeon.shuffleRng); s.ai=rng(AbstractDungeon.aiRng);

@@ -130,6 +130,7 @@ public final class ItemRouteCheck {
         for(Solver.Step step:result.plan) {
             Action action=step.action;
             path.add(action);
+            used+=step.passiveUsed; charged+=step.passivePrice;
             if(action.isEndTurn()) ends++;
             if(action.isPotion()) {
                 used++;
@@ -232,6 +233,21 @@ public final class ItemRouteCheck {
             give(p,DEAD_BRANCH); give(p,CHARONS_ASHES);
             requireTurns(solve(80,0,0),1);
         });
+        trial("Fight.replayMetrics",()->{
+            AbstractPlayer p=start(79705,12);
+            ReplayStats stats=ReplayStats.begin();
+            try {
+                p.currentBlock=7;
+                p.damage(new com.megacrit.cardcrawl.cards.DamageInfo(enemy(0),3));
+                p.damage(new com.megacrit.cardcrawl.cards.DamageInfo(enemy(0),6));
+                enemy(0).damage(new com.megacrit.cardcrawl.cards.DamageInfo(p,4));
+                enemy(0).damage(new com.megacrit.cardcrawl.cards.DamageInfo(p,5));
+                Solver.Step step=new Solver.Step(Action.endTurn(),"",1,p.currentHealth,0,0,null,null,null);
+                stats.finish(step);
+                check(step.damagePrevented==7 && step.damageDealt==9,
+                        "Unexpected hit totals "+step.damagePrevented+"/"+step.damageDealt);
+            } finally { ReplayStats.clear(); }
+        });
         trial("Fight.specimen",()->{
             AbstractPlayer p=room(79705,2,0,"exordium.Cultist");
             p.currentHealth=p.maxHealth;
@@ -285,7 +301,7 @@ public final class ItemRouteCheck {
             cards(p.hand); cards(p.drawPile,"Strike_R"); cards(p.discardPile);
             give(p,LIZARD_TAIL,-1); give(p,MAGIC_FLOWER); give(p,SACRED_BARK);
             if(fairy) equip(p,0,FAIRY_POTION,"DISABLED",9);
-            requireTurns(solve(fairy?72:60,0,0),1);
+            requireTurns(solve(fairy?72:60,1,fairy?9:18),1);
         });
         for(int hp:new int[]{40,54}) trial("Fight.hand."+hp,()->{
             // The discounted Bash does not trigger Necronomicon. The next
@@ -348,7 +364,7 @@ public final class ItemRouteCheck {
                 give(p,MAGIC_FLOWER);
                 if(bark) give(p,SACRED_BARK);
                 ItemBeltCheck.pool(true);
-                Solver.Result r=solve(bark?72:36,0,0);
+                Solver.Result r=solve(bark?72:36,1,18);
                 check(r.plan.get(0).action.cardId.equals("Venomology"),"did not brew the fairy");
             });
             trial("Recipe.fire."+bark,()->{
@@ -476,7 +492,7 @@ public final class ItemRouteCheck {
             EnergyPanel.totalCount=0;
             cards(p.hand,"Bloodletting","Strike_R");
             equip(p,0,FAIRY_POTION,"DISABLED",9);
-            solve(24,0,0);
+            solve(24,1,9);
         });
         trial("Route.dualForce",()->{
             AbstractPlayer p=start(79101,40);
@@ -678,7 +694,7 @@ public final class ItemRouteCheck {
                 fireStream(1);
                 // A different bottle in the same physical slot must not
                 // discharge an unmet manual requirement on an auto-Fairy.
-                Solver.Result r=solve(force?-1:bark?48:24,1,3);
+                Solver.Result r=solve(force?-1:bark?48:24,2,21);
                 if(!force) {
                     requireDrinks(r,FIRE_POTION);
                     check(r.plan.get(r.plan.size()-1).action.potionSlot==0,"wrong replacement");
@@ -800,9 +816,9 @@ public final class ItemRouteCheck {
             equip(p,1,FAIRY_POTION,"DISABLED",7);
             equip(p,4,FAIRY_POTION,"DISABLED",7);
             Gameplay.tick();
-            Solver.Result r=solve(4,0,0);
+            Solver.Result r=pain?solve(4,3,32):solve(2,2,14);
             ItemExecutionCheck.execute(label,r);
-            check(p.getRelic(LIZARD_TAIL.id).counter==-2,"Tail not consumed");
+            check(p.getRelic(LIZARD_TAIL.id).counter==(pain?-2:-1),"Wrong Tail use");
         });
         for(boolean right:new boolean[]{false,true}) {
             for(boolean free:new boolean[]{false,true}) trial("Execute.twins."+right+"."+free,()->{
@@ -859,7 +875,7 @@ public final class ItemRouteCheck {
             Limits.setPotionExpectation(0,FIRE_POTION.id+":2");
             fireStream(2);
             Gameplay.tick();
-            Solver.Result r=solve(bark?48:24,2,4);
+            Solver.Result r=solve(bark?48:24,3,22);
             requireTurns(r,1);
             requireDrinks(r,FIRE_POTION,FIRE_POTION);
             for(Solver.Step step:r.plan) if(step.action.isPotion())
@@ -900,6 +916,79 @@ public final class ItemRouteCheck {
         });
     }
 
+    private static void gold() {
+        // Report 20261227-231057. Use the logged piles, HP and opening intent.
+        // The report omits stream words and relic counters. Fix the Madness
+        // draw to the observed Wish pick and use synthetic streams thereafter.
+        trial("Gold.giantHead",()->{
+            AbstractPlayer p=room(79902,1,12,"beyond.GiantHead","Watcher");
+            p.maxHealth=84; p.currentHealth=58; p.isBloodied=false;
+            enemy(0).maxHealth=enemy(0).currentHealth=520;
+            enemy(0).setMove((byte)1,com.megacrit.cardcrawl.monsters.AbstractMonster.Intent.DEBUFF);
+            enemy(0).createIntent();
+            enemy(0).moveHistory.clear(); enemy(0).moveHistory.add((byte)1);
+            if(!enemy(0).hasPower("Slow")) enemy(0).powers.add(new com.megacrit.cardcrawl.powers.SlowPower(enemy(0),0));
+            for(Relic relic:new Relic[]{PURE_WATER,BOOT,NUNCHAKU,VIOLET_LOTUS,VAJRA,BAG_OF_PREPARATION,
+                    SUNDIAL,BLOOD_VIAL,MEMBERSHIP_CARD,RUNIC_PYRAMID,MEAT_ON_THE_BONE,PEN_NIB}) give(p,relic);
+            p.powers.add(new com.megacrit.cardcrawl.powers.StrengthPower(p,1));
+            cards(p.hand,"Miracle","Defend_P","Tantrum","Madness","Strike_P","Halt","Wish","Strike_P");
+            for(int i:new int[]{2,3,6}) p.hand.group.get(i).upgrade();
+            cards(p.drawPile,"Wallop","Eruption","Strike_P","Vault","FearNoEvil","Vigilance",
+                    "FlurryOfBlows","Master of Strategy","AscendersBane");
+            for(int i:new int[]{0,1,3}) p.drawPile.group.get(i).upgrade();
+            cards(p.discardPile);
+            bottle(p,0,SWIFT_POTION); bottle(p,1,DEXTERITY_POTION);
+            EnergyPanel.totalCount=3;
+            long seed=1;
+            while(new Random(seed).random(6)!=5) seed++;
+            AbstractDungeon.cardRandomRng=new Random(seed);
+            Solver.Result r=solve(58,0,0);
+            check(r.goldDelta==30,"missed zero-loss Wish+ gold");
+        });
+        for(boolean upgraded:new boolean[]{false,true}) trial("Gold.wish."+upgraded,()->{
+            AbstractPlayer p=room(79900,1,0,"exordium.Cultist","Watcher");
+            p.currentHealth=p.maxHealth;
+            enemy(0).currentHealth=6;
+            cards(p.hand,"Strike_P","Wish");
+            if(upgraded) p.hand.group.get(1).upgrade();
+            cards(p.drawPile); cards(p.discardPile);
+            EnergyPanel.totalCount=4;
+            int before=p.gold;
+            Solver.Result r=solve(p.maxHealth,0,0);
+            check(r.goldDelta==(upgraded?30:25) && p.gold==before,"wrong Wish reward");
+            check(r.plan.get(0).action.choice.contains("FameAndFortune"),"wrong Wish option");
+        });
+        trial("Gold.split",()->{
+            AbstractPlayer p=room(79903,2,0,"exordium.Looter");
+            for(int i=0;i<2;i++) {
+                enemy(i).currentHealth=6;
+                enemy(i).setMove((byte)3,com.megacrit.cardcrawl.monsters.AbstractMonster.Intent.ESCAPE);
+                enemy(i).createIntent();
+                check(Reflect.set(enemy(i).getClass(),"stolenGold",enemy(i),i==0?15:40),"missing stolenGold");
+            }
+            cards(p.hand,"Strike_R"); cards(p.drawPile); cards(p.discardPile);
+            Solver.Result r=solve(48,0,0);
+            check(r.goldDelta>=50 && r.goldDelta<=60 && r.plan.get(0).monsterHp[1]==0,
+                    "should collect the larger stolen pile and one room reward");
+        });
+        for(String species:new String[]{"exordium.Looter","city.Mugger"})
+            for(boolean goldFirst:new boolean[]{false,true}) trial("Gold."+species+"."+goldFirst,()->{
+                AbstractPlayer p=room(79901,1,0,species);
+                p.gold=60;
+                enemy(0).currentHealth=10;
+                enemy(0).setMove((byte)3,com.megacrit.cardcrawl.monsters.AbstractMonster.Intent.ESCAPE);
+                enemy(0).createIntent();
+                check(Reflect.set(enemy(0).getClass(),"stolenGold",enemy(0),40),"missing stolenGold");
+                cards(p.hand,"Hemokinesis"); cards(p.drawPile); cards(p.discardPile);
+                CombatObjective.setGoldFirst(goldFirst);
+                try {
+                    Solver.Result r=solve(goldFirst?46:48,0,0);
+                    check(goldFirst?r.goldDelta>=50 && r.goldDelta<=60:r.goldDelta==0,"gold "+r.goldDelta);
+                    check(p.gold==60,"replay leaked gold");
+                } finally { CombatObjective.setGoldFirst(false); }
+            });
+    }
+
     private static void group(String name,Runnable checks) {
         int start=passed,errors=failed,win=won,actions=steps,bottles=drinks,ends=turnEnds;
         checks.run();
@@ -926,6 +1015,7 @@ public final class ItemRouteCheck {
             group("fight",ItemRouteCheck::encounters);
             group("recipe",ItemRouteCheck::recipes);
             group("reward",ItemRouteCheck::rewards);
+            group("gold",ItemRouteCheck::gold);
             group("supply",ItemRouteCheck::supply);
             group("pending",ItemRouteCheck::pending);
             group("execute",ItemRouteCheck::execution);

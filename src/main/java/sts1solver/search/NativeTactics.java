@@ -1261,7 +1261,7 @@ final class NativeTactics {
     private void general() {
         baseGenerated=generated; baseExpanded=expanded;
         previousSteps=in.kernelSteps;
-        vanilla=new BattlePlanner(fallbackRoot);
+        vanilla=new BattlePlanner(fallbackRoot,CombatObjective.thiefOrder());
         in.hp=fallbackRoot.player.hp;
         turn=fallbackRoot.turn;
         fallbackRoot=null;
@@ -1408,10 +1408,10 @@ final class NativeTactics {
             if(!ready) return null;
         }
         Estimate win=candidate();
-        if(win==null || retained!=null && CombatObjective.compare(true,false,win.loss,
-                potionCost(win.potions),win.potions,turn+win.round,
-                true,false,Solver.netValueOf(retained),retained.potionHpSpent,
-                retained.potionsUsed,retained.predictedTurns)>=0) {
+        if(win==null || retained!=null && win.order.compare(win.loss,
+                potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,
+                Solver.netValueOf(retained),retained.potionHpSpent,
+                retained.potionsUsed,retained.goldDelta,retained.predictedTurns)>=0) {
             pending=false;
             outcome=proved?"proved":win==null?"incomplete":"retained";
             if(win==null && finish!=null) outcome="unsupported";

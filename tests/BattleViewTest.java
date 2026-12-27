@@ -153,7 +153,13 @@ public class BattleViewTest {
               && !"battle".equals(view.at(285,393)) && !"refine".equals(view.at(285,345)),
               "No action or auto-play toggle can bypass an outstanding settlement");
         check("close".equals(view.at(s.width+SIDE-42,28)),"A stopped execution does not lock the sidebar");
+        s.side="growth";
+        check(!"goldFirst".equals(new BattleView(s).at(left+180,115)),"No priority change while settling");
         s.settling=false;
+        view=new BattleView(s);
+        check("hpFirst".equals(view.at(left+70,115)) && "goldFirst".equals(view.at(left+180,115)),
+                "Both thief priorities are clickable");
+        save(view,"growth");
         s.side="settings"; s.seconds=10; s.pace=450;
         view=new BattleView(s);
         save(view,"settings");

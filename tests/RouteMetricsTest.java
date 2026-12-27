@@ -33,8 +33,10 @@ public final class RouteMetricsTest {
                 false, 0, 0, 0, 5, 0, false);
         r.startHp = 62;
         RouteMetrics budget = RouteMetrics.replay(r);
+        assert RouteMetrics.replay(r,60).budget().contains("HP 变化 -2 / +3");
+        assert !RouteMetrics.preview(path.subList(1,3),62,2).budget().contains("用药");
         assert budget.turns == 4 && budget.loss == -3 && budget.potions == 1;
-        assert budget.budget().contains("净回复 3 HP") && budget.budget().contains("用药 1 瓶（格挡药水）");
+        assert budget.budget().contains("HP 变化 0 / +3") && budget.budget().contains("用药 1 瓶（格挡药水）");
         assert budget.budget().equals(RouteMetrics.preview(path, 62, 0).budget());
         RouteRow first = RouteMetrics.turn(r, 0);
         assert first.health.equals("HP 62 → 60") && first.damaged;
@@ -49,7 +51,7 @@ public final class RouteMetricsTest {
             assert preview.stats.equals(RouteMetrics.turn(r, i).stats);
         }
         assert RouteMetrics.preview(path.subList(0,3), 62, 2).turns == 1;
-        assert RouteMetrics.preview(path.subList(0,3), 62, 2).budget().contains("扣血 2 HP");
+        assert RouteMetrics.preview(path.subList(0,3), 62, 2).budget().contains("HP 变化 0 / -2");
         assert RouteMetrics.projected(null, 62, "") == null;
         String projection = RouteMetrics.projected(new TurnPlanner.Estimate(4,1,2), 62, "力量药水").budget();
         assert projection.startsWith("3 回合") && projection.contains("剩余 58 HP") && projection.contains("力量药水");

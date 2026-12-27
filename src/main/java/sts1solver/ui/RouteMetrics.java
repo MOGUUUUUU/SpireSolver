@@ -3,7 +3,7 @@ package sts1solver.ui;
 import java.util.List;
 import sts1solver.fast.TurnPlanner;
 import sts1solver.search.Action;
-import sts1solver.search.CombatObjective;
+import sts1solver.fast.VictoryOrder;
 import sts1solver.search.PotionNames;
 import sts1solver.search.PotionPolicy;
 import sts1solver.search.Solver;
@@ -13,6 +13,10 @@ public final class RouteMetrics {
     public final int turns, loss, potions, endHp;
     public final String potionNames;
     private final int expected;
+    private int currentDelta;
+    private int goldDelta;
+    private VictoryOrder order=VictoryOrder.HP_FIRST;
+    private boolean passive;
 
     RouteMetrics(int turns, int loss, int potions, int endHp, int expected, String potionNames) {
         this.turns = turns;
@@ -24,18 +28,30 @@ public final class RouteMetrics {
     }
 
     public static RouteMetrics replay(Solver.Result result) {
-        List<Solver.Step> steps = result.plan;
-        int turns = steps.isEmpty() ? 0 : steps.get(steps.size()-1).turn - steps.get(0).turn + 1;
-        int hp = result.endHp();
-        int loss = result.startHp >= 0 && hp >= 0 ? result.startHp - hp : result.hpLoss;
-        return new RouteMetrics(turns, loss, result.potionsUsed, hp, result.potionHpSpent,
+        return replay(result, result.startHp);
+    }
+
+    public static RouteMetrics replay(Solver.Result result,int liveHp) {
+        List<Solver.Step> steps=result.plan;
+        int turns=steps.isEmpty()?0:steps.get(steps.size()-1).turn-steps.get(0).turn+1;
+        int hp=result.endHp();
+        int loss=result.startHp>=0 && hp>=0?result.startHp-hp:result.hpLoss;
+        RouteMetrics metrics=new RouteMetrics(turns, loss, result.potionsUsed, hp, result.potionHpSpent,
                 result.potionsUsed == 0 ? "" : PotionNames.replay(steps));
+        if(result.startHp>=0 && liveHp>=0) metrics.currentDelta=liveHp-result.startHp;
+        metrics.goldDelta=result.goldDelta;
+        metrics.order=result.order;
+        for(Solver.Step step:steps) if(step.passiveUsed>0) { metrics.passive=true; break; }
+        return metrics;
     }
 
     public static RouteMetrics projected(TurnPlanner.Estimate estimate, int startHp, String potionName) {
         if (estimate == null) return null;
-        return new RouteMetrics(estimate.round + 1, estimate.loss, estimate.potions,
+        RouteMetrics metrics=new RouteMetrics(estimate.round + 1, estimate.loss, estimate.potions,
                 startHp - estimate.loss, 0, potionName);
+        metrics.goldDelta=estimate.goldDelta;
+        metrics.order=estimate.order;
+        return metrics;
     }
 
     public static RouteMetrics preview(List<Action> path, int startHp, int loss) {
@@ -63,8 +79,8 @@ public final class RouteMetrics {
     }
 
     public boolean improves(RouteMetrics prior) {
-        return prior == null || CombatObjective.compare(true, false, loss, expected, potions, turns,
-                true, false, prior.loss, prior.expected, prior.potions, prior.turns) < 0;
+        return prior == null || order.compare(loss, expected, potions, goldDelta, turns,
+                prior.loss, prior.expected, prior.potions, prior.goldDelta, prior.turns) < 0;
     }
 
     public String budget() {
@@ -72,11 +88,33 @@ public final class RouteMetrics {
     }
 
     String lossText() {
-        return (loss < 0 ? "净回复 " + -loss : "扣血 " + loss) + " HP";
+        return "HP 变化 "+signed(currentDelta)+" / "+signed(-loss);
+    }
+
+    private static String signed(int n) { return n>0?"+"+n:Integer.toString(n); }
+
+    /** Each line includes all decisions so far in this turn, including enemy settlement. */
+    static String[] progress(Solver.Result result) {
+        String[] lines=new String[result.plan.size()];
+        int turn=-1, damage=0, prevented=0, used=0, hp=result.startHp;
+        for(int i=0;i<lines.length;i++) {
+            Solver.Step step=result.plan.get(i);
+            if(i==0 || step.turn!=turn) {
+                turn=step.turn;
+                if(i>0) hp=result.plan.get(i-1).hp;
+                damage=prevented=used=0;
+            }
+            damage+=step.damageDealt;
+            prevented+=step.damagePrevented;
+            used+=step.passiveUsed+(step.action.isPotion()?1:0);
+            lines[i]="伤害 "+damage+"  减免 "+prevented+"  HP "+(hp<0?"—":signed(step.hp-hp))+"  药 "+used;
+        }
+        return lines;
     }
 
     String budget(boolean showNames) {
-        return turns + " 回合    ·    " + lossText() + "    ·    用药 " + potions + " 瓶"
+        return turns + " 回合    ·    " + lossText() + (goldDelta==0?"":"    ·    金币 "+signed(goldDelta))
+                + (potions==0?"":"    ·    用药 " + potions + (passive?" 次":" 瓶"))
                 + (showNames && !potionNames.isEmpty() ? "（" + potionNames + "）" : "")
                 + (endHp < 0 ? "" : "    ·    剩余 " + endHp + " HP");
     }
@@ -92,7 +130,7 @@ public final class RouteMetrics {
         PotionNames names = new PotionNames();
         for (int i=first; i < steps.size() && steps.get(i).turn == start.turn; i++) {
             last = steps.get(i);
-            names.add(last.action);
+            names.addStep(last);
         }
         int hp = first == 0 ? result.startHp : steps.get(first-1).hp;
         boolean ends = last.action.isEndTurn();

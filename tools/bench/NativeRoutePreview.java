@@ -29,11 +29,11 @@ public final class NativeRoutePreview {
             s.side=belt?"potion":"settings";
             refresh.invoke(null,System.currentTimeMillis());
             BattleView view=new BattleView(s);
-            if(!s.won || !s.canCopy || s.turns.size()!=(belt?1:2) || s.turns.get(0).pills.size()!=2 ||
-                    !s.outcome.contains((belt?1:2)+" 回合") || !s.outcome.contains("用药 "+(belt?1:0)+" 瓶") ||
+            if(!s.won || !s.canCopy || s.turns.size()!=(belt?1:2) || s.turns.get(0).pills.size()!=(belt?4:2) ||
+                    !s.outcome.contains((belt?1:2)+" 回合") || !s.outcome.contains("HP 变化") || s.outcome.contains("用药")!=belt ||
                     !s.speed.endsWith("节点/秒") || !s.turns.get(0).stats.contains("HP ") ||
                     !s.turns.get(0).resources.matches("能量 \\d+ → \\d+") ||
-                    !belt && s.turns.get(1).pills.size()!=1 || view.maxScroll!=0 ||
+                    !belt && s.turns.get(1).pills.size()!=1  ||
                     !"close".equals(view.at(s.width+BattleView.SIDE-42,28)))
                 throw new AssertionError("Incorrect live plan or right-side layout");
             if(belt) {

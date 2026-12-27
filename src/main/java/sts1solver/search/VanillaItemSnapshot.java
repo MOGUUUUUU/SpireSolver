@@ -69,7 +69,7 @@ public final class VanillaItemSnapshot {
             int i=slot*ItemPool.COUNT+potion.ordinal();
             PotionPolicy.Mode mode=PotionPolicy.modeFor(slot,potion.id);
             policies[i]=mode==PotionPolicy.Mode.DISABLED?-1:mode==PotionPolicy.Mode.FORCE?1:0;
-            prices[i]=mode==PotionPolicy.Mode.SMART?PotionPolicy.expectedHp(slot,potion.id):0;
+            prices[i]=mode==PotionPolicy.Mode.SMART || potion==Potion.FAIRY_POTION?PotionPolicy.expectedHp(slot,potion.id):0;
         }
         return new ItemPool(PotionHelper.potions.toArray(new String[0]),PotionHelper.POTION_COMMON_CHANCE,
                 PotionHelper.POTION_UNCOMMON_CHANCE,policies,prices);

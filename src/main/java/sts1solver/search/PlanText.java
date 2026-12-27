@@ -29,6 +29,7 @@ public final class PlanText {
             StringBuilder w = new StringBuilder("可赢（");
             w.append(winBest(r.frontierExhausted, r.promoted, r.deferred));
             w.append(PlanText.costText(r.hpLoss, r.potionsUsed, r.potionHpSpent));
+            if (r.goldDelta != 0) w.append("，金币 ").append(r.goldDelta > 0 ? "+" : "").append(r.goldDelta);
             if (r.potionsUsed > 0) w.append(" · ").append(PotionNames.replay(r.plan));
             w.append("）");
             // The "N candidates are still open" tail only belongs on a search that stopped on a

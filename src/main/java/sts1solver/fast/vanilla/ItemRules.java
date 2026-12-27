@@ -10,6 +10,8 @@ import static sts1solver.fast.vanilla.ItemIndex.Relic.*;
  * buffs and post-victory rewards are outside this interval. In particular
  * Burning Blood must not be added to HP on the last combat action. */
 public final class ItemRules {
+    public static final int TAIL_PRICE=18, OMAMORI_PRICE=9;
+
     private ItemRules() {}
 
     public static boolean relic(String id) { return ItemIndex.relic(id)!=null; }
@@ -104,6 +106,7 @@ public final class ItemRules {
     public static boolean obtainCurse(Combat c) {
         if(c.s.counter(OMAMORI.id)>0) {
             c.s.relics.add(OMAMORI.id,-1);
+            c.s.consumed++; c.s.potionPrice+=OMAMORI_PRICE;
             return false;
         }
         for(int i=0;i<c.s.relics.n;i++) switch(ItemIndex.relic(c.s.relics.keys[i])) {
@@ -294,6 +297,7 @@ public final class ItemRules {
             int n=Math.max(1,(int)(s.player.maxHp*(s.potency[i]/100f)));
             s.player.hp=0;
             c.heal(n);
+            s.consumed++; s.potionPrice+=s.price[i];
             s.potions[i]=null;
             s.potency[i]=s.price[i]=s.policy[i]=0;
             return s.player.hp>0;
@@ -302,6 +306,7 @@ public final class ItemRules {
             s.player.hp=0;
             c.heal(Math.max(1,s.player.maxHp/2));
             s.counter(LIZARD_TAIL.id,-2);
+            s.consumed++; s.potionPrice+=TAIL_PRICE;
             return s.player.hp>0;
         }
         return false;

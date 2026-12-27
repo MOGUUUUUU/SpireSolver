@@ -845,6 +845,10 @@ public final class Solver {
         }
         if (result.forcedUnsatisfied != result2.forcedUnsatisfied) return !result.forcedUnsatisfied;
         if (result.planVerified != result2.planVerified) return result.planVerified;
+        if (result.win && !result.escaped && result2.win && !result2.escaped)
+            return result.order.compare(netValueOf(result), result.potionHpSpent, result.potionsUsed,
+                    result.goldDelta, result.predictedTurns, netValueOf(result2), result2.potionHpSpent,
+                    result2.potionsUsed, result2.goldDelta, result2.predictedTurns) < 0;
         return CombatObjective.compare(result.win, result.escaped, netValueOf(result), result.potionHpSpent,
                 result.potionsUsed, result.predictedTurns, result2.win, result2.escaped,
                 netValueOf(result2), result2.potionHpSpent, result2.potionsUsed, result2.predictedTurns) < 0;
@@ -2490,6 +2494,7 @@ public final class Solver {
                     // play instead of by a hand diff that cannot see order, duplicates or RNG.
                     long traceMark = sts1solver.mirror.PlayTrace.mark();
                     int handPosition = Legal.positionHint(action);
+                    ReplayStats stats=ReplayStats.begin();
                     Legal.applyOrRefuse(action);
                     long applied=timed?System.nanoTime():0;
                     // The plan stores the answer it chose for any screen the action opened
@@ -2524,6 +2529,7 @@ public final class Solver {
                     if (i == list.size() - 1) {
                         replayStep.victory = replayStep.hp > 0 && !Driver.playerDead() && Solver.monstersDead();
                     }
+                    stats.finish(replayStep);
                     replayStep.handPosition = handPosition;
                     replayStep.energyBefore = energyBefore;
                     arrayList.add(replayStep);
@@ -2533,6 +2539,7 @@ public final class Solver {
                 }
             }
             finally {
+                ReplayStats.clear();
                 world2.uninstall();
             }
         }
@@ -3479,6 +3486,8 @@ public final class Solver {
         public final List<Step> plan;
         public final boolean win;
         public final int hpLoss;
+        public int goldDelta;
+        public sts1solver.fast.VictoryOrder order = sts1solver.fast.VictoryOrder.HP_FIRST;
         public final int potionsUsed;
         /** Sum of the SMART expectations, kept separate from actual HP loss. */
         public final int potionHpSpent;
@@ -3672,7 +3681,10 @@ public final class Solver {
             if (list != null) {
                 for (int i = 0; i < list.size(); i++) {
                     Step step = list.get(i);
-                    if (step == null || step.action == null || !"potion".equals(step.action.kind)) continue;
+                    if (step == null || step.action == null) continue;
+                    used+=step.passiveUsed;
+                    potionHp+=step.passivePrice;
+                    if (!step.action.isPotion()) continue;
                     ++used;
                     potionHp += PotionPolicy.cost(step.action);
                 }
@@ -3704,6 +3716,7 @@ public final class Solver {
         public String summary() {
             return (this.win ? "win" : (this.escaped ? "escape" : "no-win")) + " splits=" + this.splitStates + " deepest=" + this.deepestActions + " hpLoss=" + this.hpLoss + " potions=" + this.potionsUsed + " potionHp=" + this.potionHpSpent + " saves=" + this.deathSaves + " complete=" + this.completeVictory + " turns=" + this.predictedTurns + " nodes=" + this.nodes + " totalNodes=" + this.totalNodes
                     + " expansions=" + this.expansions + " totalExpansions=" + this.totalExpansions
+                    + " goldDelta=" + this.goldDelta + " priority=" + this.order
                     + " passes=" + this.passes
                     + " " + this.millis + "ms reason=" + this.reason + " layers=" + this.layersRun + " maxBranch=" + this.maxBranch + " deferred=" + this.deferred + " promoted=" + this.promoted;
         }
@@ -4554,6 +4567,8 @@ public final class Solver {
         public final int turnAfter;
         /** Energy immediately before the replayed decision, including a bare end turn. */
         public int energyBefore = -1;
+        public int damageDealt, damagePrevented, passiveUsed, passivePrice;
+        public String passiveNames = "";
         private boolean victory;
         public boolean endsInVictory() { return victory; }
         private int handPosition;

@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.List;
 import sts1solver.fast.CombatRng;
 import sts1solver.fast.TurnPlanner;
+import sts1solver.fast.VictoryOrder;
 
 /**
  * Resumable search for the full rule set. Action depth and turn depth
@@ -18,6 +19,7 @@ public final class BattlePlanner {
     private static final int[] TURNS={10,16,23,32,48,72,100,128};
     private static final int[] LENGTH={12,18,26,40,64,96,128,192};
     private static final int[] ANSWERS={12,32,80,180,480,1440,5040,40320};
+    private static final int GOLD_LIMIT=150000;
     // Common unranked actions are immutable and can be shared across
     // every branch. Only explicit choices need a separate rank vector.
     private static final Move[][] PLAYS=new Move[10][7],DRINKS=new Move[6][7];
@@ -41,30 +43,27 @@ public final class BattlePlanner {
         }
     }
     public static final class Result {
-        public final int hp,turns,price,used,loss,turn;
+        public final int hp,turns,price,used,loss,turn,goldDelta;
+        public final VictoryOrder order;
         public final List<Move> moves;
-        private Result(State root,State state,Path path) {
+        private Result(State root,State state,Path path,int goldDelta,VictoryOrder order) {
+            this.goldDelta=goldDelta; this.order=order;
             hp=state.player.hp; loss=root.player.hp-hp; turn=state.turn;
             turns=turn-root.turn; price=state.potionPrice; used=state.consumed;
             Move[] route=new Move[path.length];
             for(Path link=path;link!=null;link=link.prior) route[link.length-1]=link.move;
             moves=Collections.unmodifiableList(Arrays.asList(route));
         }
-        private boolean worseThan(State s) {
-            int cost=Long.compare((long)price-hp,(long)s.potionPrice-s.player.hp);
-            if(cost!=0) return cost>0;
-            if(used!=s.consumed) return used>s.consumed;
-            if(hp!=s.player.hp) return hp<s.player.hp;
-            return turn>s.turn;
+        public TurnPlanner.Estimate estimate() {
+            return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order);
         }
-        public TurnPlanner.Estimate estimate() { return new TurnPlanner.Estimate(loss,used,turns); }
     }
 
     private static final class Node {
         final State state=new State();
         final Combat legality=new Combat(state);
         Path path;
-        long score;
+        long score,group;
         int hash;
         Node link;
     }
@@ -74,14 +73,18 @@ public final class BattlePlanner {
         final Node[] heap,buckets;
         int size;
         boolean truncated;
-        final boolean diversify;
-        Frontier(int width,boolean diversify) {
-            this.diversify=diversify;
+        final RouteDiversity diversity;
+        final Mode mode;
+        Frontier(int width,Mode mode) {
+            this.mode=mode;
+            diversity=mode==Mode.RESCUE || mode==Mode.GOLD || mode==Mode.PROTECT || mode==Mode.FOCUS_FIRE ||
+                    mode==Mode.GROWTH || mode==Mode.BURST?new RouteDiversity(width):null;
             heap=new Node[width];
             buckets=new Node[Integer.highestOneBit(width)*4];
         }
         void clear() {
             Arrays.fill(buckets,null);
+            if(diversity!=null) diversity.clear();
             for(int i=0;i<size;i++) {
                 heap[i].link=null;
                 heap[i].path=null;
@@ -99,18 +102,16 @@ public final class BattlePlanner {
         }
         void offer(State s,Path parent,Move move,int[] ranks,long score) {
             boolean full=size==heap.length;
-            if(full && heap[0].score>=score) { truncated=true; return; }
-            if(diversify) {
-                int similar=0;
-                // This is a beam limit for this pass only, never an
-                // equality test. The regular passes still consider every
-                // physical order, including identical-looking cards.
-                for(int i=0;i<size;i++) if(heap[i].score==score && ++similar>2) {
-                    truncated=true;
-                    return;
-                }
+            int hash=0;
+            if(mode==Mode.SAVE) {
+                hash=s.hash();
+                score=RouteDiversity.scatter(score,hash);
             }
-            int hash=s.hash(),bucket=hash&(buckets.length-1);
+            if(full && heap[0].score>=score) { truncated=true; return; }
+            long group=mode==Mode.BURST?RouteDiversity.group(s,score):score;
+            if(diversity!=null && diversity.crowded(group)) { truncated=true; return; }
+            if(mode!=Mode.SAVE) hash=s.hash();
+            int bucket=hash&(buckets.length-1);
             for(Node old=buckets[bucket];old!=null;old=old.link)
                 if(old.hash==hash && old.state.same(s)) return;
             Node item;
@@ -118,6 +119,7 @@ public final class BattlePlanner {
             if(full) {
                 truncated=true;
                 item=heap[0]; unlink(item);
+                if(diversity!=null) diversity.remove(item.group);
                 pos=0;
                 for(int left=1;left<size;left=pos*2+1) {
                     int right=left+1;
@@ -141,7 +143,8 @@ public final class BattlePlanner {
             item.link=buckets[bucket]; buckets[bucket]=item;
             item.hash=hash;
             item.state.copyFrom(s);
-            item.score=score;
+            item.score=score; item.group=group;
+            if(diversity!=null) diversity.add(group);
             // The selection cursor is owned by the planner. Freeze its
             // current digits only when this state enters the beam.
             item.path=move==null?null:new Path(parent,ranks==null?move:move.with(ranks));
@@ -149,14 +152,19 @@ public final class BattlePlanner {
     }
     private final State root,scratch=new State();
     private final boolean canGrow,longFight;
-    private boolean setup,rescue,rescued,primaryWin,shorten;
-    private int passes,scalingPasses,rescueWork,shortenStart;
+    private final boolean canEarn,thieves,canCollect;
+    private final VictoryOrder order;
+    private final int roomGold,alreadyRecovered;
+    private enum Mode { NORMAL, SETUP, RESCUE, GOLD, SHORTEN, PROTECT, GROWTH, SAVE, BURST, FOCUS_FIRE }
+    private static final Mode[] EXPLORE={Mode.GROWTH,Mode.SAVE,Mode.PROTECT,Mode.BURST};
+    private final int sustained;
+    private boolean rescued,goldExplored,primaryWin,finished,requested;
+    private int passes,scalingPasses,rescueWork,goldWork,pass=-1;
     private final Combat apply=new Combat(scratch);
-    private final ArrayList<Move> moves=new ArrayList<>();
-    private Frontier layer,next,ends;
-    private int index,action,depth,round,pass=-1,answers;
-    private int[] ranks;
-    private boolean truncated,finished,passDone,requested;
+    private Beam regular,trial;
+    private int tier=1,strategy,extensionStart,stale;
+    private Mode improved;
+    private boolean explored;
     private Result best;
     private int generated,expanded,invalid,deferred,grantStart;
     private long steps;
@@ -167,17 +175,35 @@ public final class BattlePlanner {
     }
 
     public BattlePlanner(State state) {
+        this(state,VictoryOrder.HP_FIRST);
+    }
+    public BattlePlanner(State state,VictoryOrder preference) {
         if(state==null || state.ended || state.player.hp<=0 ||
                 state.enemies.length==0 || state.turn<1) throw new IllegalArgumentException("Invalid combat root");
         root=state.copy();
-        boolean growth=false;
-        for(int i=1;i<=root.count();i++) if(root.card(i).kind==CardIndex.FEED) growth=true;
+        boolean growth=false,earn=false;
+        for(int i=1;i<=root.count();i++) {
+            int kind=root.card(i).kind;
+            if(kind==CardIndex.FEED) growth=true;
+            if(kind==CardIndex.WISH || kind==CardIndex.HAND_OF_GREED) earn=true;
+        }
         for(int i=0;i<root.potions.length;i++)
             if(root.policy[i]>=0 && "Fruit Juice".equals(root.potions[i])) growth=true;
         canGrow=growth;
         int pool=0;
-        for(Unit u:root.enemies) if(u.alive() || u.halfDead) pool+=u.hp;
+        boolean theft=false;
+        for(Unit u:root.enemies) if(u.alive() || u.halfDead) {
+            pool+=u.hp;
+            if(u.thief()) theft=true;
+        }
+        thieves=theft;
+        canCollect=!root.relic("Ectoplasm");
+        canEarn=earn && canCollect;
+        order=thieves?preference:VictoryOrder.HP_FIRST;
+        roomGold=thieves && canCollect?root.vars.get("thiefRoomGold",15):0;
+        alreadyRecovered=thieves && canCollect?recovered(root):0;
         longFight=pool>=150;
+        sustained=PotionStrategy.sustained(root);
         begin();
     }
     public int generated() { return generated; }
@@ -186,255 +212,375 @@ public final class BattlePlanner {
     public int invalid() { return invalid; }
     public int deferred() { return deferred; }
     public int pass() { return passes; }
-    public int depth() { return round; }
+    public int depth() { return trial==null?regular.round:trial.round; }
     public String failure() { return firstFailure; }
     public Result best() { return best; }
     public boolean finished() { return finished; }
     public State initial() { return root.copy(); }
 
-    private void begin() { begin(false); }
-    private void begin(boolean fasterFinish) {
-        // Long fights get a small, independent pass for scaling. Keep
-        // the existing frontier schedule and incumbent intact: it is
-        // often better not to play a setup power in a short race.
-        // Allow both fast passes to finish first. A slower zero-loss
-        // victory in the scaling pass must not mask a shorter one.
-        shorten=fasterFinish;
-        if(shorten) shortenStart=generated;
-        setup=!shorten && longFight && pass==1 && scalingPasses<2;
-        if(setup) scalingPasses++;
-        // Only a failed opening search gets this small extra pass.
-        // A wide beam can fill up with permutations of the same
-        // all-in play, then have no damage left after a shuffle.
-        rescue=!setup && pass==1 && best==null && !rescued;
-        if(rescue) rescued=true;
-        int width=shorten?WIDTH[2]:rescue?48:setup?28:WIDTH[++pass];
-        passes++;
-        layer=new Frontier(width,rescue);
-        next=new Frontier(width,rescue);
-        ends=new Frontier(width,rescue);
-        layer.offer(root,null,null,null,0);
-        index=layer.size-1; action=depth=round=0;
-        truncated=passDone=false;
-        moves.clear();
-        ranks=null; answers=0;
+    // Stolen gold is paid on the reward screen. Never add it to the combat
+    // wallet, where it could be stolen again or trigger Bloody Idol early.
+    private static int recovered(State s) {
+        int total=0;
+        for(Unit u:s.enemies) if(u.dead && !u.escaped && u.thief()) total+=u.vars.get("stolenGold");
+        return total;
+    }
+    private int goldDelta(State s) {
+        int delta=s.gold-root.gold;
+        if(!thieves || !canCollect) return delta;
+        delta+=recovered(s)-alreadyRecovered;
+        for(Unit u:s.enemies) if(!u.escaped) return delta+roomGold;
+        return delta;
+    }
+
+    private void begin() {
+        // Preserve the old passes and their order, including setup, rescue
+        // and the independent gold beam. Only a regular width advances pass.
+        if(longFight && pass==1 && scalingPasses<2) {
+            scalingPasses++;
+            regular=new Beam(Mode.SETUP,pass,28);
+        } else if(pass==1 && best==null && !rescued) {
+            rescued=true;
+            regular=new Beam(Mode.RESCUE,pass,48);
+        } else if(pass==2 && !goldExplored && (canEarn || thieves)) {
+            goldExplored=true;
+            regular=new Beam(Mode.GOLD,pass,WIDTH[3]);
+        } else {
+            pass++;
+            regular=new Beam(Mode.NORMAL,pass,WIDTH[pass]);
+        }
     }
     public void resume() {
         if(finished) throw new IllegalStateException("Numeric work is exhausted");
-        if(passDone) begin();
-        requested=true; grantStart=generated; rescueWork=0;
+        requested=true;
+        grantStart=generated;
     }
 
-    // The integer heuristic only orders incomplete positions. Every win,
-    // even a very expensive one, is ranked by the exact session objective.
-    private long rank(boolean boundary) {
-        State s=scratch;
-        Unit p=s.player;
-        int left=0,threat=0,live=0,debuff=0,defense=0;
-        for(Unit u:s.enemies) {
-            if(u.halfDead && !u.dead) { left+=Math.max(1,u.maxHp/2); live++; }
-            // Charge the second health bar before the first one falls,
-            // so forcing the transition never looks like enemy healing.
-            if(setup && "AwakenedOne".equals(u.id) && !u.dead) {
-                if(u.vars.get("form1")!=0) left+=u.maxHp;
-                else if(u.halfDead) left+=u.maxHp-u.maxHp/2;
-            }
-            if(!u.alive()) continue;
-            live++;
-            int poison=u.power("Poison");
-            left+=Math.max(0,u.hp-Math.min(poison,u.hp));
-            defense+=u.block;
-            debuff+=Math.min(12,Math.max(0,poison))*2+Math.min(2,u.power("Vulnerable"))*5
-                    + Math.min(2,u.power("Weakened"))*4-3*u.power("Strength");
-            threat+=incoming(u);
-        }
-        int block=p.block+p.power("Metallicize")+p.power("Plated Armor");
-        if(s.relic("Orichalcum") && p.block==0) block+=6;
-        int orbDamage=0;
-        for(int i=0;i<s.orbCount;i++) {
-            Orb orb=s.orbs[i];
-            if("Frost".equals(orb.id)) block+=Math.max(0,2+p.power("Focus"));
-            if("Lightning".equals(orb.id)) orbDamage+=Math.max(0,3+p.power("Focus"))*(p.has("Electro")?live:1);
-            if("Dark".equals(orb.id)) orbDamage+=orb.value/4;
-        }
-        int missing=p.has("IntangiblePlayer")?0:Math.max(0,threat-block);
-        int danger=Math.max(0,missing-p.hp+1);
-        int growth=6*p.power("Strength")+5*p.power("Dexterity")+7*p.power("Focus")+
-                7*p.power("Demon Form")+6*p.power("Noxious Fumes")+4*p.power("After Image")+
-                10*p.power("Echo Form")+7*p.power("Buffer")+3*p.power("Ritual")+
-                (p.has("Barricade")?Math.min(30,p.block):0)+5*p.power("IntangiblePlayer")+
-                3*p.power("Next Turn Block")+3*p.power("Energized")+3*p.power("EnergizedBlue");
-        if(setup) {
-            int horizon=Math.max(0,Math.min(8,left/45));
-            int scaling=Math.min(22,p.power("Strength"))+p.power("Focus")+p.power("Dexterity");
-            int repeating=4*p.power("Demon Form")+p.power("Noxious Fumes")+
-                    p.power("Echo Form")+p.power("After Image")+p.power("Ritual");
-            growth+=horizon*(2*scaling+3*repeating);
-            if(s.relic("Ice Cream")) growth+=Math.min(12,s.energy)*3;
-            if(live>1) growth-=live*25;
-        }
-        int value=p.hp-s.potionPrice;
-        int required=Integer.bitCount(s.required&~s.used);
-        int weight=shorten?16:setup?(scalingPasses==1?16:31):(pass%3==0?16:pass%3==1?31:23);
-        int debt=(p.power("Vulnerable")+p.power("Frail")+p.power("Weakened"))*3;
-        int position=debuff+growth+orbDamage
-                -(live*9+debt+left+defense/3);
-        long score=32L*value-8L*s.consumed-130L*required+
-                (pass%3==2?9L:5L)*position;
-        if(boundary) {
-            // New threats can still be blocked. Avoid pricing the next
-            // intent as a loss before a single card has been played.
-            score-=missing*2L;
-            score+=Math.min(20,s.hand.n+s.energy*2)*5L;
-        } else {
-            score-=missing*(long)weight+danger*48L;
-            score+=Math.min(threat,block)*2L+Math.min(32,s.energy)*16L+s.hand.n*5L;
-            if("Calm".equals(s.stance)) score+=20;
-            if("Wrath".equals(s.stance) && s.energy>0) score+=14;
-        }
-        if(rescue) {
-            int ongoing=0;
-            for(Unit u:s.enemies) if(u.alive()) {
-                int poison=Math.max(0,u.power("Poison"));
-                ongoing+=Math.min(u.hp,Math.min(poison,200)*3);
-            }
-            int lost=0;
-            // Keep repeatable sources of damage in rotation. A full
-            // hand exhausted now may leave only buffs and status cards.
-            for(int i=0;i<s.exhaust.n;i++) {
-                Face f=s.card(s.exhaust.a[i]);
-                if(f.type==Face.ATTACK && !f.exhaust)
-                    lost+=Math.max(0,f.damage)*(f.target==Face.ALL_ENEMY?2:1);
-                // The multiplier pays off once the accumulated poison
-                // can outrun the enemy's remaining health.
-                if(f.kind==CardIndex.CATALYST) lost+=Math.min(left,90);
-            }
-            score+=3L*ongoing-19L*lost;
-            score+=120L*p.power("Dark Embrace")+65L*p.power("Feel No Pain");
-        }
-        return score;
-    }
+    // A regular pass may be parked in the middle of a choice. Only the
+    // immutable root, numeric scratch space, counters and winner are shared.
+    private final class Beam {
+        final Mode mode;
+        final boolean setup,rescue,shorten,goldPass;
+        final int pass,width,start=generated;
+        final Result incumbent=best;
+        final ArrayList<Move> moves=new ArrayList<>();
+        Frontier layer,next,ends;
+        int index,action,depth,round,answers;
+        int[] ranks;
+        boolean truncated,passDone;
 
-    private void enumerate(Node parent) {
-        expanded++;
-        moves.clear(); action=0;
-        State s=parent.state;
-        if(s.opening!=null) { moves.add(SELECT); return; }
-        // Legality reads only this branch, before any sibling is applied.
-        Combat c=parent.legality;
-        moves.add(Move.END_TURN);
-        for(int slot=0;slot<s.hand.n;slot++) {
-            Face f=s.card(s.hand.a[slot]);
-            if(!f.aimed()) {
-                if(c.canPlay(slot,-1)) moves.add(action(PLAYS,slot,-1));
-            } else for(int i=0;i<s.enemies.length;i++)
-                if(c.canPlay(slot,i)) moves.add(action(PLAYS,slot,i));
+        Beam(Mode mode,int pass,int width) {
+            this.mode=mode;
+            this.pass=pass;
+            this.width=width;
+            setup=mode==Mode.SETUP;
+            rescue=mode==Mode.RESCUE;
+            shorten=mode==Mode.SHORTEN;
+            goldPass=mode==Mode.GOLD;
+            passes++;
+            layer=new Frontier(width,mode);
+            next=new Frontier(width,mode);
+            ends=new Frontier(width,mode);
+            layer.offer(root,null,null,null,0);
         }
-        for(int slot=0;slot<s.potions.length;slot++) {
-            if(s.potions[slot]==null || s.policy[slot]<0) continue;
-            if(!ItemRules.targeted(s.potions[slot])) {
-                if(c.canDrink(slot,-1)) moves.add(action(DRINKS,slot,-1));
-            } else for(int i=0;i<s.enemies.length;i++)
-                if(c.canDrink(slot,i)) moves.add(action(DRINKS,slot,i));
-        }
-    }
-    private void layerDone() {
-        truncated|=next.truncated || ends.truncated;
-        if(next.size!=0 && depth+1<(setup?18:LENGTH[pass])) {
-            Frontier old=layer; layer=next; next=old; next.clear(); depth++;
-        } else {
-            if(next.size!=0) truncated=true;
-            next.clear();
-            if(ends.size==0 || ++round>=(setup?26:TURNS[pass])) {
-                truncated|=ends.size!=0;
-                passDone=true;
-                finished=!truncated || pass+1==WIDTH.length;
-                return;
+        // The integer heuristic only orders incomplete positions. Every win,
+        // even a very expensive one, is ranked by the exact session objective.
+        private long rank(boolean boundary) {
+            State s=scratch;
+            Unit p=s.player;
+            int left=0,threat=0,live=0,debuff=0,defense=0;
+            for(Unit u:s.enemies) {
+                if(u.halfDead && !u.dead) { left+=Math.max(1,u.maxHp/2); live++; }
+                // Charge the second health bar before the first one falls,
+                // so forcing the transition never looks like enemy healing.
+                if(setup && "AwakenedOne".equals(u.id) && !u.dead) {
+                    if(u.vars.get("form1")!=0) left+=u.maxHp;
+                    else if(u.halfDead) left+=u.maxHp-u.maxHp/2;
+                }
+                if(!u.alive()) continue;
+                live++;
+                int poison=u.power("Poison");
+                left+=Math.max(0,u.hp-Math.min(poison,u.hp));
+                defense+=u.block;
+                debuff+=Math.min(12,Math.max(0,poison))*2+Math.min(2,u.power("Vulnerable"))*5
+                        + Math.min(2,u.power("Weakened"))*4-3*u.power("Strength");
+                threat+=incoming(u);
             }
-            Frontier old=layer; layer=ends; ends=old; ends.clear(); depth=0;
-        }
-        index=layer.size-1;
-        moves.clear();
-    }
-    private void advanceOne() {
-        if(index<0) { layerDone(); return; }
-        Node parent=layer.heap[index];
-        if(moves.isEmpty()) enumerate(parent);
-        Move base=moves.get(action);
-        generated++;
-        if(rescue) rescueWork++;
-        scratch.copyFrom(parent.state);
-        try {
-            apply.expand(base,ranks);
-            if(scratch.won()) {
-                if(!rescue) primaryWin=true;
-                if(best==null || best.worseThan(scratch))
-                    best=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)));
-            } else if(!scratch.ended && !scratch.lost()) {
-                boolean boundary=scratch.turn!=parent.state.turn;
-                (boundary?ends:next).offer(scratch,parent.path,base,ranks,rank(boundary));
+            int block=p.block+p.power("Metallicize")+p.power("Plated Armor");
+            if(s.relic("Orichalcum") && p.block==0) block+=6;
+            int orbDamage=0;
+            for(int i=0;i<s.orbCount;i++) {
+                Orb orb=s.orbs[i];
+                if("Frost".equals(orb.id)) block+=Math.max(0,2+p.power("Focus"));
+                if("Lightning".equals(orb.id)) orbDamage+=Math.max(0,3+p.power("Focus"))*(p.has("Electro")?live:1);
+                if("Dark".equals(orb.id)) orbDamage+=orb.value/4;
             }
-        } catch(Combat.Invalid | CombatRng.Unavailable invalidBranch) {
-            if(invalid++==0) firstFailure=invalidBranch.getMessage();
-            truncated=true;
-        } finally { steps+=apply.kernelSteps; }
-        ranks=apply.choices.nextCursor(ranks);
-        if(ranks!=null && ++answers>=(setup?20:ANSWERS[pass])) {
-            deferred++; truncated=true; ranks=null;
+            int missing=p.has("IntangiblePlayer")?0:Math.max(0,threat-block);
+            int danger=Math.max(0,missing-p.hp+1);
+            int growth=6*p.power("Strength")+5*p.power("Dexterity")+7*p.power("Focus")+
+                    7*p.power("Demon Form")+6*p.power("Noxious Fumes")+4*p.power("After Image")+
+                    10*p.power("Echo Form")+7*p.power("Buffer")+3*p.power("Ritual")+
+                    (p.has("Barricade")?Math.min(30,p.block):0)+5*p.power("IntangiblePlayer")+
+                    3*p.power("Next Turn Block")+3*p.power("Energized")+3*p.power("EnergizedBlue");
+            if(setup) {
+                int horizon=Math.max(0,Math.min(8,left/45));
+                int scaling=Math.min(22,p.power("Strength"))+p.power("Focus")+p.power("Dexterity");
+                int repeating=4*p.power("Demon Form")+p.power("Noxious Fumes")+
+                        p.power("Echo Form")+p.power("After Image")+p.power("Ritual");
+                growth+=horizon*(2*scaling+3*repeating);
+                if(s.relic("Ice Cream")) growth+=Math.min(12,s.energy)*3;
+                if(live>1) growth-=live*25;
+            }
+            int value=p.hp-s.potionPrice;
+            int required=Integer.bitCount(s.required&~s.used);
+            int weight=shorten || goldPass?16:setup?(scalingPasses==1?16:31):(pass%3==0?16:pass%3==1?31:23);
+            int debt=(p.power("Vulnerable")+p.power("Frail")+p.power("Weakened"))*3;
+            int position=debuff+growth+orbDamage
+                    -(live*9+debt+left+defense/3);
+            long score=32L*value-8L*s.consumed-130L*required+
+                    (!goldPass && pass%3==2?9L:5L)*position;
+            // Protect gold picks from Strength and faster kills. Within that
+            // beam, retain lines that avoid spending HP and optional potions.
+            if(goldPass) score+=1024L*goldDelta(s)+192L*value;
+            if(boundary) {
+                // New threats can still be blocked. Avoid pricing the next
+                // intent as a loss before a single card has been played.
+                score-=missing*2L;
+                score+=Math.min(20,s.hand.n+s.energy*2)*5L;
+            } else {
+                score-=missing*(long)weight+danger*48L;
+                score+=Math.min(threat,block)*2L+Math.min(32,s.energy)*16L+s.hand.n*5L;
+                if("Calm".equals(s.stance)) score+=20;
+                if("Wrath".equals(s.stance) && s.energy>0) score+=14;
+            }
+            if(rescue) {
+                int ongoing=0;
+                for(Unit u:s.enemies) if(u.alive()) {
+                    int poison=Math.max(0,u.power("Poison"));
+                    ongoing+=Math.min(u.hp,Math.min(poison,200)*3);
+                }
+                int lost=0;
+                // Keep repeatable sources of damage in rotation. A full
+                // hand exhausted now may leave only buffs and status cards.
+                for(int i=0;i<s.exhaust.n;i++) {
+                    Face f=s.card(s.exhaust.a[i]);
+                    if(f.type==Face.ATTACK && !f.exhaust)
+                        lost+=Math.max(0,f.damage)*(f.target==Face.ALL_ENEMY?2:1);
+                    // The multiplier pays off once the accumulated poison
+                    // can outrun the enemy's remaining health.
+                    if(f.kind==CardIndex.CATALYST) lost+=Math.min(left,90);
+                }
+                score+=3L*ongoing-19L*lost;
+                score+=120L*p.power("Dark Embrace")+65L*p.power("Feel No Pain");
+            }
+            switch(mode) {
+                // One fewer attacker is often worth taking a hit now.
+                case FOCUS_FIRE: return score+80L*p.hp-256L*live;
+                case PROTECT: return score+80L*p.hp;
+                case SAVE: return score+PotionStrategy.SAVE.bonus(s,left,boundary);
+                case GROWTH: return score+PotionStrategy.GROWTH.bonus(s,left,boundary)
+                        +PotionStrategy.reserve(s,sustained);
+                case BURST: return score+PotionStrategy.BURST.bonus(s,left,boundary);
+                default: return score;
+            }
         }
-        if(ranks==null) {
-            answers=0;
-            if(++action==moves.size()) {
-                index--; action=0;
-                moves.clear();
+
+        private void enumerate(Node parent) {
+            expanded++;
+            moves.clear(); action=0;
+            State s=parent.state;
+            if(s.opening!=null) { moves.add(SELECT); return; }
+            // Legality reads only this branch, before any sibling is applied.
+            Combat c=parent.legality;
+            moves.add(Move.END_TURN);
+            for(int slot=0;slot<s.hand.n;slot++) {
+                Face f=s.card(s.hand.a[slot]);
+                if(!f.aimed()) {
+                    if(c.canPlay(slot,-1)) moves.add(action(PLAYS,slot,-1));
+                } else for(int i=0;i<s.enemies.length;i++)
+                    if(c.canPlay(slot,i)) moves.add(action(PLAYS,slot,i));
+            }
+            for(int slot=0;slot<s.potions.length;slot++) {
+                if(s.potions[slot]==null || s.policy[slot]<0) continue;
+                if(!ItemRules.targeted(s.potions[slot])) {
+                    if(c.canDrink(slot,-1)) moves.add(action(DRINKS,slot,-1));
+                } else for(int i=0;i<s.enemies.length;i++)
+                    if(c.canDrink(slot,i)) moves.add(action(DRINKS,slot,i));
+            }
+        }
+        private void layerDone() {
+            truncated|=next.truncated || ends.truncated;
+            if(next.size!=0 && depth+1<(setup?18:LENGTH[pass])) {
+                Frontier old=layer; layer=next; next=old; next.clear(); depth++;
+            } else {
+                if(next.size!=0) truncated=true;
+                next.clear();
+                if(ends.size==0 || ++round>=(setup?26:TURNS[pass])) {
+                    truncated|=ends.size!=0;
+                    passDone=true;
+                    if(this==regular) finished=!truncated || pass+1==WIDTH.length;
+                    return;
+                }
+                Frontier old=layer; layer=ends; ends=old; ends.clear(); depth=0;
+            }
+            index=layer.size-1;
+            moves.clear();
+        }
+        private void advanceOne() {
+            if(index<0) { layerDone(); return; }
+            Node parent=layer.heap[index];
+            if(moves.isEmpty()) enumerate(parent);
+            Move base=moves.get(action);
+            generated++;
+            if(rescue) rescueWork++;
+            if(goldPass) goldWork++;
+            scratch.copyFrom(parent.state);
+            try {
+                apply.expand(base,ranks);
+                if(scratch.won()) {
+                    if(this==regular && !rescue) primaryWin=true;
+                    int gold=goldDelta(scratch);
+                    if(best==null || order.compare(root.player.hp-scratch.player.hp,scratch.potionPrice,
+                            scratch.consumed,gold,scratch.turn,best.loss,best.price,best.used,best.goldDelta,best.turn)<0)
+                        best=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
+                } else if(!scratch.ended && !scratch.lost()) {
+                    boolean boundary=scratch.turn!=parent.state.turn;
+                    (boundary?ends:next).offer(scratch,parent.path,base,ranks,rank(boundary));
+                }
+            } catch(Combat.Invalid | CombatRng.Unavailable invalidBranch) {
+                if(invalid++==0) firstFailure=invalidBranch.getMessage();
+                truncated=true;
+            } finally { steps+=apply.kernelSteps; }
+            ranks=apply.choices.nextCursor(ranks);
+            // In the extra group-fight pass, spend the beam on different
+            // actions before trying many permutations of one selection.
+            // The original passes retain their full answer schedules.
+            int limit=mode==Mode.FOCUS_FIRE?ANSWERS[0]:setup?20:ANSWERS[pass];
+            if(ranks!=null && ++answers>=limit) {
+                deferred++; truncated=true; ranks=null;
+            }
+            if(ranks==null) {
+                answers=0;
+                if(++action==moves.size()) {
+                    index--; action=0;
+                    moves.clear();
+                }
             }
         }
     }
     private boolean highQuality() {
-        return !canGrow && best!=null && best.hp>=root.player.maxHp && best.used==Integer.bitCount(root.required)
+        return !canGrow && !canEarn && !thieves && best!=null && best.hp>=root.player.maxHp && best.used==Integer.bitCount(root.required)
                 && best.price==0;
     }
-    private boolean deliver() {
+    private boolean lowCost() {
+        return best.loss<=Math.min(6,root.player.hp/12) && best.price==0 &&
+                best.used==Integer.bitCount(root.required);
+    }
+    private boolean costly() {
+        return (long)best.loss+best.price>=Math.max(10,root.player.hp/5);
+    }
+    private boolean critical() {
+        return 2L*best.loss>=root.player.hp;
+    }
+
+    // The old delivery point is a checkpoint. Keep every win that would
+    // have been delivered there, including one found partway through a turn.
+    private boolean checkpoint() {
+        int effort=generated-rescueWork-goldWork;
+        return regular.passDone && (primaryWin && pass>=3 || effort>=280000) ||
+                effort>=280000 && regular.round>=Math.min(best.turns,4);
+    }
+
+    private boolean nextTrial() {
+        while(tier<=3) {
+            if(strategy==EXPLORE.length) {
+                strategy=0;
+                tier++;
+                // No gain in the pilot beams on a modest loss. A more
+                // expensive incumbent gets all the distinct preferences.
+                if(tier==3 && best!=null && !costly() && improved==null) break;
+                continue;
+            }
+            Mode mode=EXPLORE[strategy++];
+            if(mode==Mode.GROWTH && sustained==0) continue;
+            trial=new Beam(mode,tier,WIDTH[tier]);
+            return true;
+        }
+        // If only a trial has won, give the next wide pass to the
+        // original ranking first, unless the loss is still critical.
+        if(tier==4 && best!=null && improved!=null && costly() && (critical() || primaryWin && pass<5)) {
+            trial=new Beam(improved,tier,WIDTH[tier]);
+            tier++;
+            return true;
+        }
+        explored=true;
+        extensionStart=generated;
+        return false;
+    }
+
+    private boolean step() {
+        if(trial!=null) {
+            trial.advanceOne();
+            // Limit each *additional* pass so that a large choice tree
+            // cannot take all the time intended for the other preferences.
+            if(!trial.passDone && generated-trial.start<trial.width*1200) return false;
+            if(best!=trial.incumbent) improved=trial.mode;
+            trial=null;
+            if(best!=null && lowCost()) { explored=true; return true; }
+            if(nextTrial()) return false;
+            // A failed set of trials is never a reason to deliver or
+            // abandon the wider regular passes.
+            if(best!=null && !critical() && (!costly() || pass>=5)) return true;
+        }
+        if(regular.passDone) begin();
+        regular.advanceOne();
+        if(regular.goldPass && goldWork>=GOLD_LIMIT && !regular.passDone)
+            regular.truncated=regular.passDone=true;
         if(finished) return true;
-        if(best==null) return false;
-        if(!requested && highQuality()) return true;
-        // A rescue win should not end the regular search before the
-        // pass which previously produced a stronger line. The elapsed
-        // time limit still covers all work, including the rescue.
-        int effort=generated-grantStart-(requested?0:rescueWork);
-        // Keep the strongest incumbent throughout. The wide attack
-        // pass is especially valuable against scaling enemies. A fourth
-        // pass gets a better balance of early block and setup. A caller
-        // may still suspend between any two candidates.
-        int limit=requested?300000:280000;
-        return passDone && (requested || primaryWin && pass>=3 || effort>=limit) ||
-                effort>=limit && round>=Math.min(best.turns,4);
+        if(best==null) {
+            // A wider version of the same ranking can keep losing the
+            // same promising lines. Try the independent rankings once,
+            // before the largest regular beams and choice limits.
+            if(!explored && regular.passDone && pass==3) {
+                if(root.live()>1) trial=new Beam(Mode.FOCUS_FIRE,pass,(WIDTH[pass-1]+WIDTH[pass])/2);
+                else nextTrial();
+            }
+            return false;
+        }
+        if(regular.shorten) {
+            if(!regular.passDone && regular.round<best.turns && generated-regular.start<30000) return false;
+            regular.passDone=true;
+            return true;
+        }
+        if(!requested && highQuality()) {
+            if(regular.setup && best.turns>=2) {
+                regular=new Beam(Mode.SHORTEN,pass,WIDTH[2]);
+                return false;
+            }
+            return true;
+        }
+        if(!explored && !lowCost()) {
+            if(!checkpoint()) return false;
+            return !nextTrial();
+        }
+        if(requested) return regular.passDone ||
+                generated-grantStart>=300000 && regular.round>=Math.min(best.turns,4);
+        if(!explored) return checkpoint();
+        // Give the unmodified beam a wider/deeper attempt as well. Park
+        // its exact cursor for manual optimization on a large picker.
+        if(!critical()) return lowCost() || regular.passDone || generated-extensionStart>=400000;
+        // When at least half the opening HP is still at risk, keep
+        // increasing depth until two regular widths in a row stall.
+        if(regular.passDone) stale=best==regular.incumbent?stale+1:0;
+        return stale>=2;
     }
     /** grantDeadline excludes the reserve for final verification. Each
      * slice can stop in the middle of expanding even a single picker. */
     public boolean advance(long sliceDeadline,long grantDeadline) {
         if(finished) return true;
-        while(System.nanoTime()<sliceDeadline) {
-            for(int i=0;i<8;i++) {
-                if(passDone) {
-                    if(deliver()) return true;
-                    begin();
-                }
-                advanceOne();
-                // A scaling line can finish at full health but waste turns
-                // building up. Reconsider fast attacks with a wider beam,
-                // keeping that win and the remaining regular pass schedule.
-                if(!requested && setup && best!=null && best.turns>=2 && highQuality()) {
-                    begin(true);
-                    continue;
-                }
-                if(shorten) {
-                    if(!passDone && round<best.turns && generated-shortenStart<30000) continue;
-                    passDone=true;
-                    return true;
-                }
-                if(deliver()) return true;
-            }
+        long end=Math.min(sliceDeadline,grantDeadline);
+        while(System.nanoTime()<end) {
+            for(int i=0;i<8;i++) if(step()) return true;
         }
         return best!=null && grantDeadline!=Long.MAX_VALUE && System.nanoTime()>=grantDeadline;
     }

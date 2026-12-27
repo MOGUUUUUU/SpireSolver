@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import sts1solver.fast.CombatRng;
+import sts1solver.fast.VictoryOrder;
 
 /** Standalone regressions. No headless bootstrap or game classes. */
 public final class VanillaBattleTest {
@@ -120,8 +121,11 @@ public final class VanillaBattleTest {
         }
     }
     private static BattlePlanner solve(State s) {
+        return solve(s,VictoryOrder.HP_FIRST);
+    }
+    private static BattlePlanner solve(State s,VictoryOrder order) {
         State copy=s.copy();
-        BattlePlanner planner=new BattlePlanner(s);
+        BattlePlanner planner=new BattlePlanner(s,order);
         assert !planner.advance(System.nanoTime()-1,Long.MAX_VALUE);
         assert planner.generated()==0;
         long deadline=System.nanoTime()+5000000000L;
@@ -139,6 +143,61 @@ public final class VanillaBattleTest {
             assert copy.consumed==best.used && copy.potionPrice==best.price;
         }
         return planner;
+    }
+    private static Unit fleeing(int kind,int stolen) {
+        Unit m=new Unit(6);
+        m.enemy=new int[]{kind,10,12};
+        m.id=m.species=EnemyCatalog.species(kind);
+        m.vars.put("stolenGold",stolen);
+        m.nextMove=3; m.intent="ESCAPE";
+        return m;
+    }
+    private static void gold() {
+        // Immediate lethal comes first. A full-HP win must leave the
+        // search open for both Wishes and their independent choices.
+        State s=room(6,"Strike_P","Wish","Wish");
+        s.energy=7;
+        s.upgrade(s.hand.top());
+        BattlePlanner.Result rich=solve(s).best();
+        assert rich.goldDelta==55 && rich.hp==80 && rich.turn==1;
+        assert rich.estimate().goldDelta==55;
+        s.counter("Ectoplasm",-1);
+        assert solve(s).best().goldDelta==0;
+
+        // Strength enables immediate lethal. A gold Wish costs a hit.
+        s=room(9,"Wish","Strike_P");
+        s.energy=4;
+        BattlePlanner.Result safe=solve(s,VictoryOrder.GOLD_FIRST).best();
+        assert safe.hp==80 && safe.goldDelta==0 && safe.order==VictoryOrder.HP_FIRST;
+
+        s=room(6,"Strike_R");
+        s.enemies=new Unit[]{fleeing(EnemyCatalog.LOOTER,15),fleeing(EnemyCatalog.MUGGER,40)};
+        s.vars.put("thiefRoomGold",12);
+        s.gold=3;
+        BattlePlanner.Result split=solve(s).best();
+        assert split.goldDelta==52 && split.moves.get(0).target==1;
+        // Gold stolen during the plan is deducted from the wallet once.
+        // Killing the thief returns only that amount plus the room reward.
+        s=room(6);
+        s.gold=7;
+        Unit u=fleeing(EnemyCatalog.LOOTER,0);
+        s.enemies=new Unit[]{u};
+        u.vars.put("goldAmt",15);
+        EnemyOps.attack(u,1,0);
+        s.draw.add(s.create("Strike_R",false));
+        BattlePlanner.Result refund=solve(s).best();
+        assert refund.goldDelta==15 && refund.loss==10;
+        s.counter("Ectoplasm",-1);
+        assert solve(s).best().goldDelta==-7;
+
+        s=room(6,"Hemokinesis");
+        s.enemies=new Unit[]{fleeing(EnemyCatalog.MUGGER,40)};
+        BattlePlanner.Result escape=solve(s).best();
+        assert escape.goldDelta==0 && escape.loss==0;
+        BattlePlanner.Result paid=solve(s,VictoryOrder.GOLD_FIRST).best();
+        assert paid.loss==2 && paid.goldDelta==55;
+        s.player.hp=2;
+        assert solve(s,VictoryOrder.GOLD_FIRST).best().hp==2;
     }
     private static void choicesAndQuality() {
         State s=room(6,"Strike_R","Bandage Up");
@@ -258,7 +317,7 @@ public final class VanillaBattleTest {
         assert s.discard.a[0]==serial && s.card(serial).turnCost==0;
     }
     public static void main(String[] args) {
-        isolation(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality();
+        isolation(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold();
         System.out.println("VanillaBattleTest passed");
     }
 }

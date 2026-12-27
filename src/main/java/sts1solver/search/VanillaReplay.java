@@ -242,6 +242,8 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         if(!readsExhaust) for(int i=0;i<steps.size();i++)
             steps.get(i).fadedBatches=ReplayEquivalence.batches(states.get(i+1));
         result.startHp=states.get(0).player.hp;
+        result.goldDelta=route.goldDelta;
+        result.order=route.order;
         result.netHpLoss=Math.max(0,route.loss);
         result.netHpValue=route.loss;
         result.projected=work;

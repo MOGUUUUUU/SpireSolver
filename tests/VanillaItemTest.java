@@ -68,8 +68,10 @@ public final class VanillaItemTest {
         assert !c.canDrink(1,-1);
         c.loseHp(200);
         assert s.player.hp==24 && s.potions[1]==null && s.counter(LIZARD_TAIL.id)==-1 && s.used==0;
+        assert s.consumed==1 && s.potionPrice==8;
         c.loseHp(100);
         assert s.player.hp==40 && s.counter(LIZARD_TAIL.id)==-2 && !s.ended;
+        assert s.consumed==2 && s.potionPrice==26;
         c.loseHp(100);
         assert s.ended && s.lost();
         State blocked=duel(MARK_OF_THE_BLOOM,LIZARD_TAIL);
