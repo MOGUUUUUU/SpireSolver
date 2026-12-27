@@ -53,7 +53,7 @@ final class ForecastCheck {
         return out.toString();
     }
 
-    private static List<String> observe(World root,boolean compact,long[] elapsed) {
+    private static List<String> observe(World root,boolean compact,long[] elapsed) throws Exception {
         World world=root.fork();
         List<String> frames=new ArrayList<>();
         Driver.begin();
@@ -67,7 +67,13 @@ final class ForecastCheck {
                 p.orbs.clear();
                 AbstractMonster first=AbstractDungeon.getMonsters().monsters.get(0);
                 first.powers.removeIf(power->"Poison".equals(power.ID));
-                if(compact) NativeTactics.omitPassiveDraw(p);
+                // This oracle is only run on a legacy binary. The numeric
+                // solver no longer ships the game-backed forecast sampler.
+                if(compact) {
+                    Method omit=NativeTactics.class.getDeclaredMethod("omitPassiveDraw",AbstractPlayer.class);
+                    omit.setAccessible(true);
+                    omit.invoke(null,p);
+                }
                 int dazed=count(p,"Dazed"),slimed=count(p,"Slimed");
                 int turn=GameActionManager.turn;
                 for(int r=0;r<TurnPlanner.MAX_TURNS;r++) {

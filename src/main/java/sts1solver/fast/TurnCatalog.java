@@ -60,8 +60,11 @@ final class TurnCatalog {
             out|=((v>>>(4*perm[i]))&15)<<(4*k);
         return out;
     }
-    void shuffled(State from,State s,Change c,Deck deck,int n) {
-        int kept=Math.max(0,n-(deck.in.handSize-from.draw));
+    boolean shuffled(State from,State s,Change c,Deck deck,int n) {
+        int needed=deck.in.handSize-from.draw;
+        int next=Deck.afterShuffle(from.shuffle,n,needed);
+        if(next>deck.in.seeds.length) return false;
+        int kept=Math.max(0,n-needed);
         if((ready & (1<<n))==0) {
             prefixes[n]=scatter(from.x0,deck.order(from.shuffle,n),kept);
             ready|=1<<n;
@@ -80,7 +83,8 @@ final class TurnCatalog {
         s.d0=result&((1L<<(4*kept))-1);
         s.discard=0;
         s.x0=0;
-        s.shuffle=from.shuffle+1;
+        s.shuffle=next;
+        return true;
     }
 
     static final class Entry {

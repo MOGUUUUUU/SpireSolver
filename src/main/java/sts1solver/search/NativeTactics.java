@@ -17,8 +17,21 @@ import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
 import sts1solver.drive.Driver;
+import sts1solver.fast.CombatKernel;
+import sts1solver.fast.vanilla.BattlePlanner;
+import sts1solver.fast.HandOrderKernel;
+import sts1solver.fast.SimpleCards;
+import sts1solver.fast.HandOrderPlanner;
+import sts1solver.fast.CombatRng;
+import sts1solver.fast.EnemyBranches;
+import sts1solver.fast.EnemyTurns;
+import sts1solver.fast.StanceProof;
+import sts1solver.fast.TurnContinuation;
+import sts1solver.fast.PhaseContinuation;
+import sts1solver.fast.SlimeTurns;
 import sts1solver.fast.TurnPlanner;
 import sts1solver.fast.PhasePlanner;
+import sts1solver.fast.PhaseKernel;
 import sts1solver.mirror.CardPrint;
 import sts1solver.mirror.World;
 import sts1solver.util.Log;
@@ -32,22 +45,44 @@ import java.util.List;
 import static sts1solver.fast.TurnPlanner.*;
 
 /**
- * Adapter between the turn planner and live combat. One isolated passive continuation
- * gives us intent, incoming damage, block and status generation from the real game.
- * Only permit opponents whose scheduled moves do not depend on player choices.
+ * Capture a settled fight once. Fixed enemy schedules can run off-world.
+ * Unsupported schedules fail at import without sampling a native turn.
+ * Every proposed route must still replay on a fresh fork of the root.
  */
 final class NativeTactics {
     private static final boolean TRACE=Boolean.getBoolean("sts1bench.trace");
     private final Input in=new Input();
+    private EnemyTurns numeric;
+    private EnemyBranches reactive;
+    private SlimeTurns splits;
+    private boolean detached;
+    private CombatRng ai;
+    private int shuffleBase,cardBase;
+    private final long[] shuffleWords=new long[in.seeds.length+2];
     private final String[] ids=new String[16];
     private final boolean[] upgraded=new boolean[16];
     private int turn,slot=-1,faces,deferredBlock;
-    private boolean sentries,phased,simplePhase,optionalBelt;
+    private BeltSnapshot beltSnapshot;
+    private RecoverySnapshot finish;
+    private BattlePlanner vanilla;
+    private sts1solver.fast.vanilla.State fallbackRoot;
+    private long previousSteps;
+    private String finalPlannerCounts="";
+    int genericDepth() { return vanilla==null?0:vanilla.depth(); }
+    private String initialStreams;
+    // The native monster list can retain dead members of a group. Compact
+    // them once at capture; later kills keep their original numeric slots.
+    private int roomSize,eliminated;
+    private int[] livingSlots;
+    private int roomSlot(int target) { return livingSlots==null?target:livingSlots[target]; }
+    private boolean sentries,phased,simplePhase,optionalBelt,mediumSlime;
     // Beam widths and rankings are search policies, never part of combat
-    // mechanics. The richer-deck searches share a native intent graph.
+    // mechanics. All passes share a numeric intent graph.
     private enum PhasePass {
         BASIC(128,21,600000,false), DIVERSITY(80,21,180000,false),
-        ACID(64,21,40000,false,30), BALANCED(52,35,350000,false),
+        ACID(64,21,40000,false,30), SPLIT_SETUP(600,21,460000,false,80),
+        QUIET_PAIR(180,21,240000,false,60),
+        BALANCED(52,35,350000,false),
         DEFENSIVE(52,150,220000,false), SETUP(52,45,220000,true),
         BURST(16,15,120000,true), REORDER(32,50,160000,false),
         SAFEGUARD(80,150,120000,true,80), FINISH(32,150,40000,true,30),
@@ -76,19 +111,25 @@ final class NativeTactics {
     private PhasePass phasePass;
     private int phaseWidth,basicWidth,spareCandidates;
     private long spareNanos;
-    private World sample;
-    private NativeIntents oracle;
-    private ReactiveFrames branches;
     private boolean lagavulin,louses,nobDuel;
     private PhasePlanner phaseSearch;
     private PhasePlanner.Proposal incumbent;
-    private PhaseBackups phaseBackups;
     private int previousGenerated,previousExpanded;
     private TurnPlanner.Job turnSearch;
-    private boolean prepared, rootRead;
+    private Route route;
+    private HandOrderKernel orderKernel;
+    private HandOrderPlanner orderSearch;
+    private HandOrderPlanner.Plan orderPlan;
+    private boolean orderedHand,orderOptional,fastConfirm;
+    private boolean rootRead;
 
     private final ContinuationBound.PlannerCheck check=new ContinuationBound.PlannerCheck();
     boolean optionalInventory() { return optionalBelt; }
+    Input input() { return in; }
+    PhaseKernel splitKernel() {
+        if(!rootRead || splits==null) throw new IllegalStateException("No detached split position");
+        return new PhaseKernel(in,splits,splits.start(),bossMax);
+    }
     String stage() { return check.stage; }
 
     boolean inspectInstalled() {
@@ -101,11 +142,12 @@ final class NativeTactics {
     private int bossMax;
     private PhasePlanner.Proposal phasePlan;
     int generated,expanded,samples,attempts,rejected,rolls;
+    private int proofGenerated,proofExpanded;
     long inspectUs,planUs,replayUs;
     String outcome="skip";
 
     Estimate estimate() {
-        if(!pending) return null;
+        if(vanilla!=null || ready || !pending) return candidate();
         if(!phased) {
             if(route!=null && route.moves!=null) return new Estimate(route.loss,route.potions,route.round);
             return turnSearch==null ? null : turnSearch.estimate();
@@ -120,16 +162,22 @@ final class NativeTactics {
 
     public String estimatePotionName() {
         Estimate plan=estimate();
-        AbstractPlayer player=AbstractDungeon.player;
-        if(plan==null || plan.potions==0 || slot<0 || player==null || slot>=player.potions.size()) return "";
-        AbstractPotion potion=player.potions.get(slot);
-        return potion==null || potion instanceof PotionSlot || potion.name==null ? "" : potion.name;
+        return plan!=null && plan.potions>0?potionName:"";
     }
 
+    // Keep branch counts observable after releasing a completed or
+    // rejected search, without retaining the frontiers themselves.
+    private String plannerCounts() {
+        return vanilla==null?finalPlannerCounts:" vanillaPass="+vanilla.pass()+" invalid="+vanilla.invalid()
+                +" deferred="+vanilla.deferred();
+    }
     String counters() {
         return " proposals="+generated+" rounds="+expanded+" samples="+samples
                 +" attempts="+attempts+" rejected="+rejected+" tactics="+outcome+" rolls="+rolls
-                +" inspectUs="+inspectUs+" planUs="+planUs+" replayUs="+replayUs;
+                +" inspectUs="+inspectUs+" planUs="+planUs+" replayUs="+replayUs
+                +" kernelSteps="+in.kernelSteps+" numericAI="+detached
+                +plannerCounts()
+                +(proofGenerated==0?"":" proofProposals="+proofGenerated+" proofExpanded="+proofExpanded);
     }
     private static int amount(AbstractCreature who,String id) {
         AbstractPower power=who.getPower(id);
@@ -160,8 +208,33 @@ final class NativeTactics {
             case "Leap": case "Deflect": case "Good Instincts": return DEFEND;
             case "Bash": case "Beam Cell": return BASH;
             case "Neutralize": case "Clothesline": case "Sucker Punch": return NEUTRALIZE;
+            case "Prepared": return HandOrderKernel.PREPARED;
+            case "Purity": return HandOrderKernel.PURITY;
+            case "Madness": return HandOrderKernel.MADNESS;
+            case "Forethought": return HandOrderKernel.FORETHOUGHT;
             case "Survivor": return SURVIVOR;
             case "Deadly Poison": return POISON;
+            case "Poisoned Stab": return POISON;
+            case "Twin Strike": case "Dagger Spray": case "Riddle With Holes": return MULTI_HIT;
+            case "Pummel": return PUMMEL;
+            case "Sword Boomerang": case "Rip and Tear": return RANDOM_HITS;
+            case "Thunderclap": return THUNDERCLAP;
+            case "Uppercut": return UPPERCUT;
+            case "Leg Sweep": return LEG_SWEEP;
+            case "Impervious": case "Die Die Die": case "Backstab": case "Dramatic Entrance": return EXHAUST;
+            case "Body Slam": return SLAM;
+            case "Seeing Red": return ENERGY;
+            case "Flying Knee": case "Conserve Battery": return NEXT_ENERGY;
+            case "EmptyFist": case "EmptyBody": return EXIT_STANCE;
+            case "JustLucky": return SCRY;
+            case "Shockwave": return SHOCKWAVE;
+            case "Intimidate": return INTIMIDATE;
+            case "Footwork": return FOOTWORK;
+            case "Bane": return BANE;
+            case "Glacier": return GLACIER;
+            case "Barrage": return BARRAGE;
+            case "BowlingBash": return BOWLING_BASH;
+            case "EmptyMind": return EMPTY_MIND;
             case "Blade Dance": return BLADES;
             case "Cloak And Dagger": return CLOAK;
             case "Dagger Throw": return DAGGER;
@@ -185,9 +258,10 @@ final class NativeTactics {
             case "Inflame": return INFLAME;
             case "Dazed": case "Clumsy": case "AscendersBane": return ETHEREAL;
             case "Wound": case "Writhe": case "Injury": return INERT;
+            case "Burn": case "Decay": return HandOrderKernel.BURN;
             case "Slimed": return SLIMED;
             case "Miracle": return MIRACLE;
-            default: return 0;
+            default: return SimpleCards.kind(id);
         }
     }
     private int tokenOf(AbstractCard c) {
@@ -196,10 +270,31 @@ final class NativeTactics {
         if(!miracle && (c.retain || c.selfRetain) || c.freeToPlayOnce || c.isInAutoplay || c.purgeOnUse
                 || c.costForTurn!=c.cost || c.cost>3 || c.baseDamage>100 || c.baseBlock>100) return 0;
         int type=kind(c.cardID);
-        if(type==0 || c.cost<0 && type!=ETHEREAL && type!=INERT) return 0;
-        if(in.enemies!=1 && (type==ZAP || type==DUALCAST || type==BALL || type==SNAP || type==COOL || type==DEFRAG)) return 0;
-        int hit=Math.max(0,c.baseDamage), block=Math.max(0,c.baseBlock);
+        if(type==0 || c.cost<0 && type!=ETHEREAL && type!=INERT && type!=HandOrderKernel.BURN) return 0;
+        // Body Slam recalculates damage from the current Block at play time.
+        int hit=type==SLAM?0:Math.max(0,c.baseDamage), block=Math.max(0,c.baseBlock);
         int magic=miracle?(c.upgraded?2:1):type==CATALYST?(c.upgraded?3:2):Math.max(0,c.baseMagicNumber);
+        if(type==MULTI_HIT) magic="Riddle With Holes".equals(c.cardID)?5:2;
+        if(type==ENERGY) magic=2;
+        if(type==HandOrderKernel.BURN) magic="Decay".equals(c.cardID)?2:c.baseMagicNumber;
+        if(type==HandOrderKernel.PREPARED) magic=c.upgraded?2:1;
+        if(type==HandOrderKernel.PURITY) magic=c.upgraded?5:3;
+        if(type==HandOrderKernel.FORETHOUGHT) magic=c.upgraded?99:1;
+        if(type>=HandOrderKernel.PREPARED) {
+            // Use the general transition search here. Basic-deck bounds do
+            // not include conditional draws, stance changes or delayed energy.
+            orderedHand=true;
+            if(type==SimpleCards.TERROR && !c.exhaust) return 0;
+            magic=SimpleCards.magic(type,c.upgraded,magic);
+        }
+        if(type==SURVIVOR || type==DAGGER) orderOptional=true;
+        if(type==SCRY && (magic<1 || magic>2)) return 0;
+        if((type==PUMMEL || type==RANDOM_HITS) && (magic<1 || magic>5)) return 0;
+        if((type==PUMMEL || type==ENERGY || type==EXHAUST || type==SHOCKWAVE || type==INTIMIDATE)
+                && !c.exhaust) return 0;
+        if((type==FOOTWORK || type==EMPTY_MIND) && magic!=(c.upgraded?3:2) ||
+                type==INTIMIDATE && magic!=(c.upgraded?2:1) ||
+                type==SHOCKWAVE && magic!=(c.upgraded?5:3) || type==GLACIER && magic!=2) return 0;
         // These three cards use constants in the native draw action.
         if(type==POMMEL) {
             if("Backflip".equals(c.cardID)) magic=2;
@@ -215,32 +310,58 @@ final class NativeTactics {
         int id=++faces;
         ids[id]=c.cardID; upgraded[id]=c.upgraded;
         in.cards[id]=new Card(type,c.cost,hit,block,magic,aimed,c.type==AbstractCard.CardType.SKILL);
-        if("Dazed".equals(c.cardID)) in.statusToken=id;
+        if(sentries && "Dazed".equals(c.cardID) || mediumSlime && type==SLIMED)
+            in.statusToken=id;
         return id;
     }
     private int[] read(CardGroup pile) {
         int[] tokens=new int[pile.size()];
-        for(int i=0;i<tokens.length;i++) if((tokens[i]=tokenOf(pile.group.get(i)))==0) return null;
+        for(int i=0;i<tokens.length;i++) if((tokens[i]=tokenOf(pile.group.get(i)))==0) {
+            detail="卡牌 "+pile.group.get(i).cardID+"，位置 "+(i+1);
+            return null;
+        }
         return tokens;
     }
     private boolean readRoot() {
+        fastConfirm=com.megacrit.cardcrawl.core.Settings.FAST_HAND_CONF;
+        check.chip=Driver.readyChip();
+        orderedHand=check.chip;
         int healing=ContinuationBound.installedForPlanner(check).healAllowance;
-        if(healing<0) return false;
+        if(healing<0) { detail=check.missing; return false; }
         optionalBelt=check.optional;
         check.stage="player";
-        if(AbstractDungeon.isScreenUp) return false;
+        if(AbstractDungeon.isScreenUp && !check.chip) return false;
         AbstractPlayer p=AbstractDungeon.player;
         turn=GameActionManager.turn;
-        if(turn<1 || !p.limbo.isEmpty() || p.hand.size()>10 || p.hand.isEmpty()
+        // ContinuationBound already ruled out queued actions and plays in
+        // flight. An empty hand still has END and possibly a potion.
+        if(turn<1 || !p.limbo.isEmpty() || p.hand.size()>10
                 || p.hand.size()+p.drawPile.size()+p.discardPile.size()>32) return false;
         // Burning Blood can grant HP outside the combat objective. Never
         // credit that heal here. Both verifiers require exact pre-reward HP
         // from the terminal native step, including when starting wounded.
         check.stage="relics";
-        for(AbstractRelic r:p.relics)
-            if(!passiveRelic(r.relicId) && !PassiveInventory.outsideCombat(r)) return false;
+        for(AbstractRelic r:p.relics) {
+            if(r.getClass()==com.megacrit.cardcrawl.relics.Orichalcum.class) {
+                if(((com.megacrit.cardcrawl.relics.Orichalcum)r).trigger || in.orichalcum) {
+                    detail="遗物 Orichalcum，已触发或重复";
+                    return false;
+                }
+                orderedHand=in.orichalcum=true;
+                continue;
+            }
+            if(!passiveRelic(r.relicId) && !(r instanceof com.megacrit.cardcrawl.relics.GamblingChip) && !PassiveInventory.outsideCombat(r)) {
+                detail="遗物 "+r.relicId; return false;
+            }
+        }
         check.stage="powers";
-        for(AbstractPower power:p.powers) if(!passivePower(power.ID)) return false;
+        for(AbstractPower power:p.powers) {
+            if(passivePower(power.ID)) continue;
+            if(power.amount<1 || power.amount>10) { detail="玩家能力 "+power.ID; return false; }
+            if("Energized".equals(power.ID)) in.energized=power.amount;
+            else if("EnergizedBlue".equals(power.ID)) in.energizedBlue=power.amount;
+            else { detail="玩家能力 "+power.ID; return false; }
+        }
         if(p.stance==null) return false;
         switch(p.stance.ID) {
             case "Neutral": break;
@@ -253,111 +374,116 @@ final class NativeTactics {
         // The native recharge reads this combat's allowance. energyMaster
         // is copied into it at preparation, and may have changed since.
         in.recharge=p.energy.energy; in.handSize=p.gameHandSize; in.slots=p.maxOrbs;
-        if(in.energy<0 || in.energy>6 || in.recharge<1 || in.recharge>5 || in.handSize<1 ||
+        // A fresh request may follow the payout of both Energized powers.
+        // Future fixed-energy bounds depend on recharge, not this initial amount.
+        if(in.energy<0 || in.energy>10 || in.recharge<1 || in.recharge>5 || in.handSize<1 ||
                 in.handSize>10 || in.slots<0 || in.slots>10) return false;
         check.stage="enemies";
-        List<AbstractMonster> enemies=AbstractDungeon.getMonsters().monsters;
-        in.enemies=enemies.size();
-        if(in.enemies==0 || in.enemies>3) return false;
-        for(int i=0;i<in.enemies;i++) {
-            AbstractMonster m=enemies.get(i);
-            if(m.isDeadOrEscaped() || m.currentHealth<=0 || m.currentHealth>512 || m.currentBlock>256) return false;
-            switch(m.getClass().getSimpleName()) {
-                case "Cultist":
-                    // Multiple cultists continue the same Ritual schedule
-                    // after an ally dies. Mixed encounters are not covered.
-                    if(in.enemies>1) for(AbstractMonster ally:enemies)
-                        if(!"Cultist".equals(ally.getClass().getSimpleName())) return false;
-                    break;
-                case "JawWorm": case "SlaverBlue": case "GremlinNob":
-                    if(in.enemies>1) return false;
-                    break;
-                case "Sentry": sentries=true; break;
-                case "Lagavulin":
-                    if(in.enemies!=1) return false;
-                    lagavulin=in.attrition=true;
-                    in.branching=m.intent==AbstractMonster.Intent.SLEEP || m.hasPower("Metallicize");
-                    break;
-                case "LouseNormal": case "LouseDefensive":
-                    louses=in.branching=true;
-                    in.curl|=Input.pack(amount(m,"Curl Up"),i);
-                    break;
-                case "SlimeBoss":
-                    if(in.enemies!=1 || m.currentHealth*2<=m.maxHealth || m.maxHealth>255 ||
-                            m.currentBlock!=0 || in.stance!=NEUTRAL || p.hasPower("Vulnerable")) return false;
-                    phased=true;
-                    bossMax=m.maxHealth;
-                    break;
-                default: return false;
+        List<AbstractMonster> room=AbstractDungeon.getMonsters().monsters;
+        roomSize=room.size();
+        List<AbstractMonster> enemies=room;
+        if(SlimeSnapshot.required(room)) {
+            if(in.stance!=NEUTRAL || p.hasPower("Vulnerable") || !Driver.settled()) return false;
+            SlimeSnapshot resumed=SlimeSnapshot.capture(in,room);
+            if(resumed==null) return false;
+            splits=resumed.turns;
+            bossMax=resumed.maxHp;
+            phased=true;
+        } else {
+            if(roomSize==0 || roomSize>3) return false;
+            for(int i=0;i<roomSize;i++) if(room.get(i).isDeadOrEscaped()) {
+                if(!EnemySnapshot.eliminated(room.get(i))) return false;
+                eliminated|=1<<i;
             }
-            for(AbstractPower power:m.powers) {
-                if(phased && "Split".equals(power.ID)) continue;
-                if(lagavulin && "Metallicize".equals(power.ID)) continue;
-                if(louses && "Curl Up".equals(power.ID) && power.amount>=0 && power.amount<=64) continue;
-                if(power.amount<0 || power.amount>64) return false;
-                switch(power.ID) {
-                    case "Poison":
-                        if(phased || in.branching || in.enemies!=1) return false;
-                        in.poison=power.amount;
-                        break;
-                    case "Strength": case "Anger": case "Ritual": case "Artifact":
-                    case "Vulnerable": case "Weakened": break;
-                    default: return false;
+            if(eliminated!=0) {
+                enemies=new ArrayList<>(roomSize);
+                livingSlots=new int[roomSize-Integer.bitCount(eliminated)];
+                for(int i=0;i<roomSize;i++) if((eliminated&(1<<i))==0) {
+                    livingSlots[enemies.size()]=i;
+                    enemies.add(room.get(i));
                 }
             }
-            in.enemyHp|=Input.pack(m.currentHealth,i);
-            in.vulnerable|=Input.pack(amount(m,"Vulnerable"),i);
-            in.weak|=Input.pack(amount(m,"Weakened"),i);
-            in.artifact|=Input.pack(amount(m,"Artifact"),i);
+            in.enemies=enemies.size();
+            if(in.enemies==0) return false;
+            for(int i=0;i<in.enemies;i++) {
+                AbstractMonster m=enemies.get(i);
+                if(m.isDeadOrEscaped() || m.currentHealth<=0 || m.currentHealth>512 || m.currentBlock>256) return false;
+                switch(m.getClass().getSimpleName()) {
+                    case "Cultist":
+                        // Multiple cultists continue the same Ritual schedule
+                        // after an ally dies. Mixed encounters are not covered.
+                        if(in.enemies>1) for(AbstractMonster ally:enemies)
+                            if(!"Cultist".equals(ally.getClass().getSimpleName())) return false;
+                        break;
+                    case "GremlinWizard": case "GremlinTsundere": case "TorchHead":
+                    case "BanditBear": case "BanditLeader":
+                    case "JawWorm": case "SlaverBlue": case "GremlinNob":
+                        if(in.enemies>1 || eliminated!=0) return false;
+                        break;
+                    case "AcidSlime_M": case "SpikeSlime_M":
+                        if(in.enemies>1) in.branching=true;
+                        mediumSlime=true;
+                        break;
+                    case "FungiBeast": case "AcidSlime_S": case "GremlinFat": case "GremlinThief":
+                        if(in.enemies>1) in.branching=true;
+                        break;
+                    case "SpikeSlime_S":
+                        for(AbstractMonster ally:enemies) if(ally.getClass()!=m.getClass()) in.branching=true;
+                        break;
+                    case "Sentry": sentries=true; break;
+                    case "Lagavulin":
+                        if(in.enemies!=1 || eliminated!=0) return false;
+                        lagavulin=in.attrition=true;
+                        in.branching=m.intent==AbstractMonster.Intent.SLEEP || m.hasPower("Metallicize");
+                        break;
+                    case "LouseNormal": case "LouseDefensive":
+                        louses=in.branching=true;
+                        in.curl|=Input.pack(amount(m,"Curl Up"),i);
+                        break;
+                    case "SlimeBoss":
+                        if(in.enemies!=1 || eliminated!=0 || m.currentHealth*2<=m.maxHealth || m.maxHealth>255 ||
+                                m.currentHealth>m.maxHealth || m.currentBlock!=0 || in.stance!=NEUTRAL ||
+                                p.hasPower("Vulnerable") || !m.hasPower("Split") ||
+                                !EnemySnapshot.ticking(p) || !EnemySnapshot.ready(m,m.nextMove)) return false;
+                        phased=true;
+                        bossMax=m.maxHealth;
+                        break;
+                    default: detail="敌人 "+m.id; return false;
+                }
+                for(AbstractPower power:m.powers) {
+                    if(phased && "Split".equals(power.ID)) continue;
+                    if("FungiBeast".equals(m.getClass().getSimpleName())
+                            && "Spore Cloud".equals(power.ID)) continue;
+                    if(lagavulin && "Metallicize".equals(power.ID)) continue;
+                    if(louses && "Curl Up".equals(power.ID) && power.amount>=0 && power.amount<=64) continue;
+                    if(power.amount<0 || power.amount>64) return false;
+                    switch(power.ID) {
+                        case "Poison":
+                            if(phased || lagavulin && in.branching) return false;
+                            in.poison|=Input.pack(power.amount,i);
+                            break;
+                        case "Strength": case "Anger": case "Ritual": case "Artifact":
+                        case "Vulnerable": case "Weakened": break;
+                        default: detail="敌人能力 "+power.ID; return false;
+                    }
+                }
+                in.enemyHp|=Input.pack(m.currentHealth,i);
+                in.vulnerable|=Input.pack(amount(m,"Vulnerable"),i);
+                in.weak|=Input.pack(amount(m,"Weakened"),i);
+                in.artifact|=Input.pack(amount(m,"Artifact"),i);
+            }
         }
         check.stage="powers";
-        if(louses && sentries || in.branching && in.slots!=0) return false;
+        if(in.branching && (sentries || lagavulin && in.slots!=0)) return false;
+        boolean emptyOrb=false;
         for(int i=0;i<p.orbs.size();i++) {
             AbstractOrb orb=p.orbs.get(i);
-            if(orb instanceof com.megacrit.cardcrawl.orbs.EmptyOrbSlot) continue;
-            if(in.enemies!=1 || i>=in.slots) return false;
+            if(orb instanceof com.megacrit.cardcrawl.orbs.EmptyOrbSlot) { emptyOrb=true; continue; }
+            // Evoking and channeling assume an occupied prefix of the slots.
+            if(emptyOrb || i>=in.slots) return false;
             if(orb instanceof com.megacrit.cardcrawl.orbs.Lightning) in.orbs|=LIGHTNING<<(i*2);
             else if(orb instanceof com.megacrit.cardcrawl.orbs.Frost) in.orbs|=FROST<<(i*2);
             else return false;
-        }
-        check.stage="belt";
-        int available=0,first=-1;
-        for(int i=0;i<p.potions.size();i++) {
-            AbstractPotion pot=p.potions.get(i);
-            if(pot==null || pot instanceof PotionSlot) continue;
-            PotionPolicy.Mode mode=PotionPolicy.modeFor(i,pot.ID);
-            if(mode==PotionPolicy.Mode.DISABLED) continue;
-            if(optionalBelt && mode==PotionPolicy.Mode.SMART && !(pot instanceof FirePotion)) {
-                if(++available==1) first=i;
-                continue;
-            }
-            if(slot!=-1 || !(pot instanceof FirePotion) || !pot.canUse() || pot.getPotency()<=0) return false;
-            slot=i; in.fire=pot.getPotency(); in.forced=mode==PotionPolicy.Mode.FORCE;
-        }
-        // SMART isn't a disable directive. If an allowed bottle might
-        // improve the outcome, the native search must still see the belt.
-        if(optionalBelt && (slot!=-1 || in.enemies!=1 || phased || in.branching ||
-                sentries || healing!=check.afterVictory)) return false;
-        // No other eligible bottle may compete with the one we model.
-        // Multiple enabled bottles can only use the zero-potion bound.
-        if(optionalBelt && available==1) {
-            AbstractPotion pot=p.potions.get(first);
-            if(pot.getClass()==BlockPotion.class || pot.getClass()==StrengthPotion.class) {
-                int potency=pot.getPotency();
-                if(!pot.canUse() || potency<=0) return false;
-                slot=first;
-                if(pot.getClass()==BlockPotion.class) in.blockPotion=potency;
-                else in.strengthPotion=potency;
-            }
-        }
-        if(slot>=0 && !in.forced)
-            in.potionExpectedHp=PotionPolicy.expectedHp(slot,p.potions.get(slot).ID);
-        if(optionalBelt && in.attrition) {
-            // Keep the attrition horizon strictly potion-free. A covered
-            // win is eligible only if it can realize the full loss bound.
-            if(!lagavulin || in.blockPotion<=0) return false;
-            deferredBlock=in.blockPotion;
-            in.blockPotion=0;
         }
         check.stage="cards";
         in.hand=read(p.hand); in.draw=read(p.drawPile); in.discard=read(p.discardPile);
@@ -370,29 +496,84 @@ final class NativeTactics {
                 if(shiv==null || (in.shivToken=tokenOf(shiv))==0) return false;
             }
         }
+        check.stage="belt";
+        int enabled=0,first=-1;
+        boolean general=orderedHand || in.enemies!=1 || phased || in.branching || sentries || healing!=check.afterVictory;
+        String missingDrink=null;
+        for(int i=0;i<p.potions.size();i++) {
+            AbstractPotion pot=p.potions.get(i);
+            if(pot==null || pot instanceof PotionSlot) continue;
+            PotionPolicy.Mode mode=PotionPolicy.modeFor(i,pot.ID);
+            if(mode==PotionPolicy.Mode.DISABLED) continue;
+            enabled++;
+            first=i;
+            if(BeltSnapshot.kind(pot)==null) missingDrink=pot.ID;
+            if(mode==PotionPolicy.Mode.FORCE || !(pot instanceof BlockPotion || pot instanceof StrengthPotion)
+                    || in.attrition && (!lagavulin || !(pot instanceof BlockPotion))) general=true;
+        }
+        if(enabled>0) {
+            AbstractPotion pot=p.potions.get(first);
+            if(missingDrink!=null) {
+                // Read the complete belt into the general numeric model.
+                // No unused narrow forecast or speculative potion-free run.
+                detail="药水 "+missingDrink;
+                return false;
+            } else if(enabled==1 && pot instanceof FirePotion) {
+                if(!pot.canUse() || pot.getPotency()<=0) return false;
+                slot=first;
+                in.fire=pot.getPotency();
+                in.forced=PotionPolicy.modeFor(first,pot.ID)==PotionPolicy.Mode.FORCE;
+            } else if(enabled==1 && !general) {
+                int potency=pot.getPotency();
+                if(!pot.canUse() || potency<=0) return false;
+                slot=first;
+                if(pot.getClass()==BlockPotion.class) in.blockPotion=potency;
+                else in.strengthPotion=potency;
+            } else {
+                if(phased) { detail="分裂阶段药水 "+pot.ID; return false; }
+                beltSnapshot=new BeltSnapshot();
+                for(int i=0;i<p.potions.size();i++) {
+                    AbstractPotion b=p.potions.get(i);
+                    if(b==null || b instanceof PotionSlot || PotionPolicy.modeFor(i,b.ID)==PotionPolicy.Mode.DISABLED)
+                        continue;
+                    if(!beltSnapshot.add(i,b)) { detail="药水 "+b.ID+"，槽位 "+(i+1); return false; }
+                }
+                orderedHand=true;
+                optionalBelt=false;
+                potionName=enabled==1?pot.name:"多槽药水";
+            }
+        }
+        if(slot>=0) potionName=p.potions.get(slot).name;
+        if(slot>=0 && !in.forced)
+            in.potionExpectedHp=PotionPolicy.expectedHp(slot,p.potions.get(slot).ID);
+        if(optionalBelt && in.attrition) {
+            // Keep the attrition horizon strictly potion-free. A covered
+            // win is eligible only if it can realize the full loss bound.
+            if(!lagavulin || in.blockPotion<=0) return false;
+            if(in.contains(SLAM)) return false;
+            deferredBlock=in.blockPotion;
+            in.blockPotion=0;
+        }
         if(phased) {
             // Phase plans have no Artifact charges in their per-enemy state.
             if(in.artifact!=0) return false;
-            simplePhase=in.fire==0 && in.orbs==0;
+            // Only the original pre-split boss can use the basic-deck loss witness.
+            simplePhase=splits==null && in.fire==0 && in.orbs==0;
             if(in.orbs!=0) return false;
             for(int i=1;i<=faces;i++) {
                 int k=in.cards[i].kind;
                 if(upgraded[i] || !(ids[i].equals("Strike_R") || ids[i].equals("Defend_R") ||
                         ids[i].equals("Bash") || ids[i].equals("Slimed") || ids[i].equals("AscendersBane")))
                     simplePhase=false;
-                switch(k) {
-                    case STRIKE: case DEFEND: case BASH: case WAVE: case ANGER:
-                    case POMMEL: case SHRUG: case CLEAVE: case INFLAME: case INERT: case ETHEREAL: break;
-                    case SLIMED: in.statusToken=i; break;
-                    default: return false;
-                }
+                if(!PhaseKernel.supports(k)) return false;
+                if(k==SLIMED) in.statusToken=i;
             }
-            if(in.statusToken==0) {
-                if(faces>=15) return false;
-                ids[++faces]="Slimed";
-                in.cards[faces]=new Card(SLIMED,1,0,0,0,false,false);
-                in.statusToken=faces;
-            }
+        }
+        if((phased || mediumSlime) && in.statusToken==0) {
+            if(faces>=15) return false;
+            ids[++faces]="Slimed";
+            in.cards[faces]=new Card(SLIMED,1,0,0,0,false,false);
+            in.statusToken=faces;
         }
         if(sentries && in.statusToken==0) {
             if(faces>=15) return false;
@@ -400,27 +581,66 @@ final class NativeTactics {
             in.cards[faces]=new Card(ETHEREAL,-2,0,0,0,false,false);
             in.statusToken=faces;
         }
-        com.megacrit.cardcrawl.random.Random rng=AbstractDungeon.shuffleRng.copy();
-        for(int i=0;i<in.seeds.length;i++) in.seeds[i]=rng.randomLong();
+        CombatRng shuffle=EnemySnapshot.snapshot(AbstractDungeon.shuffleRng);
+        CombatRng card=EnemySnapshot.snapshot(AbstractDungeon.cardRandomRng);
+        ai=EnemySnapshot.snapshot(AbstractDungeon.aiRng);
+        if(shuffle==null || card==null || ai==null) return false;
+        initialStreams=sts1solver.mirror.RngStamp.of();
+        shuffleBase=shuffle.counter(); cardBase=card.counter();
+        in.cardRandom=card.start();
+        shuffleWords[0]=shuffle.first(); shuffleWords[1]=shuffle.second();
+        for(int i=0;i<in.seeds.length;i++) {
+            in.seeds[i]=shuffle.randomLong();
+            shuffleWords[i+2]=shuffle.second();
+        }
+        if(splits!=null) {
+            // A four-slot schedule stores the monsters separately from the
+            // ordinary three-slot forecast. Only player stats are needed here.
+            Frame initial=in.frames[0]=new Frame();
+            initial.strength=in.strength; initial.dexterity=in.dexterity;
+            initial.frail=amount(p,"Frail"); initial.weak=amount(p,"Weakened");
+            detached=true; samples=1;
+        } else {
+            Frame initial=takeFrame(0);
+            if(initial==null) return false;
+            if(phased) {
+                AbstractMonster boss=enemies.get(0);
+                if((boss.nextMove==1 || boss.nextMove==2 || boss.nextMove==4) &&
+                        boss.damage.size()==2 && !boss.hasPower("Ritual") && !boss.hasPower("Anger")) {
+                    int slam=boss.damage.get(1).base+amount(boss,"Strength");
+                    if(slam>0 && initial.attacks[0]==(boss.nextMove==1?slam:0))
+                        splits=new SlimeTurns(AbstractDungeon.ascensionLevel,boss.nextMove,slam,ai);
+                }
+            } else if(in.branching) in.branch=reactive=EnemySnapshot.captureBranches(in,initial,enemies);
+            else numeric=EnemySnapshot.capture(in,initial,enemies);
+            if(numeric!=null) {
+                // Eager, immutable frames keep the sentry subset masks valid.
+                // A long fight can outlive the old ten-turn native sample.
+                if(sentries) for(int i=1;i<in.frames.length;i++) in.frames[i]=numeric.apply(i);
+                else in.nextFrame=numeric;
+                nobDuel=TurnPlanner.stanceDuel(in) && "GremlinNob".equals(enemies.get(0).getClass().getSimpleName());
+            }
+            detached=numeric!=null || reactive!=null || splits!=null;
+            if(!detached) { in.frames[0]=null; samples=0; }
+        }
+        if(!detached) { check.stage="forecast"; detail="敌人行动 "+enemies.get(0).id; return false; }
+        if(orderedHand) {
+            if(phased || optionalBelt || deferredBlock>0) { check.stage="hand-order-combination"; return false; }
+            orderKernel=new HandOrderKernel(in,fastConfirm,check.chip,beltSnapshot==null?null:beltSnapshot.belt);
+        }
         check.stage=(in.utilityPotion() || deferredBlock>0)?"belt-duel":optionalBelt?"no-loss":"accepted";
         return true;
     }
-    private int statuses(AbstractPlayer p) {
-        int count=0;
-        for(CardGroup pile:new CardGroup[]{p.hand,p.drawPile,p.discardPile,p.exhaustPile})
-            for(AbstractCard c:pile.group) if(ids[in.statusToken].equals(c.cardID)) count++;
-        return count;
-    }
     private Frame takeFrame(int round) {
         AbstractPlayer p=AbstractDungeon.player;
-        if(GameActionManager.turn!=turn+round || !Driver.settled()) return null;
+        if(GameActionManager.turn!=turn+round || !check.chip && !Driver.settled()) return null;
         List<AbstractMonster> mobs=AbstractDungeon.getMonsters().monsters;
-        if(mobs.size()!=in.enemies) return null;
+        if(mobs.size()!=roomSize) return null;
         Frame f=new Frame();
         f.strength=amount(p,"Strength"); f.dexterity=amount(p,"Dexterity");
         f.vulnerable=amount(p,"Vulnerable"); f.frail=amount(p,"Frail"); f.weak=amount(p,"Weakened");
-        for(int i=0;i<mobs.size();i++) {
-            AbstractMonster m=mobs.get(i);
+        for(int i=0;i<in.enemies;i++) {
+            AbstractMonster m=mobs.get(roomSlot(i));
             if(in.branching && m.isDeadOrEscaped()) continue;
             if(m.intent==null || m.intent==AbstractMonster.Intent.DEBUG || m.isDeadOrEscaped()) return null;
             if(lagavulin && (m.intent==AbstractMonster.Intent.SLEEP || m.hasPower("Metallicize"))) f.sleeping=true;
@@ -438,113 +658,11 @@ final class NativeTactics {
                 +" b="+f.armor[0]+" anger="+f.enrage+" vuln="+f.vulnerable);
         return f;
     }
-    private static void pass(World sample) {
-        Legal.applyOrRefuse(Action.endTurn());
-        sample.trimPresentation();
-        // Only a yield needs to capture the statics for reinstallation.
-    }
-    private static boolean repeats(Frame a,Frame b) {
-        return a.weak==b.weak && a.frail==b.frail && a.vulnerable==b.vulnerable && a.enrage==b.enrage
-                && java.util.Arrays.equals(a.moves,b.moves)
-                && java.util.Arrays.equals(a.attacks,b.attacks)
-                && java.util.Arrays.equals(a.armor,b.armor)
-                && java.util.Arrays.equals(a.status,b.status);
-    }
-    private boolean forecastSentries(World sample,AbstractPlayer p) {
-        // Require a full repeated period, including status count, before reuse.
-        for(int r=0;r<10;r++) {
-            Frame f=takeFrame(r);
-            if(f==null) return false;
-            int debuffs=0;
-            for(int status:f.status) debuffs+=status;
-            int before=debuffs>0?statuses(p):0;
-            pass(sample);
-            if(debuffs>0) {
-                int added=statuses(p)-before;
-                if(added<=0 || added%debuffs!=0) return false;
-                for(int i=0;i<in.enemies;i++) f.status[i]*=added/debuffs;
-            }
-            if(r>=3 && repeats(f,in.frames[r-2]) && repeats(in.frames[r-1],in.frames[r-3])) {
-                for(int t=r+1;t<10;t++) in.frames[t]=in.frames[t-2];
-                break;
-            }
-        }
-        return true;
-    }
-    private Route route;
-    private long passNanos;
-    private boolean badForecast;
-    /**
-     * Only the disposable passive forecast uses this projection. The planner
-     * already owns the three ordered piles, energy, hand size and shuffle RNG.
-     * Our non-reactive allowlist has no draw/discard/hand-dependent intent,
-     * end-of-turn penalty or trigger on exhaust. Dazed and Slimed are counted
-     * across all piles. Still use the game's action queue for every enemy turn.
-     */
-    static void omitPassiveDraw(AbstractPlayer p) {
-        if(!World.anyInstalled() || p!=AbstractDungeon.player)
-            throw new IllegalStateException("expected a private enemy forecast");
-        p.hand.group.clear();
-        p.gameHandSize=p.masterHandSize=0;
-    }
-
-    private boolean prepare() {
-        AbstractPlayer p=AbstractDungeon.player;
-        // Only on the private fork. No eligible monster reacts to player HP.
-        p.currentHealth=p.maxHealth=999;
-        p.orbs.clear();
-        if(!in.branching) omitPassiveDraw(p);
-        // Poison damage belongs to individual routes. Keep the single,
-        // nonreactive forecast target alive for later intent samples.
-        if(in.poison>0)
-            AbstractDungeon.getMonsters().monsters.get(0).powers.removeIf(power->"Poison".equals(power.ID));
-        if(phased) {
-            oracle=new NativeIntents();
-            for(int r=0;r<3;r++) {
-                Frame f=takeFrame(r);
-                if(f==null) return false;
-                oracle.observe(r,AbstractDungeon.getMonsters().monsters.get(0),f.attacks[0],0);
-                int before=statuses(p);
-                pass(sample);
-                oracle.setAdded(r,statuses(p)-before);
-            }
-            if(AbstractDungeon.getMonsters().monsters.get(0).nextMove!=oracle.start().move[0]) return false;
-            beginPhase(simplePhase?PhasePass.BASIC:PhasePass.BALANCED);
-        } else {
-            if(in.branching) {
-                Frame first=takeFrame(0);
-                if(first==null) return false;
-                sample.readBack();
-                in.branch=branches=new ReactiveFrames(first,sample,this::takeFrame);
-            } else if(sentries) {
-                if(!forecastSentries(sample,p)) return false;
-            } else {
-                if(takeFrame(0)==null) return false;
-                // Only ask the native game for a new round when a branch reaches it.
-                in.nextFrame=r->{
-                    long before=System.nanoTime();
-                    try {
-                        if(r!=samples || badForecast) return null;
-                        // A passive three-enemy forecast can outlast even
-                        // the enlarged HP pool. Only its private player is
-                        // modified, without firing any healing triggers.
-                        p.currentHealth=p.maxHealth;
-                        pass(sample);
-                        Frame f=takeFrame(r);
-                        badForecast=f==null;
-                        return f;
-                    } finally { passNanos+=System.nanoTime()-before; }
-                };
-            }
-            if(TRACE) in.report=part->Log.info("PROGRESS "+part);
-            nobDuel=TurnPlanner.stanceDuel(in) && "GremlinNob".equals(
-                    AbstractDungeon.getMonsters().monsters.get(0).getClass().getSimpleName());
-            boolean wide=sentries || nobDuel || in.attrition && !in.branching;
-            turnSearch=in.utilityPotion() ? TurnPlanner.Job.belt(in,1000000,180000000L) :
-                    optionalBelt && deferredBlock==0 ? TurnPlanner.Job.perfect(in,24000,12000000L) :
-                    new TurnPlanner.Job(in,wide?400000:260000,wide?120000000L:80000000L);
-        }
-        return prepared=true;
+    private void beginTurns() {
+        boolean wide=sentries || nobDuel || in.attrition && !in.branching;
+        turnSearch=in.utilityPotion() ? TurnPlanner.Job.belt(in,1000000,180000000L) :
+                optionalBelt && deferredBlock==0 ? TurnPlanner.Job.perfect(in,24000,12000000L) :
+                new TurnPlanner.Job(in,wide?400000:260000,wide?120000000L:80000000L);
     }
 
     private void beginPhase(PhasePass pass) {
@@ -553,17 +671,21 @@ final class NativeTactics {
         long time=Long.getLong("sts1bench.phaseMs",(long)pass.millis)*1000000L;
         int cap=Integer.getInteger("sts1bench.phaseLimit",pass.limit);
         int weight=Integer.getInteger("sts1bench.phaseSafety",pass.injuryWeight);
+        if(pass==PhasePass.BASIC) {
+            spareNanos=time;
+            spareCandidates=cap;
+        }
         if(pass==PhasePass.REORDER) {
             spareNanos=Long.getLong("sts1bench.phaseMs",(long)PhasePass.SAFEGUARD.millis)*1000000L;
             spareCandidates=Integer.getInteger("sts1bench.phaseLimit",PhasePass.SAFEGUARD.limit);
         }
-        if(pass==PhasePass.EARLY_SPLIT) {
+        if(pass==PhasePass.EARLY_SPLIT || pass==PhasePass.SPLIT_SETUP || pass==PhasePass.QUIET_PAIR) {
             time=Math.min(time,spareNanos);
             cap=Math.min(cap,spareCandidates);
         }
         if(pass==PhasePass.REBALANCE || pass==PhasePass.ACID)
             phaseSearch=phaseSearch.refineWithinBudget(time,cap);
-        else phaseSearch=phaseSearch==null ? new PhasePlanner(in,oracle,oracle.start(),bossMax,
+        else phaseSearch=phaseSearch==null ? new PhasePlanner(in,splits,splits.start(),bossMax,
                 time,cap,weight,pass.delaySplit) : phaseSearch.nextPass(time,cap,weight,pass.delaySplit);
         // The defensive pass can concentrate on surviving with more HP.
         // Keep the first two delayed-split rankings independent so their slots
@@ -581,6 +703,7 @@ final class NativeTactics {
         if(pass==PhasePass.BASIC) basicWidth=phaseWidth;
         if(pass==PhasePass.DIVERSITY) phaseSearch.preferDeckDiversity();
         if(pass==PhasePass.ACID) phaseSearch.focusAcid();
+        if(pass==PhasePass.SPLIT_SETUP || pass==PhasePass.QUIET_PAIR) phaseSearch.prepareSplit();
     }
     private static boolean preferred(PhasePlanner.Proposal a,PhasePlanner.Proposal b,int price) {
         if(a.moves==null) return false;
@@ -614,25 +737,24 @@ final class NativeTactics {
     private void planPhase(long sliceEnd) {
         while(true) {
             // Charge running time, never the pause between UI slices.
-            boolean refining=phasePass==PhasePass.SAFEGUARD || phasePass==PhasePass.REBALANCE
+            boolean refining=phasePass==PhasePass.BASIC ||
+                    phasePass==PhasePass.SAFEGUARD || phasePass==PhasePass.REBALANCE
                     || phasePass==PhasePass.FINISH;
             long start=refining?System.nanoTime():0;
             PhasePlanner.Proposal proposed=phaseSearch.advance(phaseWidth,sliceEnd);
             if(refining) spareNanos-=System.nanoTime()-start;
-            rolls=oracle.rolls;
+            rolls=splits.rolls();
             generated=previousGenerated+phaseSearch.generated();
             expanded=previousExpanded+phaseSearch.expanded();
             if(proposed==null) return;
             if(refining) spareCandidates-=proposed.generated;
             // Additional basic-deck passes may only replace a completed
             // first-pass line with an actual win.
-            boolean winOnly=phasePass==PhasePass.DIVERSITY || phasePass==PhasePass.ACID;
+            boolean winOnly=phasePass==PhasePass.DIVERSITY || phasePass==PhasePass.ACID
+                    || phasePass==PhasePass.SPLIT_SETUP || phasePass==PhasePass.QUIET_PAIR;
             if((!winOnly || proposed.win) && preferred(proposed,incumbent,in.potionExpectedHp)) {
                 phaseSearch.fillCheckpoints();
-                if(incumbent!=null && incumbent.win) {
-                    if(phaseBackups==null) phaseBackups=new PhaseBackups(in.potionExpectedHp);
-                    phaseBackups.displaced(incumbent,proposed);
-                }
+
                 incumbent=proposed;
             }
             // If upgrading or scaling is possible, defensive setup can be
@@ -643,6 +765,19 @@ final class NativeTactics {
                 next=PhasePass.DIVERSITY;
             if(phasePass==PhasePass.DIVERSITY && !proposed.win && !proposed.truncated
                     && PhasePlanner.quietSplit(incumbent)) next=PhasePass.ACID;
+            // A different first wave calls for a different setup. Borrow
+            // only unused BASIC time and proposals, never the native budget.
+            if(phasePass==PhasePass.DIVERSITY && next==null && !proposed.win && !proposed.truncated
+                    && spareCandidates>0 && spareNanos>0 && in.recharge==3 && in.handSize==5
+                    && in.strength==0 && in.dexterity==0 && splits!=null && splits.acidAttacksAlone())
+                next=PhasePass.SPLIT_SETUP;
+            // Two setup turns in a row reward different pre-split hands.
+            // Only use leftover BASIC work after the existing passes fail.
+            if(next==null && simplePhase && phasePass!=PhasePass.QUIET_PAIR
+                    && basicWidth>=PhasePass.BASIC.width && !proposed.truncated
+                    && incumbent!=null && !incumbent.win && spareCandidates>0 && spareNanos>0
+                    && in.recharge==3 && in.handSize==5 && in.strength==0 && in.dexterity==0
+                    && splits!=null && splits.quietPair()) next=PhasePass.QUIET_PAIR;
             if(next==PhasePass.REORDER && (incumbent==null || !incumbent.win)) next=null;
             // All post-REORDER refinements together fit in the safeguard budget.
             if(next==PhasePass.SAFEGUARD && !PhasePlanner.lostAfterSplit(incumbent))
@@ -665,78 +800,34 @@ final class NativeTactics {
         }
     }
 
-    /** A private forecast can span several UI frames. Leave no game static
-     * pointing into it on a yield, a rejected proposal or a thrown exception. */
-    private boolean forecast(World root,long sliceEnd) {
-        if(!prepared) {
-            // A short candidate normally wins immediately. If it fails its
-            // replay, or this forecast was invoked on its own, read lazily.
-            if(!rootRead) {
-                root.install();
-                try {
-                    if(!readRoot()) return false;
-                    rootRead=true;
-                } finally { root.uninstall(); }
-            }
-            sample=root.fork();
-        }
-        Driver.begin();
-        try {
-            if(in.branching) {
-                if(!prepared) {
-                    sample.install();
-                    try { if(!prepare()) return false; }
-                    finally { sample.uninstall(); }
-                }
-                long begin=System.nanoTime(), prior=branches.nanos;
-                route=turnSearch.advance(sliceEnd);
-                generated=turnSearch.generated(); expanded=turnSearch.expanded();
-                planUs+=(System.nanoTime()-begin-(branches.nanos-prior))/1000;
-                return !branches.invalid;
-            }
-            sample.install();
-            try {
-                if(!prepared && !prepare()) return false;
-                long begin=System.nanoTime(), prior=passNanos;
-                if(phased) {
-                    planPhase(sliceEnd);
-                } else {
-                    route=turnSearch.advance(sliceEnd);
-                    generated=turnSearch.generated(); expanded=turnSearch.expanded();
-                }
-                planUs+=(System.nanoTime()-begin-(passNanos-prior))/1000;
-                if(route==null && phasePlan==null && !badForecast) sample.readBack();
-                return !badForecast;
-            } finally { sample.uninstall(); }
-        } finally { Driver.end(); }
-    }
     void release() {
         pending=false;
         in.nextFrame=null;
-        sample=null;
-        branches=null;
         in.branch=null;
-        oracle=null;
+        finalPlannerCounts=plannerCounts();
+        vanilla=null; fallbackRoot=null;
         phaseSearch=null;
         turnSearch=null;
-        phasePlan=null;
-        incumbent=null;
-        phaseBackups=null;
-        route=null;
+        phaseContinuation=null;
+        continuation=null;
     }
 
     private boolean matches(AbstractCard c,int token) {
-        return token>0 && ids[token].equals(c.cardID) && upgraded[token]==c.upgraded;
+        int id=orderKernel==null?token:orderKernel.base(token);
+        if(id<=0 || !ids[id].equals(c.cardID) || upgraded[id]!=c.upgraded) return false;
+        return orderKernel==null || c.freeToPlayOnce==orderKernel.once(token) &&
+                (!orderKernel.mad(token) || c.cost==0);
     }
-    private Action bind(int move,int[] targets,State before,boolean last) {
+    Action bind(int move,int[] targets,State before,boolean last) {
         if(index(move)==END) return Action.endTurn();
         AbstractPlayer p=AbstractDungeon.player;
         int index=index(move), t=target(move);
-        if(t>=0 && targets!=null) t=targets[t];
+        if(t>=0) t=targets!=null?targets[t]:roomSlot(t);
         AbstractMonster m=t<0?null:AbstractDungeon.getMonsters().monsters.get(t);
         if(m!=null && m.isDeadOrEscaped()) return null;
         String name=m==null?"":MonsterLabels.of(m);
         if(index==POTION) {
+            if(beltSnapshot!=null) return beltSnapshot.bind(p.potions,token(move)-1,t,name);
             if(slot<0 || slot>=p.potions.size()) return null;
             AbstractPotion pot=p.potions.get(slot);
             if(pot==null || !PotionPolicy.allowsUse(slot,pot.ID) || !pot.canUse()) return null;
@@ -754,25 +845,128 @@ final class NativeTactics {
         Action a=Action.boundCard(index,t,Driver.energyFor(c,p),c.name,name,c.cardID,
                 Legal.uuidOf(c),CardPrint.of(c));
         int k=chosen(move);
+        if(in.cards[token(move)].kind==SCRY) {
+            int count=Math.min(p.drawPile.size(),in.cards[token(move)].magic);
+            if(count==0) return k<0?a:null;
+            if(k>3 || count==1 && k>0) return null;
+            List<AbstractCard> offered=new ArrayList<>(count), picked=new ArrayList<>(count);
+            for(int i=0;i<count;i++) offered.add(p.drawPile.group.get(p.drawPile.size()-1-i));
+            if(k>=0) picked.add(offered.get(k&1));
+            if(k>=2) picked.add(offered.get(1-(k&1)));
+            String prints="",display="";
+            for(AbstractCard d:picked) {
+                int slot=offered.indexOf(d);
+                if(!prints.isEmpty()) { prints+=","; display+=","; }
+                prints+=Driver.choiceAt(Driver.SelectionKind.GRID,count,slot,d);
+                display+=choiceName(d,offered,slot);
+            }
+            a=a.withChoice(Driver.namesOf(picked),display,Driver.uuidsOf(picked),prints,"GRID");
+            a.screenOffered=Solver.stateRun(offered);
+            return a;
+        }
         if(k<0) return a;
         boolean dagger=in.cards[token(move)].kind==DAGGER;
         if(last && dagger) return a;
         int count=hand.size()-1+(dagger && (!p.drawPile.isEmpty() || !p.discardPile.isEmpty())?1:0);
         if(count==1) return a; // automatic discard
-        AbstractCard d;
-        if(k==hand.size() && dagger) {
-            if(!p.drawPile.isEmpty()) d=p.drawPile.getTopCard();
+        if(k==index || k>hand.size() || k==hand.size() && !dagger) return null;
+        List<AbstractCard> offered=new ArrayList<>(hand);
+        offered.remove(index);
+        if(count>offered.size()) {
+            if(!p.drawPile.isEmpty()) offered.add(p.drawPile.getTopCard());
             else {
                 int next=before.nextDiscardIndex(in);
                 if(next<0 || next>=p.discardPile.size()) return null;
-                d=p.discardPile.group.get(next);
+                offered.add(p.discardPile.group.get(next));
             }
-        } else {
-            if(k>=hand.size() || k==index) return null;
-            d=hand.get(k);
         }
+        int pick=k>index?k-1:k;
+        if(pick>=count) return null;
+        AbstractCard d=offered.get(pick);
         if(!matches(d,face(move))) return null;
-        return a.withChoice(d.cardID,d.name,Legal.uuidOf(d),CardPrint.of(d),"HAND");
+        return a.withChoice(d.cardID,choiceName(d,offered,pick),Legal.uuidOf(d),
+                Driver.choiceAt(Driver.SelectionKind.HAND,count,pick,d),"HAND");
+    }
+
+    // Replay a locked answer from the physical identities visible before
+    // the play. Draws crossing a shuffle refer back to the original discard.
+    private Action bindOrder(State before,int move,long answer) {
+        if(answer==0) return bind(move,null,before,false);
+        AbstractPlayer p=AbstractDungeon.player;
+        int[] source=new int[10];
+        int n=orderKernel.offered(before,move,source);
+        if(n!=HandOrderKernel.size(answer)) return null;
+        List<AbstractCard> offered=new ArrayList<>(n),picked=new ArrayList<>(),moved=new ArrayList<>();
+        for(int i=0;i<n;i++) {
+            int j=source[i];
+            if(j>=0) offered.add(p.hand.group.get(j));
+            else {
+                int at=orderKernel.drawIndex(before,-1-j);
+                if(at==Integer.MIN_VALUE) return null;
+                offered.add(at>=0?p.drawPile.group.get(at):p.discardPile.group.get(-1-at));
+            }
+        }
+        StringBuilder display=new StringBuilder(),prints=new StringBuilder(),moves=new StringBuilder();
+        StringBuilder movedPrints=new StringBuilder();
+        for(int i=0;i<HandOrderKernel.moved(answer);i++) {
+            int at=HandOrderKernel.move(answer,i);
+            AbstractCard card=offered.get(at);
+            if(i>0) moves.append("、");
+            moves.append("第").append(1+HandOrderKernel.moveSlot(answer,i)).append("张").append(card.name);
+            if(i>0) movedPrints.append(',');
+            movedPrints.append(Driver.choiceAt(Driver.SelectionKind.HAND,n,at,card));
+            moved.add(card);
+        }
+        for(int i=0;i<HandOrderKernel.picked(answer);i++) {
+            int j=HandOrderKernel.pick(answer,i);
+            AbstractCard card=offered.get(j);
+            if(i>0) { display.append(','); prints.append(','); }
+            display.append(card.name).append("（第").append(1+HandOrderKernel.clickSlot(answer,i)).append("张）");
+            prints.append(Driver.choiceAt(Driver.SelectionKind.HAND,n,j,card));
+            picked.add(card);
+        }
+        String ids=Driver.namesOf(picked),uuids=Driver.uuidsOf(picked);
+        String back=Driver.namesOf(moved),refs=Driver.uuidsOf(moved);
+        if(move==HandOrderKernel.CHIP) {
+            Action selection=Action.selectionWithMoves(ids,display.toString(),uuids,prints.toString(),back,refs,moves.toString(),"HAND");
+            selection.movedPrints=movedPrints.toString();
+            return selection;
+        }
+        Action a=bind(move,null,before,false);
+        if(a==null) return null;
+        a.moved=back; a.movedUuids=refs; a.movedPrints=movedPrints.toString(); a.movedDisplay=moves.toString();
+        return a.withChoice(ids,display.toString(),uuids,prints.toString(),"HAND");
+    }
+
+    private boolean planOrders(long deadline) {
+        if(orderSearch==null) orderSearch=new HandOrderPlanner(orderKernel);
+        while(System.nanoTime()<deadline) {
+            boolean done=orderSearch.advance(256);
+            generated=baseGenerated+orderSearch.generated();
+            expanded=baseExpanded+orderSearch.expanded();
+            if(done) {
+                orderPlan=orderSearch.route();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private State[] orderStates() {
+        State[] states=new State[orderPlan.moves.length];
+        states[0]=orderKernel.root();
+        for(int i=1;i<states.length;i++) {
+            states[i]=new State();
+            if(!orderKernel.step(states[i-1],states[i],orderPlan.moves[i-1],orderPlan.answers[i-1]))
+                throw new IllegalStateException("Invalid numeric order at "+i);
+        }
+        return states;
+    }
+
+    private static String choiceName(AbstractCard card,List<AbstractCard> offered,int slot) {
+        for(AbstractCard other:offered) if(other!=card && card.cardID.equals(other.cardID)
+                && card.upgraded==other.upgraded) return card.name+"（第"+(slot+1)+"张）";
+        return card.name;
     }
 
     private String phaseMismatch(PhasePlanner.Position state,int[] slots) {
@@ -785,6 +979,7 @@ final class NativeTactics {
             AbstractMonster m=enemies.get(slots[i]);
             if(Math.max(0,m.currentHealth)!=state.enemy(i)) return "phaseHp-"+i+"-"+state.enemy(i);
             if(state.enemy(i)==0) continue;
+            if(m.maxHealth!=state.maximum(i) || m.currentBlock!=0) return "phaseStats-"+i;
             String id=m.getClass().getSimpleName();
             int kind;
             switch(id) {
@@ -798,8 +993,11 @@ final class NativeTactics {
             if(kind!=state.kind(i)) return "kind-"+i+"-"+state.kind(i);
             if(state.enemyVulnerable(i)!=amount(m,"Vulnerable")) return "phaseVulnerable-"+i;
             if(state.enemyWeak(i)!=amount(m,"Weakened")) return "phaseWeak-"+i;
-            if(!state.splitting(i) && state.move(i)!=m.nextMove)
-                return "intent-"+i+"-"+state.move(i)+"-got-"+m.nextMove;
+            int expected=state.splitting(i)?3:state.move(i);
+            if(expected!=m.nextMove) return "intent-"+i+"-"+expected+"-got-"+m.nextMove;
+            int hit=m.intent!=null && m.intent.name().startsWith("ATTACK")?
+                    m.getIntentBaseDmg()+amount(m,"Strength"):0;
+            if(hit!=state.attackBase(i)) return "phaseAttack-"+i;
         }
         return null;
     }
@@ -810,7 +1008,7 @@ final class NativeTactics {
         attempts++;
         List<Action> path=new ArrayList<>(Collections.nCopies(a.moves.length,(Action)null));
         int[] slots=new int[4];
-        long begin=System.nanoTime();
+        ReplayPiles physical=new ReplayPiles(in);
         List<Solver.Step> steps=Solver.replay(root,path,i->{
             PhasePlanner.Position state=a.checkpoints[i];
             if(i==0 || index(a.moves[i-1])==END) {
@@ -823,35 +1021,26 @@ final class NativeTactics {
                 if(n!=state.count()) return null;
             }
             String why=mismatch(state,slots);
+            if(why==null) why=physical.check();
+            if(why==null && i+1<a.moves.length && !physical.expect(state,a.moves[i],a.checkpoints[i+1]))
+                why="physicalTransition";
             Action action=why==null?bind(a.moves[i],slots,state,i+1==a.moves.length):null;
+            if(action==null) detail="第 "+(i+1)+" 步 "+(why==null?"动作绑定":why);
             if(TRACE || action==null && Boolean.getBoolean("sts1bench.audit"))
                 Log.info("PHASE-STEP i="+i+" want="+index(a.moves[i])+" target="+target(a.moves[i])
                         +" check="+why+" bind="+(action!=null)+" "+sts1solver.mirror.Digest.ofCurrent());
             return action;
-        });
-        replayUs+=(System.nanoTime()-begin)/1000;
-        outcome="rejected"; rejected++;
+        },()->terminalMatches(a.checkpoints[a.moves.length-1],a.moves[a.moves.length-1]));
         if(Solver.lastReplayFailedAt()>=0 || steps.size()!=path.size() || steps.isEmpty()) return null;
         Solver.Step last=steps.get(steps.size()-1);
         if(TRACE) Log.info("PHASE-END win="+last.endsInVictory()+" hp="+last.hp+" turn="+last.turn+" after="+last.turnAfter);
         if(last.endsInVictory()!=a.win || last.hp!=in.hp-a.loss || last.turn!=turn+a.round) return null;
         if(!PotionPolicy.satisfied(PotionPolicy.mustUse(),path)) return null;
         if(last.monsterHp==null || last.monsterHp.length==0) return null;
-        if(a.win) {
-            for(int hp:last.monsterHp) if(hp>0) return null;
-        } else {
-            // A losing projection is not proof. Only a fully explored round beam
-            // with an actual terminal replay may provide a resumable snapshot.
-            // Branch caps, unsupported mechanics or a nonterminal prefix defer
-            // immediately to the ordinary native search.
-            if(last.hp!=0 || !last.action.isEndTurn() || a.truncated || a.moves.length<2 ||
-                    !simplePhase || basicWidth<PhasePass.BASIC.width || a.generated<10000 || a.expanded<100) {
-                rejected--; outcome="incomplete"; return null;
-            }
-        }
+        for(int hp:last.monsterHp) if(hp>0) return null;
         Solver.Result r=new Solver.Result(steps,a.win,a.loss,last.turnAfter,0,0,System.currentTimeMillis()-startedAt,
                 "phase",0,0,Collections.<String>emptyList(),false,0,0,0,steps.size(),0,false);
-        if(r.potionsUsed!=a.used) return null;
+        if(r.potionsUsed!=a.used || r.potionHpSpent!=potionCost(a.used)) return null;
         r.startHp=in.hp;
         r.netHpValue=a.loss;
         r.planVerified=true;
@@ -860,16 +1049,78 @@ final class NativeTactics {
         r.terminal=a.win;
         r.pausedSnapshot=r.cutShort=!a.win;
         r.projected=generated;
-        outcome=a.win?"phase":"defeat";
-        rejected--;
         return r;
     }
-    private String mismatch(State state,int[] slots) {
+    private static boolean same(com.megacrit.cardcrawl.random.Random rng,int calls,long a,long b) {
+        return rng!=null && rng.random!=null && rng.counter==calls &&
+                rng.random.getState(0)==a && rng.random.getState(1)==b;
+    }
+
+    // No next binder observes the last card or END. Verify the streams
+    // here while the native replay still owns the installed world.
+    boolean terminalMatches(State before,int move) {
+        if(!detached) return false;
+        State end;
+        if(before instanceof PhasePlanner.Position) {
+            PhasePlanner.Position next=new PhasePlanner.Position();
+            PhaseKernel kernel=phaseSearch==null?splitKernel():phaseSearch;
+            if(!kernel.step((PhasePlanner.Position)before,next,move)) return false;
+            end=next;
+        } else {
+            end=new State();
+            if(orderPlan!=null) {
+                if(!orderKernel.step(before,end,move,orderPlan.answers[orderPlan.moves.length-1])) return false;
+            } else if(!new CombatKernel(in).step(before,end,move)) return false;
+        }
+        String why=rngMismatch(end);
+        if(why==null && GameActionManager.turn!=turn+end.round()) why="turn";
+        if(why!=null) detail="终局 "+why;
+        if(why!=null && (TRACE || Boolean.getBoolean("sts1bench.audit")))
+            Log.info("MISMATCH at=terminal field="+why+" "+sts1solver.mirror.Digest.ofCurrent());
+        return why==null;
+    }
+
+    String rngMismatch(State state) {
+        int k=state.shuffleCount();
+        if(k<0 || k>in.seeds.length ||
+                !same(AbstractDungeon.shuffleRng,shuffleBase+k,shuffleWords[k],shuffleWords[k+1]))
+            return "shuffleRng";
+        CombatRng.Position card=state.cardRandom();
+        if(card==null || !same(AbstractDungeon.cardRandomRng,cardBase+card.calls,card.first,card.second))
+            return "cardRandomRng";
+        if(detached) {
+            CombatRng expected;
+            if(splits!=null) expected=splits.aiAfter((PhasePlanner.Position)state);
+            else if(reactive!=null) expected=reactive.aiAfter(state.forecast());
+            else if(in.enemies==1) expected=numeric.aiAfter(state.round());
+            else {
+                // Dead enemies do not roll. Surviving members of the
+                // admitted groups consume exactly one bounded roll each.
+                expected=ai.copy();
+                for(int i=state.aiRolls();i>0;i--) expected.random(99);
+            }
+            if(expected==null || !same(AbstractDungeon.aiRng,expected.counter(),expected.first(),expected.second()))
+                return "aiRng";
+        }
+        return sts1solver.mirror.RngStamp.unchangedTail(initialStreams);
+    }
+
+    String mismatch(State state,int[] slots) {
+        String rng=rngMismatch(state);
+        if(rng!=null) return rng;
         AbstractPlayer p=AbstractDungeon.player;
         if(GameActionManager.turn!=turn+state.round()) return "turn";
         if(p.currentHealth!=in.hp-state.loss()) return "health";
+        if(beltSnapshot!=null) {
+            String issue=beltSnapshot.mismatch(p.potions,state);
+            if(issue!=null) return issue;
+            if(amount(p,"Flex")!=state.temporaryStrength() || amount(p,"DexLoss")!=state.temporaryDexterity())
+                return "temporary-stats";
+        }
         if(p.currentBlock!=state.block()) return "block";
         if(amount(p,"Strength")!=state.strength() || amount(p,"Dexterity")!=state.dexterity()) return "stats";
+        if(amount(p,"Energized")!=state.energized() || amount(p,"EnergizedBlue")!=state.energizedBlue())
+            return "nextEnergy";
         if(p.stance==null || !(state.stance()==WRATH?"Wrath":state.stance()==CALM?"Calm":"Neutral")
                 .equals(p.stance.ID)) return "stance";
         int actualOrbs=0;
@@ -891,12 +1142,14 @@ final class NativeTactics {
             if(!matches(p.discardPile.group.get(i),state.discarded(i))) return "discard-"+i;
         if(slots!=null) return phaseMismatch((PhasePlanner.Position)state,slots);
         List<AbstractMonster> monsters=AbstractDungeon.getMonsters().monsters;
-        if(monsters.size()!=in.enemies) return "enemies";
+        if(monsters.size()!=roomSize) return "enemies";
+        for(int mask=eliminated;mask!=0;mask&=mask-1)
+            if(!EnemySnapshot.eliminated(monsters.get(Integer.numberOfTrailingZeros(mask)))) return "revival";
         Frame frame=state.forecast();
         if(frame.weak!=amount(p,"Weakened") || frame.frail!=amount(p,"Frail") ||
-                frame.vulnerable!=amount(p,"Vulnerable")) return "playerPowers";
-        for(int i=0;i<monsters.size();i++) {
-            AbstractMonster m=monsters.get(i);
+                state.playerVulnerable()!=amount(p,"Vulnerable")) return "playerPowers";
+        for(int i=0;i<in.enemies;i++) {
+            AbstractMonster m=monsters.get(roomSlot(i));
             if(state.enemy(i)!=Math.max(0,m.currentHealth)) return "enemyHp-"+i;
             if(state.enemy(i)<=0) continue;
             if(state.armor(i)!=m.currentBlock) return "enemyBlock-"+i;
@@ -914,125 +1167,282 @@ final class NativeTactics {
         return null;
     }
 
-    private Solver.Result verify(World root,Route route,long startedAt,boolean victory) {
+    private Solver.Result verify(World root,Route route,long startedAt) {
         attempts++;
         List<Action> path=new ArrayList<>(Collections.nCopies(route.moves.length,(Action)null));
-        State[] checkpoints=TurnPlanner.checkpoints(in,route);
+        State[] checkpoints=orderPlan==null?TurnPlanner.checkpoints(in,route):orderStates();
+        ReplayPiles physical=new ReplayPiles(in);
         List<Solver.Step> steps=Solver.replay(root,path,i->{
             String why=mismatch(checkpoints[i],null);
+            if(why==null) why=physical.check();
+            if(why==null && i+1<route.moves.length && !physical.expect(checkpoints[i],route.moves[i],checkpoints[i+1],
+                    orderPlan==null?0L:orderPlan.answers[i]))
+                why="physicalTransition";
             if(why!=null) {
+                detail="第 "+(i+1)+" 步 "+why;
                 if(TRACE || Boolean.getBoolean("sts1bench.audit"))
                     Log.info("MISMATCH at="+i+" field="+why+" "+sts1solver.mirror.Digest.ofCurrent());
                 return null;
             }
             int move=route.moves[i];
-            Action a=bind(move,null,checkpoints[i],i+1==route.moves.length);
+            Action a=orderPlan==null?bind(move,null,checkpoints[i],i+1==route.moves.length):
+                    bindOrder(checkpoints[i],move,orderPlan.answers[i]);
+            if(a==null) detail="第 "+(i+1)+" 步动作绑定";
             if(TRACE) Log.info("BIND i="+i+" move="+index(move)+" expected="+ids[token(move)]
                     +" target="+target(move)+" ok="+(a!=null)+" "+sts1solver.mirror.Digest.ofCurrent());
             return a;
-        });
+        },()->terminalMatches(checkpoints[route.moves.length-1],route.moves[route.moves.length-1]));
         if(Solver.lastReplayFailedAt()>=0 || steps.size()!=path.size() || steps.isEmpty()) return null;
         Solver.Step last=steps.get(steps.size()-1);
-        if(last.endsInVictory()!=victory || last.hp!=in.hp-route.loss
-                || last.monsterHp==null || last.monsterHp.length!=in.enemies) return null;
-        if(victory) {
-            if(last.turnAfter!=turn+route.round) return null;
-            for(int hp:last.monsterHp) if(hp>0) return null;
-        } else {
-            // This is a replayed loss, not a certificate of impossibility.
-            // Require the last forecast and the terminal enemy HP to match.
-            if(!(lagavulin || nobDuel) || in.branching || in.enemies!=1 || in.fire!=0 || last.hp!=0
-                    || last.turn!=turn+route.round || !last.action.isEndTurn() || last.monsterHp[0]<=0
-                    || last.monsterHp[0]!=checkpoints[steps.size()-1].enemy(0)) return null;
-        }
+        if(!last.endsInVictory() || last.hp!=in.hp-route.loss || last.turnAfter!=turn+route.round
+                || last.monsterHp==null || last.monsterHp.length!=roomSize) return null;
+        for(int hp:last.monsterHp) if(hp>0) return null;
         if(!PotionPolicy.satisfied(PotionPolicy.mustUse(),path)) return null;
-        Solver.Result r=new Solver.Result(steps,victory,in.hp-last.hp,last.turnAfter,0,0,
-                System.currentTimeMillis()-startedAt,victory?"tactical":"attrition",0,0,Collections.<String>emptyList(),
+        Solver.Result r=new Solver.Result(steps,true,in.hp-last.hp,last.turnAfter,0,0,
+                System.currentTimeMillis()-startedAt,"tactical",0,0,Collections.<String>emptyList(),
                 false,0,0,0,steps.size(),0,false);
-        if(r.potionsUsed!=route.potions) return null;
+        if(r.potionsUsed!=route.potions || r.potionHpSpent!=potionCost(route.potions)) return null;
         r.startHp=in.hp;
         r.netHpValue=in.hp-last.hp;
         r.projected=generated;
         r.planVerified=true;
         r.planRequested=steps.size();
         r.lineFinished=true;
-        r.terminal=victory;
-        r.pausedSnapshot=r.cutShort=!victory;
+        r.terminal=true;
+        r.pausedSnapshot=r.cutShort=false;
         return r;
     }
-    Solver.Result advance(World root,long startedAt,long sliceEnd) {
-        if(route==null && phasePlan==null) {
-            long start=System.nanoTime(), prior=planUs;
-            boolean ready=forecast(root,sliceEnd);
-            inspectUs+=(System.nanoTime()-start)/1000-(planUs-prior);
-            if(!ready) { release(); return null; }
-            if(route==null && phasePlan==null || System.nanoTime()>=sliceEnd) return null;
+    // The game world is not passed to the planner. A slice may finish a
+    // numerical search, or resume a suspended one, without installing it.
+    private TurnContinuation continuation;
+    private PhaseContinuation phaseContinuation;
+    private int baseGenerated,baseExpanded;
+    private boolean continuing,ready,proved;
+    private String detail="";
+    private String potionName="";
+
+    String detail() { return detail.isEmpty()?check.stage:detail; }
+    boolean proved() { return proved; }
+    boolean readyToVerify() { return ready; }
+    boolean canContinue() {
+        if(!rootRead || finish!=null || proved || rejected!=0) return false;
+        if(vanilla!=null) return !vanilla.finished();
+        if(orderSearch!=null) return !orderSearch.finished();
+        if(phased) return phaseSearch!=null && (phaseContinuation==null || phaseContinuation.hasNext());
+        return (!optionalBelt || in.utilityPotion() || deferredBlock>0) &&
+                (continuation==null || continuation.hasNext());
+    }
+
+    void resumeNumeric() {
+        if(!canContinue()) throw new IllegalStateException("No suspended numeric frontier");
+        if(vanilla!=null) {
+            vanilla.resume(); pending=true; ready=false;
+            return;
         }
-        // Binding and replay require a single uninterrupted native window.
-        if(System.nanoTime()>=sliceEnd) return null;
-        pending=false;
-        in.nextFrame=null;
-        in.branch=null;
+        if(!continuing) {
+            baseGenerated=generated;
+            baseExpanded=expanded;
+            if(orderSearch!=null) {
+                baseGenerated-=orderSearch.generated();
+                baseExpanded-=orderSearch.expanded();
+            } else if(orderOptional && !phased && !fastConfirm && !optionalBelt) {
+                orderKernel=new HandOrderKernel(in,false,false);
+            } else if(phased) phaseContinuation=new PhaseContinuation(phaseSearch,phasePlan,simplePhase);
+            else {
+                if(deferredBlock>0) in.blockPotion=deferredBlock;
+                continuation=new TurnContinuation(in,estimate());
+            }
+            continuing=true;
+        }
+        pending=true;
+        ready=false;
+    }
+
+    private void general() {
+        baseGenerated=generated; baseExpanded=expanded;
+        previousSteps=in.kernelSteps;
+        vanilla=new BattlePlanner(fallbackRoot);
+        in.hp=fallbackRoot.player.hp;
+        turn=fallbackRoot.turn;
+        fallbackRoot=null;
+        phased=lagavulin=nobDuel=optionalBelt=false;
+        finish=null; beltSnapshot=null; orderKernel=null;
+        detail=""; check.stage="vanilla";
+        potionName="药水"; rootRead=detached=true;
+    }
+
+    private boolean plan(long deadline,long timeLeft) {
+        long grantEnd=timeLeft==Long.MAX_VALUE?Long.MAX_VALUE:System.nanoTime()+timeLeft;
+        if(finish!=null) {
+            if(finish.solve()) finishWin=new Estimate(in.hp-finish.finalHp(),0,0);
+            generated=finish.generated();
+            expanded=finish.expanded();
+            in.kernelSteps=finish.kernelSteps();
+            if(finishWin!=null) { fallbackRoot=null; return true; }
+            general();
+        }
+        if(vanilla!=null) {
+            boolean done=vanilla.advance(deadline,grantEnd);
+            generated=baseGenerated+vanilla.generated();
+            expanded=baseExpanded+vanilla.expanded();
+            in.kernelSteps=previousSteps+vanilla.steps();
+            if(vanilla.invalid()>0) detail=vanilla.failure();
+            return done || vanilla.best()!=null && deadline+100000L>=grantEnd && grantEnd!=Long.MAX_VALUE;
+        }
+        if(orderKernel!=null) {
+            if(!planOrders(deadline)) return false;
+            route=orderPlan.moves==null?null:TurnPlanner.orderedRoute(orderPlan);
+            return true;
+        }
+        if(continuing) {
+            if(phased) {
+                boolean done=phaseContinuation.advance(deadline);
+                generated=baseGenerated+phaseContinuation.generated();
+                expanded=baseExpanded+phaseContinuation.expanded();
+                rolls=splits.rolls();
+                if(!done) return false;
+                phasePlan=phaseContinuation.best();
+            } else {
+                boolean done=continuation.advance(deadline);
+                generated=baseGenerated+continuation.generated;
+                expanded=baseExpanded+continuation.expanded;
+                if(!done) return false;
+                if(continuation.best()!=null) route=continuation.best();
+            }
+            return true;
+        }
         if(phased) {
-            Solver.Result verified=verifyPhase(root,startedAt);
-            if(verified==null && phasePlan.win && phaseBackups!=null) {
-                PhasePlanner.Proposal next=phaseBackups.next();
-                if(next!=null) {
-                    // Yield between attempts. The next call replays from the
-                    // original root with fresh bindings and its own slot map.
-                    phasePlan=next;
-                    pending=true;
-                    phaseSearch=null;
-                    incumbent=null;
-                    sample=null;
-                    oracle=null;
-                }
-            }
-            return verified;
+            if(phaseSearch==null) beginPhase(simplePhase?PhasePass.BASIC:PhasePass.BALANCED);
+            planPhase(deadline);
+            return phasePlan!=null;
         }
-        long planned=System.nanoTime();
+        if(turnSearch==null) beginTurns();
+        if(route==null) {
+            route=turnSearch.advance(deadline);
+            generated=turnSearch.generated();
+            expanded=turnSearch.expanded();
+            if(route==null) return false;
+        }
         if(deferredBlock>0) {
-            Route covered=TurnPlanner.withFullBlock(in,route,deferredBlock);
-            if(covered==null) {
-                outcome=route.settled?"miss":"capped";
-                return null;
-            }
-            route=covered;
+            route=TurnPlanner.withFullBlock(in,route,deferredBlock);
             in.blockPotion=deferredBlock;
         }
-        boolean victory=route.moves!=null;
-        if(TRACE) Log.info("PROPOSE loss="+route.loss+" turn="+(victory?turn+route.round:-1)+" potions="+route.potions+
-                " settled="+route.settled+" expanded="+route.expanded+" moves="+java.util.Arrays.toString(route.moves));
-        // With unmodeled non-healing bottles we may only accept a no-loss
-        // zero-potion win. With a single block or strength bottle we can
-        // compare all its timing choices as well. Still require completion
-        // of the ordered search and a fresh native replay.
-        if(optionalBelt && (!victory || !route.settled ||
-                (in.utilityPotion() ? route.potions>1 : route.loss!=0 || route.potions!=0))) {
-            outcome=route.settled?"miss":"capped";
+        // A death trace is not a proof. Only this complete numeric check
+        // may rule out a victory in the supported stance duel.
+        if(route!=null && route.moves==null && nobDuel && numeric!=null && !optionalBelt
+                && !in.utilityPotion() && turnSearch.terminalExample()!=null) {
+            if(System.nanoTime()>=deadline) return false;
+            StanceProof proof=new StanceProof(in,numeric);
+            proved=proof.noWin(360000,Math.min(timeLeft,60000000L));
+            generated+=proofGenerated=proof.generated;
+            expanded+=proofExpanded=proof.expanded;
+        }
+        return true;
+    }
+
+    private int potionCost(int count) {
+        if(vanilla!=null) return vanilla.best().price;
+        return beltSnapshot==null?count*in.potionExpectedHp:beltSnapshot.belt.price(orderPlan.slots);
+    }
+
+    private Estimate finishWin;
+    private Estimate candidate() {
+        if(vanilla!=null) return vanilla.best()==null?null:vanilla.best().estimate();
+        if(finish!=null) return finishWin;
+        if(phased) return phasePlan==null || !phasePlan.win ? null :
+                new Estimate(phasePlan.loss,phasePlan.used,phasePlan.round);
+        if(route==null || route.moves==null) return null;
+        if(optionalBelt && !continuing && (!route.settled ||
+                (in.utilityPotion()?route.potions>1:route.loss!=0 || route.potions!=0))) return null;
+        return new Estimate(route.loss,route.potions,route.round);
+    }
+
+    // Diagnostic entry point for offline fixtures.
+    Solver.Result advance(World root,long startedAt,long sliceEnd) {
+        return advance(root,startedAt,sliceEnd,null);
+    }
+
+    Solver.Result advance(World root,long startedAt,long sliceEnd,Solver.Result retained) {
+        return advance(root,startedAt,sliceEnd,retained,Long.MAX_VALUE,0L);
+    }
+
+    Solver.Result advance(World root,long startedAt,long sliceEnd,Solver.Result retained,
+                          long grantEnd,long reserve) {
+        if(!pending || System.nanoTime()>=sliceEnd) return null;
+        if(!rootRead) {
+            root.install();
+            try {
+                BossSplit.noteSearchStart();
+                if(!inspectInstalled()) {
+                    // Read the wider rule model in this same initial install.
+                    // Even a failed short certificate must never reinstall
+                    // the root, predict a move natively or start a game search.
+                    long start=System.nanoTime();
+                    try {
+                        fallbackRoot=VanillaSnapshot.forSearch();
+                        finish=RecoverySnapshot.capture();
+                        if(finish==null) general();
+                        else {
+                            rootRead=detached=true;
+                            turn=GameActionManager.turn;
+                            in.hp=finish.startHp();
+                            check.stage=finish.via();
+                            beltSnapshot=null;
+                        }
+                    } catch(IllegalArgumentException unavailable) {
+                        pending=false; outcome="unsupported";
+                        String message=unavailable.getMessage();
+                        if(message!=null && !message.isEmpty() && (detail.isEmpty() || !message.startsWith("Mod ")))
+                            detail=message;
+                        return null;
+                    } finally { inspectUs+=(System.nanoTime()-start)/1000; }
+                }
+            } finally { root.uninstall(); }
+        }
+        if(!ready) {
+            long t=System.nanoTime();
+            long end=grantEnd==Long.MAX_VALUE?sliceEnd:Math.min(sliceEnd,grantEnd-reserve);
+            if(t>=end) return null;
+            ready=plan(end,grantEnd==Long.MAX_VALUE?Long.MAX_VALUE:grantEnd-reserve-t);
+            planUs+=(System.nanoTime()-t)/1000;
+            if(!ready) return null;
+        }
+        Estimate win=candidate();
+        if(win==null || retained!=null && CombatObjective.compare(true,false,win.loss,
+                potionCost(win.potions),win.potions,turn+win.round,
+                true,false,Solver.netValueOf(retained),retained.potionHpSpent,
+                retained.potionsUsed,retained.predictedTurns)>=0) {
+            pending=false;
+            outcome=proved?"proved":win==null?"incomplete":"retained";
+            if(win==null && finish!=null) outcome="unsupported";
             return null;
         }
-        Route proposal=victory?route:turnSearch.terminalExample();
-        if(proposal==null) { outcome="miss"; return null; }
-        Solver.Result result=verify(root,proposal,startedAt,victory);
-        replayUs+=(System.nanoTime()-planned)/1000;
+        if(System.nanoTime()>=sliceEnd) return null;
+        pending=false;
+        // This is the only game-engine action window in a numeric job.
+        // Lock the chosen route before entering it. A failed verifier must
+        // never change our search policy, choose an alternate, or resume.
+        long t=System.nanoTime();
+        Solver.Result result;
+        if(vanilla!=null) {
+            attempts++;
+            VanillaReplay finalRoute=new VanillaReplay(vanilla);
+            result=finalRoute.verify(root,startedAt,generated);
+            if(result==null) detail=finalRoute.reason();
+        } else if(finish!=null) {
+            attempts++;
+            result=finish.verify(root,startedAt);
+        } else result=phased?verifyPhase(root,startedAt):verify(root,route,startedAt);
+        replayUs+=(System.nanoTime()-t)/1000;
         if(result==null) {
-            outcome="rejected";
-            rejected++;
-            // Yield before replaying one displaced win. It gets a fresh
-            // fork and must pass the very same checks. Dropping the search
-            // here also prevents an unsuccessful backup from being retried.
-            Route next=!optionalBelt && victory && turnSearch!=null ? turnSearch.previousWin() : null;
-            if(next!=null) {
-                route=next;
-                pending=true;
-                turnSearch=null;
-                sample=null;
-                branches=null;
-            }
+            rejected=1;
+            outcome="mismatch";
+            if(detail.isEmpty()) detail="终局或动作不一致，步骤 "+(1+Solver.lastReplayFailedAt());
             return null;
         }
-        outcome=!victory?"survival":!route.settled?"limited":in.utilityPotion() && route.loss>0?"belt":"settled";
+        outcome=vanilla!=null?"vanilla":finish!=null?finish.via():phased?"phase":!route.settled?"limited":in.utilityPotion() && route.loss>0?"belt":"settled";
         return result;
     }
+
+    String unfinishedPath() { return vanilla!=null?"vanilla":phased?"phase":lagavulin || nobDuel?"attrition":"numeric"; }
 }

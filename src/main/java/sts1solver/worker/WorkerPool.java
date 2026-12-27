@@ -197,7 +197,7 @@ public final class WorkerPool {
             r.deck = new String[]{"Strike_R", "Strike_R", "Strike_R", "Defend_R", "Bash"};
             r.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
             Worker.build(r);
-            Solver.solve(World.captureLive(), 8, 10, 150L);
+            sts1solver.search.QuickSession.solve(World.captureLive(), 150L);
         } catch (Throwable t) {
             Log.warn("pool: warm-up skipped: " + t);
         }

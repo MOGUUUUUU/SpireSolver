@@ -69,7 +69,10 @@ public final class OptionalPotionTest {
             while(!hand.isEmpty()) discard.add(hand.remove(hand.size()-1));
             while(hand.size()<in.handSize) {
                 if(draw.isEmpty()) {
-                    if(discard.isEmpty()) break;
+                    if(discard.isEmpty()) {
+                        if(!hand.isEmpty()) shuffle++; // queued after a partial draw
+                        break;
+                    }
                     Collections.shuffle(discard,new Random(in.seeds[shuffle++]));
                     draw.addAll(discard);
                     discard.clear();
@@ -129,7 +132,7 @@ public final class OptionalPotionTest {
             require(s.loss()==b.loss && s.round()==b.turn && s.energy()==b.energy && s.block()==b.block
                     && s.strength()==b.strength && s.armor(0)==b.armor && s.enemy(0)==b.hp
                     && s.handCount()==b.hand.size() && s.drawCount()==b.draw.size()
-                    && s.discardCount()==b.discard.size(),"checkpoint "+i);
+                    && s.discardCount()==b.discard.size() && s.shuffle==b.shuffle,"checkpoint "+i);
             for(int j=0;j<b.hand.size();j++) require(s.hand(j)==b.hand.get(j),"wrong hand");
             for(int j=0;j<b.draw.size();j++) require(s.draw(j)==b.draw.get(j),"wrong draw pile");
             for(int j=0;j<b.discard.size();j++) require(s.discarded(j)==b.discard.get(j),"wrong discard");

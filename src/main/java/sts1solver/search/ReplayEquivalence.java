@@ -12,6 +12,9 @@ import com.megacrit.cardcrawl.potions.FirePotion;
 import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
+import java.util.Arrays;
+import sts1solver.fast.vanilla.Face;
+import sts1solver.fast.vanilla.State;
 
 /**
  * Only for comparing replay steps. Cache keys, root drift checks and search
@@ -20,6 +23,60 @@ import com.megacrit.cardcrawl.relics.AbstractRelic;
  */
 public final class ReplayEquivalence {
     private ReplayEquivalence() {}
+
+    static int[] batches(State s) {
+        if(s.exhaust.n<2) return null;
+        int[] times=null;
+        int last=0;
+        for(int i=0;i<s.exhaust.n;i++) {
+            Face f=s.card(s.exhaust.a[i]);
+            int t=f.ethereal && inert(f.id)?f.fadedAt:0;
+            if(t>0 && t==last) {
+                if(times==null) times=new int[s.exhaust.n];
+                times[i-1]=times[i]=t;
+            }
+            last=t;
+        }
+        return times;
+    }
+    private static boolean inert(String id) {
+        return "Dazed".equals(id) || "Void".equals(id) ||
+                "AscendersBane".equals(id) || "Clumsy".equals(id);
+    }
+
+    public static boolean sameStep(Solver.Step step,String expected,String actual) {
+        if(expected.equals(actual)) return true;
+        if(step.fadedBatches==null) return sameStep(expected,actual);
+        return BoundedFinish.safeMods() && !Settings.isTrial && !Settings.isDailyRun && !Settings.isEndless
+                && sameBatches(expected,actual,step.fadedBatches);
+    }
+
+    // Compare only the marked runs, retaining every other byte of the
+    // digest. Sorting these temporary token arrays never changes a pile.
+    static boolean sameBatches(String a,String b,int[] batches) {
+        if(a.length()!=b.length() || batches==null) return false;
+        int i=a.indexOf(" E=");
+        if(i<0 || i!=b.indexOf(" E=") || !a.regionMatches(0,b,0,i+3)) return false;
+        int end=a.indexOf('|',i+3);
+        if(end<0 || end!=b.indexOf('|',i+3) || !a.regionMatches(end,b,end,a.length()-end)) return false;
+        String[] x=a.substring(i+3,end).split(",",-1),y=b.substring(i+3,end).split(",",-1);
+        if(x.length!=batches.length || y.length!=x.length) return false;
+        for(int start=0;start<x.length;) {
+            if(batches[start]<=0) {
+                if(!x[start].equals(y[start])) return false;
+                start++; continue;
+            }
+            int stop=start;
+            while(stop<x.length && batches[stop]==batches[start]) {
+                if(!inert(x[stop]) || !inert(y[stop])) return false;
+                stop++;
+            }
+            Arrays.sort(x,start,stop);
+            Arrays.sort(y,start,stop);
+            start=stop;
+        }
+        return Arrays.equals(x,y);
+    }
 
     public static boolean sameStep(String a,String b) {
         if(a.equals(b)) return true;

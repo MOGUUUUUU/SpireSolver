@@ -5,6 +5,9 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
 .EXAMPLE
     .\build.ps1 -Jdk 'C:\Java\jdk8' -SteamDir 'D:\SteamLibrary'
+.EXAMPLE
+    .\build.ps1 -KernelOnly -Test
+    Build and test dist\STS1-CombatKernel.jar with just the JDK.
 #>
 [CmdletBinding()]
 param(
@@ -13,7 +16,8 @@ param(
     [string]$GameDir = "$SteamDir\steamapps\common\SlayTheSpire",
     [string]$WorkshopDir = "$SteamDir\steamapps\workshop\content\646570",
     [switch]$Test,
-    [switch]$Stress
+    [switch]$Stress,
+    [switch]$KernelOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,11 +29,14 @@ if (-not $Jdk) {
 $javac = Join-Path $Jdk 'bin\javac.exe'
 $java = Join-Path $Jdk 'bin\java.exe'
 $jar = Join-Path $Jdk 'bin\jar.exe'
-$libraries = @(
-    (Join-Path $GameDir 'desktop-1.0.jar')
-    (Join-Path $WorkshopDir '1605060445\ModTheSpire.jar')
-    (Join-Path $WorkshopDir '1605833019\BaseMod.jar')
-)
+$libraries = @()
+if (!$KernelOnly) {
+    $libraries = @(
+        (Join-Path $GameDir 'desktop-1.0.jar')
+        (Join-Path $WorkshopDir '1605060445\ModTheSpire.jar')
+        (Join-Path $WorkshopDir '1605833019\BaseMod.jar')
+    )
+}
 foreach ($file in @($javac, $java, $jar) + $libraries) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing build dependency: $file" }
 }
@@ -54,18 +61,25 @@ function Compile-SolverJava {
 
 $work = Join-Path $PSScriptRoot ('build\' + [guid]::NewGuid().ToString('N'))
 $classes = Join-Path $work 'classes'
-$staged = Join-Path $work 'STS1-Solver.jar'
-$output = Join-Path $PSScriptRoot 'dist\STS1-Solver.jar'
+$name = if ($KernelOnly) { 'STS1-CombatKernel.jar' } else { 'STS1-Solver.jar' }
+$staged = Join-Path $work $name
+$output = Join-Path $PSScriptRoot "dist\$name"
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    $sources = Get-ChildItem -LiteralPath 'src\main\java' -Filter '*.java' -Recurse -File
-    Compile-SolverJava $sources ($libraries -join ';') $classes
-    Copy-Item -Path 'resources\*' -Destination $classes -Recurse
+    $sourceRoot = if ($KernelOnly) { 'src\main\java\sts1solver\fast' } else { 'src\main\java' }
+    $sources = Get-ChildItem -LiteralPath $sourceRoot -Filter '*.java' -Recurse -File
+    # In standalone mode the class path is the new, empty output directory.
+    # Never let the working directory or CLASSPATH supply game classes.
+    $compilePath = if ($KernelOnly) { $classes } else { $libraries -join ';' }
+    Compile-SolverJava $sources $compilePath $classes
+    if (!$KernelOnly) {
+        Copy-Item -Path 'resources\*' -Destination $classes -Recurse
+        # The mod reads its version by a unique name to avoid picking up another mod's metadata.
+        $manifest = Get-Content -LiteralPath 'resources\ModTheSpire.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $manifest.version) { throw 'Missing version in ModTheSpire.json' }
+        Set-Content -LiteralPath "$classes\sts1-engine-solver.version" -Value $manifest.version -Encoding ASCII -NoNewline
+    }
     Copy-Item -LiteralPath 'LICENSE', 'THIRD-PARTY-NOTICES.md' -Destination $classes
-    # The mod reads its version by a unique name to avoid picking up another mod's metadata.
-    $manifest = Get-Content -LiteralPath 'resources\ModTheSpire.json' -Raw -Encoding UTF8 | ConvertFrom-Json
-    if (-not $manifest.version) { throw 'Missing version in ModTheSpire.json' }
-    Set-Content -LiteralPath "$classes\sts1-engine-solver.version" -Value $manifest.version -Encoding ASCII -NoNewline
     # jar on JDK 8 has no --date flag. Normalize only this staging tree.
     # A stable JAR lets a new build use the exact digest recorded by verify.
     $metadata = Join-Path $classes 'META-INF'
@@ -83,14 +97,29 @@ try {
     & $jar cMf $staged @jarSources
     if ($LASTEXITCODE -ne 0) { throw "jar failed ($LASTEXITCODE)" }
     $entries = & $jar tf $staged
-    foreach ($required in 'META-INF/MANIFEST.MF', 'ModTheSpire.json', 'sts1-engine-solver.version',
-            'sts1solver/SolverMod.class', 'sts1solver/fast/TurnCatalog.class', 'static-mutable.txt',
-            'LICENSE', 'THIRD-PARTY-NOTICES.md') {
+    $requiredEntries = @('META-INF/MANIFEST.MF', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
+            'sts1solver/fast/TurnCatalog.class', 'sts1solver/fast/CombatKernel.class',
+            'sts1solver/fast/PhaseKernel.class', 'sts1solver/fast/CombatRng.class',
+            'sts1solver/fast/vanilla/BattlePlanner.class', 'sts1solver/fast/vanilla/Combat.class',
+            'sts1solver/fast/vanilla/CardRules.class', 'sts1solver/fast/vanilla/ItemRules.class',
+            'sts1solver/fast/vanilla/EnemyRules.class')
+    if (!$KernelOnly) {
+        $requiredEntries += @('ModTheSpire.json', 'sts1-engine-solver.version',
+                'sts1solver/SolverMod.class', 'static-mutable.txt')
+    }
+    foreach ($required in $requiredEntries) {
         if ($entries -cnotcontains $required) { throw "Missing jar entry: $required" }
     }
 
     if ($Test -or $Stress) {
         $tests = Get-ChildItem -LiteralPath 'tests' -Filter '*.java' -Recurse -File | Sort-Object FullName
+        if ($KernelOnly) {
+            # CombatRngTest compares to the game classes in the main build.
+            $tests = $tests | Where-Object {
+                $_.Name -ne 'CombatRngTest.java' -and
+                    (Select-String -LiteralPath $_.FullName -Pattern '^package sts1solver\.fast(\.vanilla)?;' -Quiet)
+            }
+        }
         $testClasses = Join-Path $work 'tests'
         $testPath = (@($staged) + $libraries) -join ';'
         Compile-SolverJava $tests $testPath $testClasses

@@ -174,6 +174,7 @@ final class NativeOptimalityCheck {
             QuickSession job=new QuickSession(World.captureLive(),20000,false,true,5200,true);
             for(int i=0;i<200 && !job.finished() && !job.paused();i++) job.advance(40L);
             Solver.Result actual=job.result();
+            ExecutionCheck.numericResult(job,"verified");
             check(job.finished() && actual!=null && actual.win && actual.planVerified && actual.lineFinished,
                     "no verified victory, algorithm="+job.searchPath());
             check(actual.endHp()==hp && actual.potionsUsed==used && actual.predictedTurns==turn,

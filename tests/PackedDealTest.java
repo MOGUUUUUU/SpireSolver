@@ -1,12 +1,36 @@
 package sts1solver.fast;
-import java.util.*;
+import java.util.Random;
 import static sts1solver.fast.TurnPlanner.*;
 /** Compare TurnCatalog.shuffled to physically appending the suffix and
  * using Deck.draw, including permutation reuse and invalidation. */
 public final class PackedDealTest {
+    private static boolean verify(Deck deck,TurnCatalog catalog,TurnCatalog.Change change,
+                                  State origin,int n) {
+        State expected=new State(),result=new State();
+        expected.copy(origin);
+        change.apply(expected);
+        int missing=deck.in.handSize-origin.draw;
+        int next=origin.shuffle+(missing>n?2:1);
+        boolean complete=deck.draw(expected,deck.in.handSize);
+        if(complete!=(next<=deck.in.seeds.length))
+            throw new AssertionError("incorrect shuffle budget");
+        result.copy(origin);
+        catalog.start(origin);
+        if(catalog.shuffled(origin,result,change,deck,n)!=complete)
+            throw new AssertionError("packed budget mismatch");
+        if(!complete) return false;
+        if(result.n!=expected.n || result.hand!=expected.hand ||
+                result.draw!=expected.draw || result.d0!=expected.d0 ||
+                result.d1!=expected.d1 || result.d2!=expected.d2 ||
+                result.discard!=0 || result.x0!=0 || result.x1!=0 || result.x2!=0 ||
+                result.shuffle!=next || expected.shuffle!=next)
+            throw new AssertionError("mismatch for "+n+" cards at shuffle "+origin.shuffle);
+        return true;
+    }
+
     public static void main(String[] args){
         Random random=new Random(81797221L);
-        int count=0;
+        int count=0,refused=0;
         Input in=new Input();
         for(int i=0;i<in.seeds.length;i++) in.seeds[i]=random.nextLong();
         Deck deck=new Deck(in);
@@ -25,27 +49,23 @@ public final class PackedDealTest {
                                 origin.shuffle=index;
                                 for(int i=0;i<drawn;i++) origin.putDraw(1+random.nextInt(15));
                                 for(int i=0;i<n-appended;i++) origin.drop(1+random.nextInt(15));
-                                State expected=new State();
-                                expected.copy(origin);
-                                change.apply(expected);
-                                if(!deck.draw(expected,in.handSize)) throw new AssertionError("bad reference");
-                                State result=new State();
-                                result.copy(origin);
-                                catalog.start(origin);
-                                catalog.shuffled(origin,result,change,deck,n);
-                                if(result.n!=expected.n || result.hand!=expected.hand ||
-                                        result.draw!=expected.draw || result.d0!=expected.d0 ||
-                                        result.d1!=expected.d1 || result.d2!=expected.d2 ||
-                                        result.discard!=0 || result.x0!=0 || result.x1!=0 || result.x2!=0 ||
-                                        result.shuffle!=expected.shuffle)
-                                    throw new AssertionError("mismatch at "+count);
-                                count++;
+                                if(verify(deck,catalog,change,origin,n)) count++;
+                                else refused++;
+                                if(index==31) {
+                                    // Keep the original fixtures and repeat
+                                    // each last-seed case with two remaining.
+                                    origin.shuffle--;
+                                    if(!verify(deck,catalog,change,origin,n))
+                                        throw new AssertionError("missing final pair of seeds");
+                                    count++;
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        System.out.println("PackedDealTest matched "+count+" physical deals");
+        if(refused!=1980 || count!=120945) throw new AssertionError("lost shuffle coverage");
+        System.out.println("PackedDealTest matched "+count+" physical deals and "+refused+" exhausted budgets");
     }
 }

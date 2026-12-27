@@ -24,6 +24,9 @@ public final class BattleBench {
     private static final boolean TRACE=Boolean.getBoolean("sts1bench.trace");
     private static final boolean RESUME=Boolean.getBoolean("sts1bench.resume");
     private static final boolean TIMED_RESUME=Boolean.getBoolean("sts1bench.timedResume");
+    private static final boolean NUMERIC_PAIR=Boolean.getBoolean("sts1bench.numericPair");
+    private static final boolean NUMERIC_GUARDS=Boolean.getBoolean("sts1bench.numericGuards");
+    private static final boolean EXPECT_NUMERIC=NUMERIC_GUARDS || Boolean.getBoolean("sts1bench.expectNumeric");
     private static final int SLICE=Integer.getInteger("sts1bench.sliceMs",40);
     private final String only=System.getProperty("sts1bench.only","");
     private final boolean guards=Boolean.getBoolean("sts1bench.guards");
@@ -40,6 +43,31 @@ public final class BattleBench {
             new String[]{"lethal-1","lethal-3","two-turn","starter","elite","multi",
             "silent","defect","watcher","potion","boss","healing","mixed-finish","injured","unsafe-feed","armor"};
     private BattleBench() {}
+
+    // One harness is compiled against either JAR. The frozen mixed engine
+    // predates this API. Only its absence is an acceptable legacy signal.
+    private static String resultStatus(QuickSession job) {
+        java.lang.reflect.Method mode;
+        try {
+            mode=job.getClass().getMethod("numericOnly");
+        } catch(NoSuchMethodException legacy) {
+            if(EXPECT_NUMERIC) throw new IllegalStateException("Missing numeric-only API",legacy);
+            return "mixed";
+        }
+        try {
+            if(!Boolean.TRUE.equals(mode.invoke(job))) {
+                if(EXPECT_NUMERIC) throw new IllegalStateException("Mixed engine on numeric side");
+                return "mixed";
+            }
+            if(!EXPECT_NUMERIC) throw new IllegalStateException("Numeric engine on reference side");
+            String status=(String)job.getClass().getMethod("numericStatus").invoke(job);
+            if(!Arrays.asList("verified","unsupported","incomplete","provenLoss","mismatch").contains(status))
+                throw new IllegalStateException("Unknown numeric result "+status);
+            return status;
+        } catch(ReflectiveOperationException e) {
+            throw new IllegalStateException("Numeric status unavailable",e);
+        }
+    }
 
     private long seedOf(String name,int rep) {
         int i=Arrays.asList(suite).indexOf(name);
@@ -244,6 +272,19 @@ public final class BattleBench {
         }
     }
     private static int inertPermutations;
+    // This audit class is also compiled against frozen builds. Ask the
+    // selected binary for its own admissible equivalences only on drift.
+    private static boolean equalReplay(Solver.Step step,String expected,String observed) {
+        if(expected.equals(observed)) return true;
+        try {
+            return Boolean.TRUE.equals(ReplayEquivalence.class.getMethod("sameStep",Solver.Step.class,
+                    String.class,String.class).invoke(null,step,expected,observed));
+        } catch(NoSuchMethodException olderBuild) {
+            return ReplayEquivalence.sameStep(expected,observed);
+        } catch(ReflectiveOperationException failure) {
+            throw new IllegalStateException("Replay equivalence check failed",failure);
+        }
+    }
     private static boolean check(World root,Solver.Result r) {
         inertPermutations=0;
         if(r==null || !r.planVerified || r.plan==null || r.plan.isEmpty() || r.forcedUnsatisfied) return false;
@@ -259,7 +300,7 @@ public final class BattleBench {
         for(int i=0;i<replay.size();i++) {
             Solver.Step a=r.plan.get(i), b=replay.get(i);
             String recorded=Digest.stable(a.digest), observed=Digest.stable(b.digest);
-            boolean same=ReplayEquivalence.sameStep(recorded,observed);
+            boolean same=equalReplay(a,recorded,observed);
             if(same && !recorded.equals(observed)) inertPermutations++;
             if(a.hp!=b.hp || a.block!=b.block || a.energy!=b.energy || a.turn!=b.turn
                 || a.turnAfter!=b.turnAfter || a.endsInVictory()!=b.endsInVictory()
@@ -301,13 +342,50 @@ public final class BattleBench {
             throw new IllegalStateException("Stopping refinement lost the incumbent or changed the root");
         Log.info("CHECK resumed=refine nodes="+job.nodes()+" improved="+(chosen!=winner));
     }
+    /** Fixed historical guard scores, checked against an independent replay.
+     * "unknown-relic" retains its original name and stock Orichalcum, which
+     * now needs a numeric win. A missing mod list must still be refused. */
+    private static void numericGuard(String name,QuickSession job,Solver.Result result,
+                                     String status,boolean verified) {
+        String counters=job.tacticalCounters();
+        String details=name+" "+job.planningSummary()+" "+counters;
+        if(!job.finished() || job.paused() || job.nodes()!=0 || !counters.contains("rejected=0 "))
+            throw new IllegalStateException("Incomplete guard "+details);
+        if(name.equals("missing-mod-list")) {
+            if(!"unsupported".equals(status) || !"unsupported".equals(job.searchPath()) ||
+                    verified || result.lineFinished || job.workNodes()!=0 || job.previewPath()!=null ||
+                    !counters.contains("attempts=0 ") || job.resume(1000L))
+                throw new IllegalStateException("Unsafe guard refusal "+details);
+            return;
+        }
+        if(name.equals("unknown-relic") && (AbstractDungeon.player.relics.size()!=1 ||
+                AbstractDungeon.player.relics.get(0).getClass()!=com.megacrit.cardcrawl.relics.Orichalcum.class))
+            throw new IllegalStateException("Missing stock Orichalcum guard");
+        boolean bandage=name.equals("heal-bandage"), strength=name.equals("heal-strength");
+        String path=bandage || strength?"recovery":"tactical";
+        int hp=AbstractDungeon.player.currentHealth+(bandage?4:strength?6:0);
+        int turn=name.equals("a20-two")?2:1;
+        if(!path.equals(job.searchPath()) || !"verified".equals(status) || !verified ||
+                !result.win || !result.lineFinished || result.endHp()!=hp || result.potionsUsed!=0 ||
+                result.predictedTurns!=turn || !counters.contains("attempts=1 ") ||
+                !counters.contains("numericAI=true"))
+            throw new IllegalStateException("Guard score expected "+path+" "+hp+"/0/"+turn+
+                    " got "+result.endHp()+"/"+result.potionsUsed+"/"+result.predictedTurns+" "+details);
+        if(name.equals("unknown-potion") && !counters.contains(" tactics=settled "))
+            throw new IllegalStateException("Optional Strength Potion was not safely saved");
+        String first=name.equals("bash-order")?"Bash":name.equals("eruption-order")?"Eruption":null;
+        if(first!=null && (result.plan.size()!=2 || !first.equals(result.plan.get(0).action.cardId)))
+            throw new IllegalStateException("Wrong card order "+details);
+    }
+
     private void measure(String name,int rep,int budget,boolean opt,String expected) {
         Solver.clearExpandFailures();
         Solver.benchmarkMode(opt || MODERN, !opt);
         Cloner.disableCloneOpt=!opt && !MODERN;
+        int startHp=AbstractDungeon.player.currentHealth;
         long start=System.nanoTime();
         World root=World.captureLive();
-        long captured=TIMED_RESUME ? System.nanoTime()-start : 0;
+        long captured=TIMED_RESUME || NUMERIC_PAIR || NUMERIC_GUARDS ? System.nanoTime()-start : 0;
         long firstPause=0;
         int cap=Integer.getInteger("sts1bench.nodes",0);
         QuickSession job=new QuickSession(root,budget,name.equals("boss") || name.equals("red-boss"),opt || complex || MODERN,cap,opt);
@@ -320,7 +398,8 @@ public final class BattleBench {
             maxSliceUs=Math.max(maxSliceUs,(System.nanoTime()-before)/1000L);
             slices++;
             if(TIMED_RESUME && !done && job.paused() && job.resumeCount()==0
-                    && ("phase".equals(job.searchPath()) || "attrition".equals(job.searchPath()))) {
+                    && (NUMERIC_PAIR ? job.verifiedWinner()==null :
+                    ("phase".equals(job.searchPath()) || "attrition".equals(job.searchPath())))) {
                 firstPause=System.nanoTime()-start;
                 if(World.anyInstalled() || !job.resume(budget))
                     throw new IllegalStateException("Cannot resume paused planner");
@@ -339,10 +418,17 @@ public final class BattleBench {
         }
         long us=Math.max(1,(System.nanoTime()-start)/1000);
         Solver.Result r=job.result();
+        String status=NUMERIC_PAIR || NUMERIC_GUARDS ? resultStatus(job) : "mixed";
+        boolean numeric=!"mixed".equals(status);
+        int steps=r==null || r.plan==null ? 0 : r.plan.size();
+        if(numeric && (r==null || r.win!="verified".equals(status)
+                || !r.win && (steps!=0 || r.planVerified || job.verifiedWinner()!=null)))
+            throw new IllegalStateException("Invalid numeric result "+name+" "+status);
         // Audit from a fresh capture using the original object copier. A
         // defect shared by the new capture and its own replay must not pass.
         Cloner.disableCloneOpt=true;
-        boolean verified=check(World.captureLive(),r);
+        inertPermutations=0;
+        boolean verified=(!numeric || r.win) && check(World.captureLive(),r);
         if (TRACE && r!=null && rep>=0) {
             String trace="TRACE "+name+" "+(opt?"opt":"base")+" "+rep+" ";
             Log.info(trace+"root "+Digest.ofCurrent()+" "+RngStamp.compact());
@@ -361,7 +447,8 @@ public final class BattleBench {
         if(job.searchPath().equals("recovery") && (!opt || !verified || r==null || !r.win || r.potionsUsed!=0
                 || r.endHp()<=AbstractDungeon.player.currentHealth || r.predictedTurns!=com.megacrit.cardcrawl.actions.GameActionManager.turn))
             throw new IllegalStateException("Invalid one-turn recovery");
-        if(opt && guards) {
+        if(NUMERIC_GUARDS) numericGuard(name,job,r,status,verified);
+        else if(opt && guards) {
             String expectedPath=Arrays.asList(suite).indexOf(name)<4?"kernel":
                     (name.equals("wounded-blood") || name.equals("unknown-potion"))?"tactical":
                     name.equals("heal-bandage")?"recovery":"beam";
@@ -382,8 +469,10 @@ public final class BattleBench {
                 +" turn="+(r==null?-1:r.predictedTurns)+" verified="+(verified?1:0)+" clean="+(clean?1:0)
                 +" terminalLine="+(r!=null && r.lineFinished?1:0)+" paused="+(job.paused()?1:0)+" errors="+(errors.isEmpty()?0:1)
                 +" budgetMs="+budget+" nodeLimit="+cap+" inertPermutations="+inertPermutations
-                +(TIMED_RESUME?" captureUs="+captured/1000+" firstPauseUs="+firstPause/1000
-                    +" resumes="+job.resumeCount()+" extraBudgetMs="+(job.resumeCount()*budget):"")
+                +(AUDIT?" startHp="+startHp:"")
+                +(NUMERIC_PAIR || NUMERIC_GUARDS?" status="+status+" planSteps="+steps+" workNodes="+job.workNodes():"")
+                +(TIMED_RESUME || NUMERIC_PAIR || NUMERIC_GUARDS?" captureUs="+captured/1000+" firstPauseUs="+firstPause/1000
+                    +" resumes="+job.resumeCount()+" extraBudgetMs="+job.extraGrantedMs():"")
                 +" opening="+(mid?"turn2":"committed")+" baseline="+(MODERN?"v030":"v020")+" rootKey="+rootKey(expected)
                 +(deckKey==null?"":" deckKey="+deckKey)
                 +" spine="+(Boolean.getBoolean("sts1bench.rawSpine")?"raw":"shared")
@@ -397,7 +486,11 @@ public final class BattleBench {
         if(RESUME && r!=null && r.projected>0 && !r.win) checkContinuation(job,expected);
         if(RESUME && verified && r!=null && r.projected>0 && r.win)
             checkRefine(r,expected,name.equals("boss") || name.equals("red-boss"));
-        if(AUDIT && (!verified || !errors.isEmpty())) throw new IllegalStateException("Replay failed: "+name);
+        // A numeric miss has no deliverable route. Keep it in the paired
+        // report with verified=0. The comparison rejects unsupported cases,
+        // mismatches and any lost reference win after writing all raw rows.
+        if(AUDIT && ((!numeric || r.win) && !verified || !errors.isEmpty()))
+            throw new IllegalStateException("Replay failed: "+name);
     }
 
     // A fresh configuration per batch. Only the audit harness may change

@@ -20,12 +20,26 @@ public final class BenchBoot extends ApplicationAdapter {
     BenchBoot(String mode) { this.mode = mode; }
     public static void main(String[] args) {
         try {
+            if ("numeric-check".equals(args[0])) {
+                Class.forName("sts1solver.probe.NumericProbe").getMethod("install").invoke(null);
+            }
             if (Boolean.getBoolean("sts1bench.allocations")) {
                 Class.forName("sts1solver.probe.AllocationProbe").getMethod("install").invoke(null);
             }
             // Use the solver's own MTS hooks to suppress live presentation and death-screen
             // side effects. Apply in this JVM only, before the engine classes are loaded.
             javassist.ClassPool pool = javassist.ClassPool.getDefault();
+            // The installed solver normalizes DiscoveryAction to one set
+            // of choices per screen. Match that exact MTS hook in numeric
+            // differential runs; unpatched reference mode stays available.
+            if (Boolean.getBoolean("sts1bench.discovery")) {
+                javassist.CtClass discovery=pool.get("com.megacrit.cardcrawl.actions.unique.DiscoveryAction");
+                discovery.getDeclaredMethod("generateCardChoices").insertBefore(
+                        "{ if(sts1solver.mirror.DiscoveryRandom$TypedPatch.before($0,$1).isPresent()) return new java.util.ArrayList(); }");
+                discovery.getDeclaredMethod("generateColorlessCardChoices").insertBefore(
+                        "{ if(sts1solver.mirror.DiscoveryRandom$ColorlessPatch.before($0).isPresent()) return new java.util.ArrayList(); }");
+                discovery.toClass();
+            }
             // Optional scheduling-fault test. Never enabled by timing protocols.
             int pauseAt=Integer.getInteger("sts1bench.pauseAt",0);
             if (pauseAt>0) {
@@ -178,6 +192,10 @@ public final class BenchBoot extends ApplicationAdapter {
                 Class.forName("sts1solver.probe.BeltBenchmark").getMethod("run").invoke(null);
             else if ("execution-check".equals(mode))
                 Class.forName("sts1solver.search.ExecutionCheck").getMethod("run").invoke(null);
+            else if ("kernel-check".equals(mode))
+                Class.forName("sts1solver.search.ExecutionCheck").getMethod("runKernels").invoke(null);
+            else if ("numeric-check".equals(mode))
+                Class.forName("sts1solver.probe.NumericCheck").getMethod("run").invoke(null);
             else if ("cost-world".equals(mode))
                 Class.forName("sts1solver.probe.WorldCostBench").getMethod("run").invoke(null);
             else if (mode.startsWith("cost-")) sts1solver.probe.CostProbe.run(mode.substring(5));

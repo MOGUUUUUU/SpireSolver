@@ -32,7 +32,7 @@ final class DiscardOrderCheck {
         return AbstractDungeon.getMonsters().monsters.get(0);
     }
 
-    private static AbstractPlayer opening() {
+    private static void opening(boolean burn) {
         Synthetic.Spec spec=new Synthetic.Spec();
         spec.seed=78911L;
         spec.relics=new String[0];
@@ -52,15 +52,16 @@ final class DiscardOrderCheck {
         check(p.drawPile.isEmpty() && p.discardPile.isEmpty() && p.gameHandSize==5
                 && GameActionManager.turn==1,"not an opening turn");
         // The next turn deals four inert cards and the first card of a shuffle.
-        // Burn is a real native action outside the compact card allowlist.
-        for(String id:new String[]{"Burn","Wound","Wound","Wound"})
+        // Retain the historical Burn case. Also exercise the identical
+        // physical choice with all four draw slots inside the allowlist.
+        for(String id:new String[]{burn?"Burn":"Wound","Wound","Wound","Wound"})
             p.drawPile.addToTop(CardLibrary.getCopy(id));
         for(long seed=1;seed<=1000;seed++) {
             com.megacrit.cardcrawl.random.Random r=new com.megacrit.cardcrawl.random.Random(seed);
             if(new java.util.Random(r.copy().randomLong()).nextInt(5)==4) {
                 AbstractDungeon.shuffleRng=r;
                 Log.info("ORDER setup shuffleSeed="+seed+" "+Digest.ofCurrent());
-                return p;
+                return;
             }
         }
         throw new AssertionError("Could not create a last-slot shuffle");
@@ -162,7 +163,9 @@ final class DiscardOrderCheck {
         Log.info("ORDER legacy="+old+" planner="+plan+" offered="+offered+" path="+job.searchPath()+
                 " nodes="+job.nodes()+" win="+(result!=null && result.win)+
                 " verified="+(result!=null && result.planVerified));
-        check(job.finished() && "beam".equals(job.searchPath()),"not a complete native search");
+        ExecutionCheck.numericResult(job,"verified");
+        check(job.finished() && (ExecutionCheck.LEGACY?"beam":"tactical").equals(job.searchPath()),
+                "not a complete search");
         if(old) check(result==null || !result.win,"unexpected legacy victory");
         else check(result!=null && result.win && result.planVerified && result.lineFinished &&
                 result.endHp()==1 && result.predictedTurns==2 && result.potionsUsed==0 &&
@@ -241,12 +244,12 @@ final class DiscardOrderCheck {
         Log.info("ORDER executed hp="+p.currentHealth+" enemyHp="+cultist().currentHealth+" drift=0");
     }
 
-    static void run() throws Exception {
-        opening();
-        String board=Digest.ofCurrent(), rng=RngStamp.of();
+    private static void verifyOrder(boolean burn) throws Exception {
+        opening(burn);
         boolean disabled=Cloner.disableCloneOpt;
         try {
             Cloner.disableCloneOpt=true;
+            String board=Digest.ofCurrent(), rng=RngStamp.of();
             NativeOptimalityCheck optimum=NativeOptimalityCheck.requireThirdStrikeOptimum();
             playBoth();
             Cloner.disableCloneOpt=false;
@@ -254,7 +257,7 @@ final class DiscardOrderCheck {
             // baseline change must not silently turn this into a tie.
             Solver.benchmarkMode(true,true);
             checkIndices(true);
-            solve(true,false);
+            if(ExecutionCheck.LEGACY) solve(true,false);
             Solver.benchmarkMode(true);
             checkLookup();
             checkIndices(false);
@@ -262,12 +265,18 @@ final class DiscardOrderCheck {
             check(board.equals(Digest.ofCurrent()) && rng.equals(RngStamp.of())
                     && !World.anyInstalled() && !Driver.isInstalled(),"live search leak");
             execute(result);
-            optimum.record("slot","beam");
+            if(burn) optimum.record("slot",ExecutionCheck.LEGACY?"beam":"tactical");
+            else Log.info("ORDER inert draw checked: unique third-card victory and live execution");
         } finally {
             Solver.benchmarkMode(true);
             Cloner.disableCloneOpt=disabled;
             Gameplay.reset();
         }
+    }
+
+    static void run() throws Exception {
+        verifyOrder(true);
+        if(!ExecutionCheck.LEGACY) verifyOrder(false);
         Log.info("EXECUTION PASS discard-order");
     }
 }

@@ -47,7 +47,8 @@ final class LiveProfileCheck {
             } finally { root.uninstall(); }
             QuickSession q=new QuickSession(root,3000L,false,true,8,true);
             for(int i=0;i<60 && !q.finished() && !q.paused();i++) q.advance(20L);
-            require(q.nodes()>0 && "beam".equals(q.searchPath()) && q.tacticalCounters().isEmpty()
+            if(!ExecutionCheck.LEGACY) ExecutionCheck.noRoute(q,"unsupported");
+            else require(q.nodes()>0 && "beam".equals(q.searchPath()) && q.tacticalCounters().isEmpty()
                     && !q.planning() && q.planningSummary().startsWith("gate=mods "),"Third mod did not use native fallback");
         } finally { Loader.MODINFOS=pair; }
     }

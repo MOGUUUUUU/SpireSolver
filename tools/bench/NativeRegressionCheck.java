@@ -48,6 +48,7 @@ final class NativeRegressionCheck {
             QuickSession q=new QuickSession(World.captureLive(),20000L,name.equals("red-boss"),true,5200,true);
             for(int i=0;i<600 && !q.finished() && !q.paused();i++) q.advance(40L);
             Solver.Result r=q.result();
+            ExecutionCheck.numericResult(q,"verified");
             if((!q.finished() && !q.paused()) || r==null || !r.win || !r.planVerified || !Solver.expandFailures().isEmpty())
                 throw new AssertionError("No verified win "+which+" "+q.tacticalCounters());
             checkTurns(r,openingTurn,which);

@@ -124,6 +124,19 @@ public final class RngStamp {
         return stamp == null || stamp.isEmpty() || stamp.equals(of());
     }
 
+    /** All streams except cardRandom, shuffle and AI must stay fixed in
+     * admitted numeric fights. Compare the counter AND both state words. */
+    public static String unchangedTail(String root) {
+        String current=of();
+        if(current==root) return null;
+        int a=root.indexOf(",misc="), b=current.indexOf(",misc=");
+        if(a>=0 && b>=0 && root.length()-a==current.length()-b &&
+                root.regionMatches(a,current,b,root.length()-a)) return null;
+        String[] old=root.split(","), now=current.split(",");
+        for(int i=3;i<NAMES.length;i++) if(!old[i].equals(now[i])) return NAMES[i]+"Rng";
+        return "RNG";
+    }
+
     static void append(StringBuilder sb, String name, Random rng) {
         counter(sb,name,rng);
         if (rng != null && rng.random != null) {

@@ -66,7 +66,7 @@ final class ContinuationBound {
                 + "FlameBarrier Flex GhostlyArmor HeavyBlade Hemokinesis Immolate Impervious Intimidate "
                 + "LimitBreak Metallicize Offering PerfectedStrike PowerThrough Pummel Rage Rampage "
                 + "RecklessCharge SecondWind SeeingRed Sentinel SeverSoul Shockwave SpotWeakness "
-                + "SwordBoomerang Uppercut Whirlwind WildStrike");
+                + "SwordBoomerang Uppercut Whirlwind WildStrike Dropkick");
         add(PLAIN, "cards.green", "Strike_Green Defend_Green Neutralize DeadlyPoison Catalyst Backflip "
                 + "DaggerSpray Bane Accuracy Adrenaline AfterImage Backstab BladeDance Blur BouncingFlask "
                 + "Caltrops Choke CloakAndDagger CorpseExplosion CripplingPoison Dash Deflect DieDieDie "
@@ -170,6 +170,8 @@ final class ContinuationBound {
     // references to a live or simulated game object across installations.
     static final class PlannerCheck {
         String stage="rules";
+        String missing="";
+        boolean chip;
         boolean optional;
         int afterVictory;
     }
@@ -191,11 +193,13 @@ final class ContinuationBound {
             if (Loader.MODINFOS == null || Settings.isTrial || Settings.isDailyRun || Settings.isEndless)
                 return UNKNOWN;
             for (ModInfo mod : Loader.MODINFOS)
-                if (mod == null || !("basemod".equals(mod.ID) || "sts1-battle-solver".equals(mod.ID)))
+                if (mod == null || !("basemod".equals(mod.ID) || "sts1-battle-solver".equals(mod.ID))) {
+                    if(planning) check.missing="Mod "+(mod==null?"未知":mod.ID);
                     return UNKNOWN;
+                }
             AbstractPlayer p = AbstractDungeon.player;
             if (p == null || p.currentHealth <= 0 || p.isDead || p.cardInUse != null ||
-                    AbstractDungeon.actionManager == null || !Driver.settleBlock().isEmpty())
+                    AbstractDungeon.actionManager == null || !(planning && check.chip) && !Driver.settleBlock().isEmpty())
                 return UNKNOWN;
             if (planning) check.stage="belt";
             for (int i=0;i<p.potions.size();i++) {
@@ -205,7 +209,10 @@ final class ContinuationBound {
                 if (ownershipOnly && PassiveInventory.noPicker(pot)) continue;
                 if (!planning) return UNKNOWN;
                 if (PassiveInventory.disabled(i,pot)) continue;
-                if (!PassiveInventory.maySkip(i,pot)) return UNKNOWN;
+                if (!PassiveInventory.maySkip(i,pot) && BeltSnapshot.kind(pot)==null) {
+                    check.missing="药水 "+pot.ID+"，槽位 "+(i+1);
+                    return UNKNOWN;
+                }
                 check.optional=true;
             }
             // Solver compares only a verified line with the minimum required
@@ -220,7 +227,10 @@ final class ContinuationBound {
                 ContinuationBound next=out.include(r);
                 if ((planning || ownershipOnly) && next.healAllowance<0 && out.healAllowance>=0
                         && PassiveInventory.outsideCombat(r)) continue;
-                if (next.healAllowance<0) return UNKNOWN;
+                if (next.healAllowance<0) {
+                    if(planning) check.missing="遗物 "+r.relicId;
+                    return UNKNOWN;
+                }
                 // The replay score uses HP on the last combat step. Only
                 // vanilla Burning Blood is known to pay out after that step.
                 // Keep its conservative ceiling for the native beam.
@@ -235,13 +245,19 @@ final class ContinuationBound {
             if (planning) check.stage="enemies";
             for (AbstractMonster enemy : AbstractDungeon.getMonsters().monsters) {
                 out = out.include(enemy);
+                if(planning && out.healAllowance<0) { check.missing="敌人 "+enemy.id; return UNKNOWN; }
                 for (AbstractPower power : enemy.powers) out = out.include(power);
             }
             if (out.healAllowance<0) return UNKNOWN;
             if (planning) check.stage="cards";
             for (CardGroup pile : new CardGroup[]{p.hand, p.drawPile, p.discardPile, p.exhaustPile}) {
                 for (AbstractCard c : pile.group) {
-                    out = out.include(c);
+                    if(planning && (c.getClass()==com.megacrit.cardcrawl.cards.colorless.Madness.class
+                            || c.getClass()==com.megacrit.cardcrawl.cards.colorless.Purity.class
+                            || c.getClass()==com.megacrit.cardcrawl.cards.colorless.Forethought.class)) {
+                        out=out.withPicker();
+                    } else out = out.include(c);
+                    if(planning && out.healAllowance<0) { check.missing="卡牌 "+c.cardID; return UNKNOWN; }
                     // Passive self-retention is handled by DiscardAtEndOfTurnAction
                     // moving the card to limbo and RestoreRetainedCardsAction putting
                     // it back. It never asks for a card. Keep explicit retention and

@@ -15,13 +15,11 @@ import sts1solver.util.Log;
 /**
  * B219 (user m00005): the A20 act-3 DOUBLE BOSS is two fights, and the solver has to treat it as two.
  *
- * <p>What the game does: A20 puts two act bosses on the act-3 map node. {@code AbstractDungeon} keeps
- * them in {@code bossList}; {@code MonsterRoomBoss.onPlayerEntry} takes the first one off that list,
- * and when it dies the SAME room loads the next, so the room, the node and the {@code AbstractDungeon}
- * object all stay the same and {@code Driver.combatOver()} goes from true straight back to false.
- * Nothing in "the fight is over" changes, which is why the search used to keep simulating the second
- * boss as a continuation of the first fight and why the plan could run past a kill that had already
- * happened on the live board.
+ * <p>{@code MonsterRoomBoss.onPlayerEntry} removes the current boss from
+ * {@code AbstractDungeon.bossList}. After the first victory,
+ * {@code ProceedButton.goToDoubleBoss} takes the next key and creates a
+ * new boss room. The previous line must end at the victory even if the
+ * next room is already in combat when the panel examines the board.
  *
  * <p>What this class answers: "is the first of those two bosses already down?" It never guesses from
  * the clock or from the plan -- it compares the state of the boss room with a snapshot taken when the
@@ -223,6 +221,11 @@ public final class BossSplit {
 
     /** True when the board no longer holds a living monster of the starting group. */
     private static boolean firstGroupDying() {
+        // Awakened One keeps cannotLose through its first form. If both
+        // Cultists are already gone, a half-dead boss is still a live fight.
+        if (AbstractDungeon.getCurrRoom().cannotLose) {
+            return false;
+        }
         MonsterGroup group = AbstractDungeon.getMonsters();
         if (group == null || group.monsters == null || group.monsters.isEmpty()) {
             return false;
@@ -239,7 +242,7 @@ public final class BossSplit {
                 return false;
             }
             sawOne = true;
-            if (!m.isDying && !m.isEscaping && !m.halfDead) {
+            if (m.halfDead || !(m.isDying || m.isDead || m.isEscaping || m.escaped)) {
                 return false;
             }
         }

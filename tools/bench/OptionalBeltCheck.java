@@ -89,20 +89,32 @@ final class OptionalBeltCheck {
             for(int i=0;i<1000 && !q.finished() && !q.paused();i++) q.advance(40L);
             Solver.Result r=q.result();
             String details=name+" "+q.searchPath()+q.tacticalCounters()+" "+q.planningSummary();
+            if(!ExecutionCheck.LEGACY) {
+                if("passive revival".equals(name)) {
+                    check(!tactical && "vanilla".equals(q.searchPath()) && q.tacticalCounters().contains("attempts=1 ") &&
+                            q.tacticalCounters().contains("rejected=0 "),"unexpected passive revival route "+details);
+                }
+                ExecutionCheck.numericResult(q,"verified");
+            }
             boolean probe=q.planningSummary().startsWith("gate=no-loss ");
-            if("explosive fallback".equals(name) || "temporary strength fallback".equals(name)
-                    || "both optional".equals(name))
+            boolean vanilla=!ExecutionCheck.LEGACY && q.planningSummary().startsWith("gate=vanilla ");
+            boolean general=!ExecutionCheck.LEGACY && (vanilla || q.planningSummary().startsWith("gate=accepted "));
+            if(ExecutionCheck.LEGACY && ("explosive fallback".equals(name) || "temporary strength fallback".equals(name)
+                    || "both optional".equals(name)))
                 check(probe && q.tacticalCounters().contains("tactics=miss"),"expected missed no-loss probe "+details);
             if(tactical && !"disabled block control".equals(name))
-                check(probe || q.planningSummary().startsWith("gate=belt-duel "),"expected belt planner "+details);
+                check(probe || general || q.planningSummary().startsWith("gate=belt-duel "),"expected belt planner "+details);
             check((q.finished() || !tactical && q.paused()) && r!=null && r.win && r.planVerified
                     && r.lineFinished && !r.forcedUnsatisfied && !r.escaped
                     && r.plan!=null && !r.plan.isEmpty(),"missing verified win "+details);
-            if(tactical) {
+            if(general) {
+                check((vanilla?"vanilla":"tactical").equals(q.searchPath()) && q.tacticalCounters().contains("attempts=1 ") &&
+                        q.tacticalCounters().contains("rejected=0 ") && r.projected>0,"missing numeric belt route "+details);
+            } else if(tactical) {
                 String outcome=r.hpLoss>0 && !name.equals("disabled block control")?"belt":"settled";
                 check("tactical".equals(q.searchPath()) && q.tacticalCounters().contains("tactics="+outcome)
                         && r.projected>0 && r.potionsUsed==(usedSlot<0?0:1),"missing settled route "+details);
-            } else check("beam".equals(q.searchPath()) && q.nodes()>0,"missing native fallback "+details);
+            } else if(ExecutionCheck.LEGACY) check("beam".equals(q.searchPath()) && q.nodes()>0,"missing native fallback "+details);
             check(r.endHp()==hp && r.predictedTurns==turn && r.potionsUsed==(usedSlot<0?0:1),
                     "score "+r.endHp()+"/"+r.predictedTurns+"/"+r.potionsUsed+" "+details);
             unchanged(name,p,queue,belt,live,rng);
@@ -148,6 +160,7 @@ final class OptionalBeltCheck {
             check(last.endsInVictory() && last.hp==hp && last.turnAfter==turn && last.monsterHp!=null
                     && last.monsterHp.length==1 && last.monsterHp[0]<=0,"wrong terminal state "+details);
             unchanged(name,p,queue,belt,live,rng);
+            if(!ExecutionCheck.LEGACY) Log.info("BELT VERIFIED case="+name);
             return r;
         } finally { Cloner.disableCloneOpt=prior; }
     }
@@ -241,7 +254,7 @@ final class OptionalBeltCheck {
         String firstPrice=Limits.potionExpectation(0), secondPrice=Limits.potionExpectation(1);
         int count=0;
         try {
-            tierBudget();
+            if(ExecutionCheck.LEGACY) tierBudget();
             p=room(false);
             for(int i=0;i<saved.length;i++) {
                 AbstractPotion empty=p.potions.get(i);
@@ -305,8 +318,8 @@ final class OptionalBeltCheck {
             equip(p,0,new StrengthPotion(),PotionPolicy.Mode.DISABLED);
             equip(p,1,new StrengthPotion(),PotionPolicy.Mode.SMART);
             runCase("kill with second copy",true,p.currentHealth,1,1);
-            // The other optional potions can only trigger the zero-potion probe.
-            // It must miss here and return control to native search before the hit.
+            // The legacy no-loss probe must miss. The new engine models
+            // these drinks directly without handing the room to a beam.
             equip(p,1,new ExplosivePotion(),PotionPolicy.Mode.SMART);
             runCase("explosive fallback",false,p.currentHealth,1,1);
             PotionPolicy.setExpectedHp(1,p.potions.get(1).ID,attack);
@@ -327,6 +340,7 @@ final class OptionalBeltCheck {
             Limits.setPotionExpectation(1,secondPrice);
         }
         NativeOptimalityCheck.runBelt();
-        Log.info("Optional belt checked SMART="+count+" physicalSlots="+saved.length+" fallback=8");
+        Log.info("Optional belt checked SMART="+count+" physicalSlots="+saved.length+
+                (ExecutionCheck.LEGACY?" fallback=8":" numeric=true"));
     }
 }

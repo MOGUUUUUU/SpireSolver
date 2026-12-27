@@ -1,0 +1,1507 @@
+{
+  "sha256": {
+    "Preview": "0E1E0AEFC87486D98F23AFB7BBC557AD151D94198CCA369B26CA65C2018C3625",
+    "PlannerBefore": "06592CC2841812C1E3DC195560A2FC69A745B92D261DD4B2D39E63F4EA3E8612",
+    "Jar": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+  },
+  "sets": {
+    "basic": {
+      "protocol": {
+        "sha": {
+          "A": "0E1E0AEFC87486D98F23AFB7BBC557AD151D94198CCA369B26CA65C2018C3625",
+          "B": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+        },
+        "game": "CFAD868AC8D65A88E71A0BF096FB09F78811E553EFFE0787C5309A655E081673",
+        "fixture": "6876E20BA9982BFE10A38E97594571063C72CC762EAD87A9B238E69E148FF0A9",
+        "protocol": "basic",
+        "ascension": 0,
+        "first": 73405,
+        "seeds": 16,
+        "rounds": 2,
+        "budgetMs": 2200,
+        "reverse": false
+      },
+      "runs": [
+        {
+          "index": 0,
+          "old": {
+            "outcomes": {
+              "verified": 32,
+              "unsupported": 352
+            },
+            "loss": 54,
+            "potions": 0,
+            "turn": 103,
+            "expanded": 571,
+            "candidates": 13885,
+            "steps": 22922,
+            "native": 0,
+            "checks": 32,
+            "inspectUs": 17813,
+            "planUs": 23406,
+            "replayUs": 83174,
+            "us": 672337
+          },
+          "new": {
+            "outcomes": {
+              "verified": 384
+            },
+            "loss": 1094,
+            "potions": 48,
+            "turn": 1103,
+            "expanded": 2191790,
+            "candidates": 11279298,
+            "steps": 13379423,
+            "native": 0,
+            "checks": 384,
+            "inspectUs": 164165,
+            "planUs": 10150312,
+            "replayUs": 657047,
+            "us": 11492767
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 32
+            },
+            "loss": 54,
+            "potions": 0,
+            "turn": 103,
+            "expanded": 571,
+            "candidates": 13885,
+            "steps": 22922,
+            "native": 0,
+            "checks": 32,
+            "inspectUs": 6156,
+            "planUs": 23406,
+            "replayUs": 83174,
+            "us": 511112
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 32
+            },
+            "loss": 54,
+            "potions": 0,
+            "turn": 103,
+            "expanded": 571,
+            "candidates": 13885,
+            "steps": 22922,
+            "native": 0,
+            "checks": 32,
+            "inspectUs": 6963,
+            "planUs": 25087,
+            "replayUs": 61036,
+            "us": 480281
+          },
+          "added": {
+            "outcomes": {
+              "verified": 352
+            },
+            "loss": 1040,
+            "potions": 48,
+            "turn": 1000,
+            "expanded": 2191219,
+            "candidates": 11265413,
+            "steps": 13356501,
+            "native": 0,
+            "checks": 352,
+            "inspectUs": 157202,
+            "planUs": 10125225,
+            "replayUs": 596011,
+            "us": 11012486
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        },
+        {
+          "index": 1,
+          "old": {
+            "outcomes": {
+              "verified": 32,
+              "unsupported": 352
+            },
+            "loss": 54,
+            "potions": 0,
+            "turn": 103,
+            "expanded": 571,
+            "candidates": 13885,
+            "steps": 22922,
+            "native": 0,
+            "checks": 32,
+            "inspectUs": 18158,
+            "planUs": 24401,
+            "replayUs": 83970,
+            "us": 663326
+          },
+          "new": {
+            "outcomes": {
+              "verified": 384
+            },
+            "loss": 1094,
+            "potions": 48,
+            "turn": 1103,
+            "expanded": 2191790,
+            "candidates": 11279298,
+            "steps": 13379423,
+            "native": 0,
+            "checks": 384,
+            "inspectUs": 163201,
+            "planUs": 9893278,
+            "replayUs": 628924,
+            "us": 11212189
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 32
+            },
+            "loss": 54,
+            "potions": 0,
+            "turn": 103,
+            "expanded": 571,
+            "candidates": 13885,
+            "steps": 22922,
+            "native": 0,
+            "checks": 32,
+            "inspectUs": 6616,
+            "planUs": 24401,
+            "replayUs": 83970,
+            "us": 506809
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 32
+            },
+            "loss": 54,
+            "potions": 0,
+            "turn": 103,
+            "expanded": 571,
+            "candidates": 13885,
+            "steps": 22922,
+            "native": 0,
+            "checks": 32,
+            "inspectUs": 6318,
+            "planUs": 24296,
+            "replayUs": 57167,
+            "us": 481779
+          },
+          "added": {
+            "outcomes": {
+              "verified": 352
+            },
+            "loss": 1040,
+            "potions": 48,
+            "turn": 1000,
+            "expanded": 2191219,
+            "candidates": 11265413,
+            "steps": 13356501,
+            "native": 0,
+            "checks": 352,
+            "inspectUs": 156883,
+            "planUs": 9868982,
+            "replayUs": 571757,
+            "us": 10730410
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        }
+      ]
+    },
+    "a0": {
+      "protocol": {
+        "sha": {
+          "A": "06592CC2841812C1E3DC195560A2FC69A745B92D261DD4B2D39E63F4EA3E8612",
+          "B": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+        },
+        "game": "CFAD868AC8D65A88E71A0BF096FB09F78811E553EFFE0787C5309A655E081673",
+        "fixture": "6876E20BA9982BFE10A38E97594571063C72CC762EAD87A9B238E69E148FF0A9",
+        "protocol": "challenge",
+        "ascension": 0,
+        "first": 73405,
+        "seeds": 16,
+        "rounds": 2,
+        "budgetMs": 2200,
+        "reverse": false
+      },
+      "runs": [
+        {
+          "index": 0,
+          "old": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 2450,
+            "potions": 16,
+            "turn": 1408,
+            "expanded": 372174,
+            "candidates": 1673247,
+            "steps": 2141848,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 144466,
+            "planUs": 2919646,
+            "replayUs": 991106,
+            "us": 4593944
+          },
+          "new": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 963,
+            "potions": 16,
+            "turn": 1188,
+            "expanded": 1597269,
+            "candidates": 8350765,
+            "steps": 10554013,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 139907,
+            "planUs": 13019119,
+            "replayUs": 824892,
+            "us": 14491416
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 2450,
+            "potions": 16,
+            "turn": 1408,
+            "expanded": 372174,
+            "candidates": 1673247,
+            "steps": 2141848,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 144466,
+            "planUs": 2919646,
+            "replayUs": 991106,
+            "us": 4593944
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 963,
+            "potions": 16,
+            "turn": 1188,
+            "expanded": 1597269,
+            "candidates": 8350765,
+            "steps": 10554013,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 139907,
+            "planUs": 13019119,
+            "replayUs": 824892,
+            "us": 14491416
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 90,
+          "worseUnpriced": 0
+        },
+        {
+          "index": 1,
+          "old": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 2450,
+            "potions": 16,
+            "turn": 1408,
+            "expanded": 372174,
+            "candidates": 1673247,
+            "steps": 2141848,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 140356,
+            "planUs": 2841959,
+            "replayUs": 953110,
+            "us": 4480263
+          },
+          "new": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 963,
+            "potions": 16,
+            "turn": 1188,
+            "expanded": 1597269,
+            "candidates": 8350765,
+            "steps": 10554013,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 121959,
+            "planUs": 12451999,
+            "replayUs": 749589,
+            "us": 13808397
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 2450,
+            "potions": 16,
+            "turn": 1408,
+            "expanded": 372174,
+            "candidates": 1673247,
+            "steps": 2141848,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 140356,
+            "planUs": 2841959,
+            "replayUs": 953110,
+            "us": 4480263
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 963,
+            "potions": 16,
+            "turn": 1188,
+            "expanded": 1597269,
+            "candidates": 8350765,
+            "steps": 10554013,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 121959,
+            "planUs": 12451999,
+            "replayUs": 749589,
+            "us": 13808397
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 90,
+          "worseUnpriced": 0
+        }
+      ]
+    },
+    "a20": {
+      "protocol": {
+        "sha": {
+          "A": "06592CC2841812C1E3DC195560A2FC69A745B92D261DD4B2D39E63F4EA3E8612",
+          "B": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+        },
+        "game": "CFAD868AC8D65A88E71A0BF096FB09F78811E553EFFE0787C5309A655E081673",
+        "fixture": "6876E20BA9982BFE10A38E97594571063C72CC762EAD87A9B238E69E148FF0A9",
+        "protocol": "challenge",
+        "ascension": 20,
+        "first": 73405,
+        "seeds": 16,
+        "rounds": 2,
+        "budgetMs": 2200,
+        "reverse": false
+      },
+      "runs": [
+        {
+          "index": 0,
+          "old": {
+            "outcomes": {
+              "verified": 253,
+              "incomplete": 3
+            },
+            "loss": 3918,
+            "potions": 16,
+            "turn": 1445,
+            "expanded": 2815566,
+            "candidates": 10267144,
+            "steps": 13447406,
+            "native": 0,
+            "checks": 253,
+            "inspectUs": 121726,
+            "planUs": 17683823,
+            "replayUs": 840690,
+            "us": 19146835
+          },
+          "new": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 2114,
+            "potions": 16,
+            "turn": 1236,
+            "expanded": 1864484,
+            "candidates": 9103997,
+            "steps": 11598899,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 129768,
+            "planUs": 13668368,
+            "replayUs": 779641,
+            "us": 15075765
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 253
+            },
+            "loss": 3918,
+            "potions": 16,
+            "turn": 1445,
+            "expanded": 1780658,
+            "candidates": 6661058,
+            "steps": 8704401,
+            "native": 0,
+            "checks": 253,
+            "inspectUs": 120415,
+            "planUs": 11146824,
+            "replayUs": 840690,
+            "us": 12605256
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 253
+            },
+            "loss": 2006,
+            "potions": 16,
+            "turn": 1218,
+            "expanded": 1731052,
+            "candidates": 8634540,
+            "steps": 10981191,
+            "native": 0,
+            "checks": 253,
+            "inspectUs": 128419,
+            "planUs": 12941059,
+            "replayUs": 771965,
+            "us": 14338132
+          },
+          "added": {
+            "outcomes": {
+              "verified": 3
+            },
+            "loss": 108,
+            "potions": 0,
+            "turn": 18,
+            "expanded": 133432,
+            "candidates": 469457,
+            "steps": 617708,
+            "native": 0,
+            "checks": 3,
+            "inspectUs": 1349,
+            "planUs": 727309,
+            "replayUs": 7676,
+            "us": 737633
+          },
+          "betterUnpriced": 91,
+          "worseUnpriced": 0
+        },
+        {
+          "index": 1,
+          "old": {
+            "outcomes": {
+              "verified": 253,
+              "incomplete": 3
+            },
+            "loss": 3918,
+            "potions": 16,
+            "turn": 1445,
+            "expanded": 2881310,
+            "candidates": 10492638,
+            "steps": 13738644,
+            "native": 0,
+            "checks": 253,
+            "inspectUs": 117133,
+            "planUs": 17318037,
+            "replayUs": 805295,
+            "us": 18721568
+          },
+          "new": {
+            "outcomes": {
+              "verified": 256
+            },
+            "loss": 2114,
+            "potions": 16,
+            "turn": 1236,
+            "expanded": 1864484,
+            "candidates": 9103997,
+            "steps": 11598899,
+            "native": 0,
+            "checks": 256,
+            "inspectUs": 122846,
+            "planUs": 13772468,
+            "replayUs": 843725,
+            "us": 15321958
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 253
+            },
+            "loss": 3918,
+            "potions": 16,
+            "turn": 1445,
+            "expanded": 1780658,
+            "candidates": 6661058,
+            "steps": 8704401,
+            "native": 0,
+            "checks": 253,
+            "inspectUs": 115865,
+            "planUs": 10780849,
+            "replayUs": 805295,
+            "us": 12180118
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 253
+            },
+            "loss": 2006,
+            "potions": 16,
+            "turn": 1218,
+            "expanded": 1731052,
+            "candidates": 8634540,
+            "steps": 10981191,
+            "native": 0,
+            "checks": 253,
+            "inspectUs": 121493,
+            "planUs": 13018338,
+            "replayUs": 835002,
+            "us": 14556252
+          },
+          "added": {
+            "outcomes": {
+              "verified": 3
+            },
+            "loss": 108,
+            "potions": 0,
+            "turn": 18,
+            "expanded": 133432,
+            "candidates": 469457,
+            "steps": 617708,
+            "native": 0,
+            "checks": 3,
+            "inspectUs": 1353,
+            "planUs": 754130,
+            "replayUs": 8723,
+            "us": 765706
+          },
+          "betterUnpriced": 91,
+          "worseUnpriced": 0
+        }
+      ]
+    },
+    "standard": {
+      "protocol": {
+        "sha": {
+          "A": "0E1E0AEFC87486D98F23AFB7BBC557AD151D94198CCA369B26CA65C2018C3625",
+          "B": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+        },
+        "rounds": 2,
+        "reverse": false,
+        "groups": [
+          {
+            "suite": "field",
+            "repeats": 10,
+            "offset": 635271113,
+            "step": 67121,
+            "size": 17
+          },
+          {
+            "suite": "midfight",
+            "repeats": 10,
+            "offset": 635271113,
+            "step": 67121,
+            "size": 17
+          },
+          {
+            "suite": "catalog",
+            "repeats": 10,
+            "offset": 640371236,
+            "step": 67121,
+            "size": 10
+          },
+          {
+            "suite": "complex",
+            "repeats": 5,
+            "offset": 642071277,
+            "step": 67121,
+            "size": 10
+          },
+          {
+            "suite": "belt",
+            "repeats": 10,
+            "offset": 643771318,
+            "step": 67121,
+            "size": 8
+          },
+          {
+            "suite": "holdout",
+            "repeats": 1,
+            "offset": 812347013,
+            "step": 71213,
+            "size": 10
+          }
+        ],
+        "protocol": "standard",
+        "startHp": true,
+        "numeric": true,
+        "numericBaseline": true
+      },
+      "runs": [
+        {
+          "index": 0,
+          "old": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 734583,
+            "candidates": 20699731,
+            "steps": 28167804,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 55015,
+            "planUs": 2961472,
+            "replayUs": 1223304,
+            "us": 4573696
+          },
+          "new": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 734583,
+            "candidates": 20699731,
+            "steps": 28167804,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 57716,
+            "planUs": 3071543,
+            "replayUs": 1292517,
+            "us": 4769943
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 598183,
+            "candidates": 17800075,
+            "steps": 22962540,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 53530,
+            "planUs": 2681897,
+            "replayUs": 1223304,
+            "us": 4288046
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 598183,
+            "candidates": 17800075,
+            "steps": 22962540,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 55734,
+            "planUs": 2782858,
+            "replayUs": 1292517,
+            "us": 4474963
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        },
+        {
+          "index": 1,
+          "old": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 734583,
+            "candidates": 20699731,
+            "steps": 28167804,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 56145,
+            "planUs": 2919495,
+            "replayUs": 1264773,
+            "us": 4581348
+          },
+          "new": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 734583,
+            "candidates": 20699731,
+            "steps": 28167804,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 60690,
+            "planUs": 3183321,
+            "replayUs": 1352500,
+            "us": 4956106
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 598183,
+            "candidates": 17800075,
+            "steps": 22962540,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 55035,
+            "planUs": 2687181,
+            "replayUs": 1264773,
+            "us": 4343601
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6330,
+            "potions": 36,
+            "turn": 2175,
+            "expanded": 598183,
+            "candidates": 17800075,
+            "steps": 22962540,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 59185,
+            "planUs": 2936416,
+            "replayUs": 1352500,
+            "us": 4704062
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        }
+      ]
+    },
+    "fresh": {
+      "protocol": {
+        "sha": {
+          "A": "0E1E0AEFC87486D98F23AFB7BBC557AD151D94198CCA369B26CA65C2018C3625",
+          "B": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+        },
+        "rounds": 2,
+        "reverse": false,
+        "groups": [
+          {
+            "suite": "field",
+            "repeats": 10,
+            "offset": 728463270,
+            "step": 54563,
+            "size": 17
+          },
+          {
+            "suite": "midfight",
+            "repeats": 10,
+            "offset": 728463270,
+            "step": 54563,
+            "size": 17
+          },
+          {
+            "suite": "catalog",
+            "repeats": 10,
+            "offset": 733563393,
+            "step": 54563,
+            "size": 10
+          },
+          {
+            "suite": "complex",
+            "repeats": 5,
+            "offset": 735263434,
+            "step": 54563,
+            "size": 10
+          },
+          {
+            "suite": "belt",
+            "repeats": 10,
+            "offset": 736963475,
+            "step": 54563,
+            "size": 8
+          },
+          {
+            "suite": "holdout",
+            "repeats": 1,
+            "offset": 905539170,
+            "step": 54563,
+            "size": 10
+          }
+        ],
+        "protocol": "fresh",
+        "startHp": true,
+        "numeric": true,
+        "numericBaseline": true
+      },
+      "runs": [
+        {
+          "index": 0,
+          "old": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 685621,
+            "candidates": 18979778,
+            "steps": 26058438,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 58767,
+            "planUs": 2964538,
+            "replayUs": 1392054,
+            "us": 4762386
+          },
+          "new": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 685621,
+            "candidates": 18979778,
+            "steps": 26058438,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 56006,
+            "planUs": 2830516,
+            "replayUs": 1293902,
+            "us": 4530456
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 557272,
+            "candidates": 15661626,
+            "steps": 20083260,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 57528,
+            "planUs": 2643792,
+            "replayUs": 1392054,
+            "us": 4435389
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 557272,
+            "candidates": 15661626,
+            "steps": 20083260,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 54432,
+            "planUs": 2505571,
+            "replayUs": 1293902,
+            "us": 4199868
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        },
+        {
+          "index": 1,
+          "old": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 687542,
+            "candidates": 18985552,
+            "steps": 26064212,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 63370,
+            "planUs": 3285600,
+            "replayUs": 1639764,
+            "us": 5365399
+          },
+          "new": {
+            "outcomes": {
+              "verified": 574,
+              "provenLoss": 1,
+              "incomplete": 5
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 685621,
+            "candidates": 18979778,
+            "steps": 26058438,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 61716,
+            "planUs": 3440429,
+            "replayUs": 1683033,
+            "us": 5583422
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 559193,
+            "candidates": 15667400,
+            "steps": 20089034,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 61479,
+            "planUs": 2898155,
+            "replayUs": 1639764,
+            "us": 4971487
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 574
+            },
+            "loss": 6041,
+            "potions": 39,
+            "turn": 2167,
+            "expanded": 557272,
+            "candidates": 15661626,
+            "steps": 20083260,
+            "native": 0,
+            "checks": 574,
+            "inspectUs": 60004,
+            "planUs": 3004374,
+            "replayUs": 1683033,
+            "us": 5140873
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        }
+      ]
+    },
+    "kernel": {
+      "protocol": {
+        "sha": {
+          "A": "0E1E0AEFC87486D98F23AFB7BBC557AD151D94198CCA369B26CA65C2018C3625",
+          "B": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+        },
+        "rounds": 2,
+        "reverse": false,
+        "groups": [
+          {
+            "suite": "kernel",
+            "repeats": 4,
+            "offset": 434567219,
+            "step": 31793,
+            "size": 15
+          },
+          {
+            "suite": "holdout",
+            "repeats": 4,
+            "offset": 834567219,
+            "step": 31793,
+            "size": 10
+          }
+        ],
+        "protocol": "kernel",
+        "startHp": true,
+        "numeric": true,
+        "numericBaseline": true
+      },
+      "runs": [
+        {
+          "index": 0,
+          "old": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 14246,
+            "planUs": 559611,
+            "replayUs": 412227,
+            "us": 1093057
+          },
+          "new": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 14238,
+            "planUs": 649458,
+            "replayUs": 462059,
+            "us": 1247514
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 14246,
+            "planUs": 559611,
+            "replayUs": 412227,
+            "us": 1093057
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 14238,
+            "planUs": 649458,
+            "replayUs": 462059,
+            "us": 1247514
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        },
+        {
+          "index": 1,
+          "old": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 11809,
+            "planUs": 458552,
+            "replayUs": 330864,
+            "us": 890196
+          },
+          "new": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 12561,
+            "planUs": 556986,
+            "replayUs": 412450,
+            "us": 1082158
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 11809,
+            "planUs": 458552,
+            "replayUs": 330864,
+            "us": 890196
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 100
+            },
+            "loss": 539,
+            "potions": 0,
+            "turn": 271,
+            "expanded": 102346,
+            "candidates": 2656912,
+            "steps": 3799601,
+            "native": 0,
+            "checks": 100,
+            "inspectUs": 12561,
+            "planUs": 556986,
+            "replayUs": 412450,
+            "us": 1082158
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        }
+      ]
+    },
+    "boss": {
+      "protocol": {
+        "sha": {
+          "A": "0E1E0AEFC87486D98F23AFB7BBC557AD151D94198CCA369B26CA65C2018C3625",
+          "B": "D894F3B30250BF006528EAB5CACDC5F68DEB4DED236667C150E664459DFF56F6"
+        },
+        "rounds": 2,
+        "reverse": false,
+        "groups": [
+          {
+            "suite": "boss",
+            "repeats": 100,
+            "offset": 782575913,
+            "step": 180221,
+            "size": 1
+          }
+        ],
+        "protocol": "boss",
+        "startHp": true,
+        "numeric": true,
+        "numericBaseline": true
+      },
+      "runs": [
+        {
+          "index": 0,
+          "old": {
+            "outcomes": {
+              "incomplete": 91,
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 1236950,
+            "candidates": 57171879,
+            "steps": 109278693,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 7852,
+            "planUs": 3780977,
+            "replayUs": 124331,
+            "us": 3978277
+          },
+          "new": {
+            "outcomes": {
+              "incomplete": 91,
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 1236950,
+            "candidates": 57171879,
+            "steps": 109278693,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 8364,
+            "planUs": 4043156,
+            "replayUs": 142165,
+            "us": 4267374
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 78252,
+            "candidates": 3397767,
+            "steps": 6327807,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 575,
+            "planUs": 217012,
+            "replayUs": 124331,
+            "us": 346818
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 78252,
+            "candidates": 3397767,
+            "steps": 6327807,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 705,
+            "planUs": 235436,
+            "replayUs": 142165,
+            "us": 385394
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        },
+        {
+          "index": 1,
+          "old": {
+            "outcomes": {
+              "incomplete": 91,
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 1236950,
+            "candidates": 57171879,
+            "steps": 109278693,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 8096,
+            "planUs": 3815109,
+            "replayUs": 121197,
+            "us": 4009921
+          },
+          "new": {
+            "outcomes": {
+              "incomplete": 91,
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 1236950,
+            "candidates": 57171879,
+            "steps": 109278693,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 8019,
+            "planUs": 3790106,
+            "replayUs": 126295,
+            "us": 3993661
+          },
+          "old_common": {
+            "outcomes": {
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 78252,
+            "candidates": 3397767,
+            "steps": 6327807,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 615,
+            "planUs": 215942,
+            "replayUs": 121197,
+            "us": 343256
+          },
+          "new_common": {
+            "outcomes": {
+              "verified": 9
+            },
+            "loss": 675,
+            "potions": 0,
+            "turn": 156,
+            "expanded": 78252,
+            "candidates": 3397767,
+            "steps": 6327807,
+            "native": 0,
+            "checks": 9,
+            "inspectUs": 624,
+            "planUs": 211915,
+            "replayUs": 126295,
+            "us": 344451
+          },
+          "added": {
+            "outcomes": {},
+            "loss": 0,
+            "potions": 0,
+            "turn": 0,
+            "expanded": 0,
+            "candidates": 0,
+            "steps": 0,
+            "native": 0,
+            "checks": 0,
+            "inspectUs": 0,
+            "planUs": 0,
+            "replayUs": 0,
+            "us": 0
+          },
+          "betterUnpriced": 0,
+          "worseUnpriced": 0
+        }
+      ]
+    }
+  }
+}

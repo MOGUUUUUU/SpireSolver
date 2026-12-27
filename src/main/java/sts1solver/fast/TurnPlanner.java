@@ -1,14 +1,16 @@
 package sts1solver.fast;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.PriorityQueue;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Small deterministic turn planner. Inputs are numeric snapshots from a settled world.
- * The first visit to a new round may ask for a native forecast. Comparisons and
- * expansion of the same round use numeric values only.
+ * Enemy schedules normally run on numeric copies of the game RNG streams.
+ * A legacy forecast may still request a native frame on the first visit.
  * The output is a proposal, never an executable plan. The owner must replay it.
  */
 public final class TurnPlanner {
@@ -18,7 +20,12 @@ public final class TurnPlanner {
             POISON=6, CATALYST=7, ERUPTION=8, VIGILANCE=9, ZAP=10, DUALCAST=11,
             BALL=12, SNAP=13, ANGER=14, CLEAVE=15, POMMEL=16, SHRUG=17, WAVE=18,
             INFLAME=19, ETHEREAL=20, INERT=21, SLIMED=22, MIRACLE=23, COOL=24, DEFRAG=25,
-            BLADES=26, CLOAK=27, SHIV=28, DAGGER=29;
+            BLADES=26, CLOAK=27, SHIV=28, DAGGER=29,
+            MULTI_HIT=30, PUMMEL=31, RANDOM_HITS=32, THUNDERCLAP=33,
+            UPPERCUT=34, EXHAUST=35, SLAM=36, ENERGY=37, LEG_SWEEP=38,
+            NEXT_ENERGY=39, EXIT_STANCE=40, SCRY=41,
+            SHOCKWAVE=42, INTIMIDATE=43, FOOTWORK=44, BANE=45,
+            GLACIER=46, BARRAGE=47, BOWLING_BASH=48, EMPTY_MIND=49;
     public static final int NEUTRAL=0, CALM=1, WRATH=2, LIGHTNING=1, FROST=2;
     // A potion uses the reserved index; targeted fire retains its original encoding.
     public static final int END=15, POTION=14, FIRE=POTION, MAX_PILE=48, MAX_TURNS=14;
@@ -30,7 +37,8 @@ public final class TurnPlanner {
         public final boolean aimed, skill;
         // Some attacks affect the whole room and then draw cards. Their
         // action category alone does not determine their targets.
-        public boolean areaHit() { return hit>0 && !aimed; }
+        public boolean areaHit() { return hit>0 && !aimed && kind!=RANDOM_HITS; }
+        int strikes() { return kind==MULTI_HIT || kind==PUMMEL || kind==RANDOM_HITS?magic:1; }
         public Card(int kind,int cost,int hit,int block,int magic,boolean aimed,boolean skill) {
             this.kind=kind; this.cost=cost; this.hit=hit; this.block=block;
             this.magic=magic; this.aimed=aimed; this.skill=skill;
@@ -40,23 +48,47 @@ public final class TurnPlanner {
     /** All hit values are before Weak/Vulnerable/stance and include passive enemy Strength. */
     public interface BranchForecast {
         Frame after(Frame from,int round,int survivors,boolean wake);
+        default Frame after(Frame from,int round,int survivors,boolean wake,boolean lateSpores) {
+            return lateSpores?null:after(from,round,survivors,wake);
+        }
     }
 
     public static final class Frame {
         public final int[] attacks=new int[3], armor=new int[3], status=new int[3], moves=new int[3];
         public int vulnerable, frail, weak, enrage, strength, dexterity;
+        public int spores;
         public boolean sleeping;
         public int wakeMove=Integer.MIN_VALUE;
         private Frame[] children;
+        // Share one weak identity across descendants. A native forecast can
+        // own whole game worlds, which the cached frames must not keep alive.
+        private WeakReference<BranchForecast> childSource;
+        private void bindSource(BranchForecast source,WeakReference<BranchForecast> inherited) {
+            if(childSource==null || childSource.get()!=source) {
+                children=null;
+                childSource=inherited!=null?inherited:new WeakReference<>(source);
+            }
+        }
         Frame after(BranchForecast source,int round,int survivors,boolean wake) {
-            if(children==null) children=new Frame[16];
-            int k=survivors+(wake?8:0);
-            if(children[k]==null && source!=null) children[k]=source.after(this,round,survivors,wake);
-            return children[k];
+            return after(source,round,survivors,wake,false);
+        }
+        Frame after(BranchForecast source,int round,int survivors,boolean wake,boolean lateSpores) {
+            int k=survivors+(wake?8:0)+(lateSpores?16:0);
+            // Replay may have released the forecast. Only follow known edges.
+            if(source==null) return children==null || k>=children.length?null:children[k];
+            bindSource(source,null);
+            if(children==null) children=new Frame[spores==0?16:32];
+            Frame next=children[k];
+            if(next==null) children[k]=next=source.after(this,round,survivors,wake,lateSpores);
+            if(next!=null && next.childSource!=childSource) next.bindSource(source,childSource);
+            return next;
         }
     }
 
     public static final class Input {
+        /** Transitions actually evaluated, including numeric checkpoint reconstruction.
+         * Search candidates and table lookups have independent counters. */
+        public long kernelSteps;
         public final Card[] cards=new Card[16];
         public final Frame[] frames=new Frame[MAX_TURNS];
         public java.util.function.IntFunction<Frame> nextFrame;
@@ -71,8 +103,11 @@ public final class TurnPlanner {
             return frames[round]!=null;
         }
         public final long[] seeds=new long[32];
+        public CombatRng.Position cardRandom;
         public int hp, block, energy, recharge, handSize, strength, dexterity, stance;
         public int orbs, slots, focus;
+        public int energized,energizedBlue;
+        boolean pendingEnergy() { return (energized|energizedBlue)!=0; }
         public int enemies, enemyHp, vulnerable, weak, poison, artifact;
         public int fire, statusToken, shivToken;
         // Single, non-targeted SMART potion in the ordered duel search only.
@@ -80,7 +115,11 @@ public final class TurnPlanner {
         /** Expected HP saved by the single modeled SMART bottle. Zero keeps raw-HP ordering. */
         public int potionExpectedHp;
         public boolean utilityPotion() { return blockPotion>0 || strengthPotion>0; }
-        public boolean forced;
+        public boolean contains(int kind) {
+            for(Card c:cards) if(c!=null && c.kind==kind) return true;
+            return false;
+        }
+        public boolean forced,orichalcum;
         public int[] hand, draw, discard;
 
         public static int pack(int amount,int index) { return amount << (10*index); }
@@ -104,12 +143,16 @@ public final class TurnPlanner {
         }
     }
 
+    public static Route orderedRoute(HandOrderPlanner.Plan plan) {
+        return new Route(plan.moves,plan.loss,plan.potions,plan.round,plan.generated,plan.expanded,false);
+    }
+
     public static final class Route {
         public final int[] moves;
         public final int loss, potions, round;
         public final int generated, expanded;
         public final boolean settled;
-        private Route(int[] moves,int loss,int potions,int round,int generated,int expanded,boolean settled) {
+        Route(int[] moves,int loss,int potions,int round,int generated,int expanded,boolean settled) {
             this.moves=moves; this.loss=loss; this.potions=potions; this.round=round;
             this.generated=generated; this.expanded=expanded; this.settled=settled;
         }
@@ -121,15 +164,15 @@ public final class TurnPlanner {
     public static int target(int move) { return ((move>>>8)&7)-1; }
     public static int chosen(int move) { return ((move>>>11)&15)-1; }
     public static int face(int move) { return (move>>>15)&15; }
-    static int code(int index,int face,int enemy,int choice,int chosen) {
+    public static int code(int index,int face,int enemy,int choice,int chosen) {
         return index | face<<4 | (enemy+1)<<8 | (choice+1)<<11 | chosen<<15;
     }
     static int at(int packed,int i) { return packed>>>(i*10)&MASK; }
-    private static int set(int packed,int index,int amount) {
+    static int set(int packed,int index,int amount) {
         int bit=10*index;
         return (packed&~(MASK<<bit)) | amount<<bit;
     }
-    private static int tick(int v) {
+    static int tick(int v) {
         if(v==0) return 0;
         return v-(at(v,0)>0?1:0)-(at(v,1)>0?1024:0)-(at(v,2)>0?1048576:0);
     }
@@ -155,11 +198,20 @@ public final class TurnPlanner {
         public Frame forecast() { return intent; }
         public boolean awakened() { return woke; }
         public int anger() { return anger; }
+        public int energized() { return delayed&65535; }
+        public int energizedBlue() { return delayed>>>16; }
+        public int playerVulnerable() {
+            if(intent.spores==0) return intent.vulnerable;
+            int dead=intent.spores & ~CombatKernel.survivors(hp);
+            return intent.vulnerable+2*Integer.bitCount(dead);
+        }
         public int enemyVulnerable(int i) { return at(vulnerable,i); }
         public int enemyWeak(int i) { return at(weak,i); }
         public int enemyPoison(int i) { return at(poison,i); }
         public int enemyArtifact(int i) { return at(artifact,i); }
         public int block() { return block; }
+        void gainBlock(int amount) { block=Math.min(999,block+amount); }
+        void gainStrength(int amount) { strength=Math.max(-999,Math.min(999,strength+amount)); }
         public int enemy(int i) { return at(hp,i); }
         public int armor(int i) { return at(armor,i); }
         public int handCount() { return n; }
@@ -167,23 +219,39 @@ public final class TurnPlanner {
         public int drawCount() { return draw; }
         public int draw(int i) { return (int)((i<16?d0:i<32?d1:d2)>>>(i*4))&15; }
         public int discardCount() { return discard; }
+        public int shuffleCount() { return shuffle; }
+        public int potionsUsed() { return used; }
+        public int usedSlots() { return drinks&NumericBelt.MASK; }
+        public int temporaryStrength() { return (drinks>>>9)&1023; }
+        public int temporaryDexterity() { return drinks>>>19; }
+        public int aiRolls() { return aiRolls; }
+        public int cardRolls() { return random==null?0:random.calls; }
+        public CombatRng.Position cardRandom() { return random; }
         /** A reshuffle swaps its first random slot into the top position. */
         public int nextDiscardIndex(Input in) {
             return discard==0 || shuffle>=in.seeds.length?-1:new Random(in.seeds[shuffle]).nextInt(discard);
         }
         long hand,d0,d1,d2,x0,x1,x2;
         int n,draw,discard,shuffle;
+        // Only homogeneous groups need a death-dependent AI cursor.
+        // In duels the round's enemy frame owns the AI position.
+        int aiRolls,delayed;
+        CombatRng.Position random;
         int loss,block,energy,round,hp,armor,vulnerable,weak,poison,artifact;
-        int strength,stance,orbs,focus,anger,used;
+        int strength,stance,orbs,focus,anger,used,drinks;
         // One optional Block Potion has no effect on the draw or action
         // sequence. Delay its placement until we know the biggest hit.
         int absorbed,drinkRound;
         int dexterity,curl;
         Frame intent;
         boolean woke;
+        // Temporary event between resolveEnemies and following only.
+        boolean lateSpores;
         State parent, next;
         int[] actions;
         int rank,floor,earliest,boundUsed,tiePeak;
+        int moveCount;
+        int pathSize() { return moveCount==0?actions.length:moveCount; }
         int remainingHits=Integer.MAX_VALUE;
         boolean stale,visited,fixedDraw;
         void copyPiles(State s) {
@@ -192,12 +260,13 @@ public final class TurnPlanner {
         }
         void copy(State s) {
             copyPiles(s);
+            random=s.random; aiRolls=s.aiRolls; delayed=s.delayed;
             loss=s.loss; block=s.block; energy=s.energy; round=s.round;
             hp=s.hp; armor=s.armor; vulnerable=s.vulnerable; weak=s.weak;
             poison=s.poison; artifact=s.artifact;
             strength=s.strength; stance=s.stance; orbs=s.orbs; focus=s.focus; anger=s.anger; used=s.used;
             intent=s.intent; dexterity=s.dexterity; curl=s.curl; woke=s.woke;
-            absorbed=s.absorbed; drinkRound=s.drinkRound;
+            absorbed=s.absorbed; drinkRound=s.drinkRound; drinks=s.drinks;
         }
         void putDraw(int card) {
             long v=(long)card<<(4*draw);
@@ -227,21 +296,22 @@ public final class TurnPlanner {
             return face;
         }
         void give(int token) { hand|=(long)token<<(n++*4); }
-        private int bucket() { return bucket(false); }
+        int bucket() { return bucket(false); }
         private int bucket(boolean fixed) {
             long z=hand+31*d0+113*d1+157*d2+(fixed?0:73*x0+131*x1+211*x2);
             z=(z^(z>>>32))*0x9e3779b97f4a7c15L;
             return (int)(z>>>32) ^ (vulnerable*97+round*17+stance+orbs*53+used*257);
         }
-        private boolean sameFuture(State s) { return sameFuture(s,false); }
+        boolean sameFuture(State s) { return sameFuture(s,false); }
         private boolean sameFuture(State s,boolean fixed) {
             return hand==s.hand && d0==s.d0 && d1==s.d1 && d2==s.d2
                     && (fixed?discard==s.discard:x0==s.x0 && x1==s.x1 && x2==s.x2)
-                    && shuffle==s.shuffle && round==s.round
+                    && shuffle==s.shuffle && round==s.round && energy==s.energy
+                    && random==s.random && delayed==s.delayed
                     && vulnerable==s.vulnerable && weak==s.weak && poison==s.poison
                     && artifact==s.artifact && stance==s.stance && strength==s.strength
                     && intent==s.intent && dexterity==s.dexterity && curl==s.curl && woke==s.woke
-                    && anger==s.anger && focus==s.focus && orbs==s.orbs && used==s.used;
+                    && anger==s.anger && focus==s.focus && orbs==s.orbs && used==s.used && drinks==s.drinks;
         }
         private boolean dominates(State other) {
             // The best suffix may keep the old saving or replace it with
@@ -260,24 +330,15 @@ public final class TurnPlanner {
 
     /** Expected state immediately before each proposed move. This never expands siblings. */
     public static State[] checkpoints(Input input,Route route) {
-        Search search=new Search(input,0,0);
-        search.checking=true;
+        CombatKernel kernel=new CombatKernel(input);
         State[] out=new State[route.moves.length];
-        State current=search.root();
+        State current=kernel.root();
         for(int i=0;i<out.length;i++) {
             out[i]=current;
             if(i+1==out.length) break;
-            int move=route.moves[i],index=index(move),id=token(move);
             State child=new State();
-            if(index==END) search.endTurn(current,child,0);
-            else if(index==FIRE) {
-                child.copy(current);
-                child.used=1;
-                if(input.utilityPotion()) {
-                    child.block+=input.blockPotion;
-                    child.strength+=input.strengthPotion;
-                } else Search.hit(child,target(move),input.fire);
-            } else search.play(current,child,0,input.cards[id],index,id,target(move),chosen(move),face(move));
+            if(!kernel.step(current,child,route.moves[i]))
+                throw new IllegalStateException("Invalid proposal at step "+i);
             current=child;
         }
         return out;
@@ -305,7 +366,8 @@ public final class TurnPlanner {
         if(potency<=0 || original==null || !original.settled || original.moves==null ||
                 original.moves.length==0 || original.loss<0 || original.loss>=in.hp ||
                 original.potions!=0 || in.enemies!=1 || !in.attrition || in.branching ||
-                in.curl!=0 || in.fire!=0 || in.forced || in.blockPotion!=0 || in.strengthPotion!=0)
+                in.curl!=0 || in.fire!=0 || in.forced || in.blockPotion!=0 || in.strengthPotion!=0 ||
+                in.contains(SLAM))
             return null;
         if(Math.min(original.loss,potency)<=in.potionExpectedHp) return original;
         if(original.loss<potency) return null;
@@ -322,7 +384,10 @@ public final class TurnPlanner {
      * potion through Job.belt or Job.perfect, which verify the domain. */
     public static Route solve(Input input,int limit,long deadlineNanos) {
         if(input.utilityPotion()) throw new IllegalArgumentException("Use an ordered duel job");
-        return new Search(input,limit,deadlineNanos).run();
+        Search search=new Search(input,limit,deadlineNanos);
+        Route route=search.run();
+        search.releaseLabels();
+        return route;
     }
 
     /** Cooperative search. Pause only after a complete hand or a complete action
@@ -409,6 +474,7 @@ public final class TurnPlanner {
                 boolean finished=search.advance(sliceEnd);
                 remaining=search.clock.finish(System.nanoTime());
                 if(!finished) return null;
+                search.releaseLabels();
                 if(orderedOnly || rescue || search.in.enemies!=1) return result=search.result();
                 boolean exactRetry=search.diverse && search.in.attrition
                         && (search.best==null || search.attritionSearch && search.lossCeiling()>0);
@@ -434,14 +500,28 @@ public final class TurnPlanner {
      * contains no information about targets, block, damage or intent. It is
      * valid for this one immutable set of card faces and shuffle seeds only. */
     static final class Deal {
-        final State before=new State(),after=new State();
+        // A lookup needs only the ordered piles. Keep combat effects,
+        // ranking and path links out of the 256 lookup keys.
+        static final class Key {
+            long hand,d0,d1,d2,x0,x1,x2;
+            int shuffle,draw,discard;
+            void capture(State s) {
+                hand=s.hand; d0=s.d0; d1=s.d1; d2=s.d2;
+                x0=s.x0; x1=s.x1; x2=s.x2;
+                shuffle=s.shuffle; draw=s.draw; discard=s.discard;
+            }
+        }
+        final Key before=new Key();
+        final State after=new State();
         int added,shield,attack,draws,residual;
         int active,status,future;
         boolean opening;
     }
     static class Deck {
         final Input in;
-        private final byte[][] orders=new byte[32*(MAX_PILE+1)][];
+        // Most fights use only a few seed positions. Never allocate rows
+        // for unvisited shuffles, or any table for a shuffle-free search.
+        private byte[][][] orders;
         private Deal[] deals;
 
         Deck(Input input) { in=input; }
@@ -450,7 +530,14 @@ public final class TurnPlanner {
             s.intent=f; s.woke=false;
             s.armor=f.armor[0] | f.armor[1]<<10 | f.armor[2]<<20;
         }
+        private static void checkPile(int[] pile,int limit) {
+            if(pile==null || pile.length>limit) throw new IllegalArgumentException("Invalid pile size");
+            for(int id:pile) if(id<=0 || id>=16) throw new IllegalArgumentException("Invalid card token");
+        }
         State root() {
+            checkPile(in.hand,10);
+            checkPile(in.draw,MAX_PILE);
+            checkPile(in.discard,MAX_PILE);
             State s=new State();
             for(int c:in.hand) s.give(c);
             for(int c:in.draw) s.putDraw(c);
@@ -464,8 +551,10 @@ public final class TurnPlanner {
             return s;
         }
         byte[] order(int shuffle,int size) {
-            int key=shuffle*(MAX_PILE+1)+size;
-            byte[] perm=orders[key];
+            if(orders==null) orders=new byte[in.seeds.length][][];
+            byte[][] row=orders[shuffle];
+            if(row==null) row=orders[shuffle]=new byte[MAX_PILE+1][];
+            byte[] perm=row[size];
             if(perm!=null) return perm;
             perm=new byte[size];
             for(int i=0;i<size;i++) perm[i]=(byte)i;
@@ -474,57 +563,128 @@ public final class TurnPlanner {
                 int j=r.nextInt(i);
                 byte tmp=perm[i-1]; perm[i-1]=perm[j]; perm[j]=tmp;
             }
-            return orders[key]=perm;
+            return row[size]=perm;
+        }
+        // At most ten cards fit in the hand, so at most two words overlap.
+        // Clear every removed nibble: pile equality compares the full words.
+        private static void deal(State s,int count) {
+            int left=s.draw-count, shift=4*(left&15);
+            long mask=(1L<<shift)-1, cards;
+            if(left<16) {
+                cards=s.d0>>>shift;
+                s.d0&=mask;
+                if(s.draw>16) { cards|=s.d1<<(64-shift); s.d1=0; }
+            } else if(left<32) {
+                cards=s.d1>>>shift;
+                s.d1&=mask;
+                if(s.draw>32) { cards|=s.d2<<(64-shift); s.d2=0; }
+            } else {
+                cards=s.d2>>>shift;
+                s.d2&=mask;
+            }
+            cards=(cards&0x0f0f0f0f0f0f0f0fL)<<4 | (cards&0xf0f0f0f0f0f0f0f0L)>>>4;
+            s.hand|=Long.reverseBytes(cards)>>>(64-4*count)<<(4*s.n);
+            s.draw=left;
+            s.n+=count;
+        }
+        private static long gather(State s,byte[] perm,int low,int high) {
+            long word=0;
+            for(int i=high-1;i>=low;i--) word=word<<4 | s.discarded(perm[i]);
+            return word;
+        }
+        private void reshuffle(State s,int count) {
+            byte[] perm=order(s.shuffle,s.discard);
+            if(s.discard<=16) {
+                // The top of the shuffled stack goes directly to the hand
+                // in reverse order. Keep the lower part bottom to top.
+                long discard=s.x0, draw=0, hand=0;
+                int left=Math.max(0,s.discard-count);
+                for(int i=left-1;i>=0;i--) draw=draw<<4 | discard>>>(perm[i]*4)&15;
+                for(int i=left;i<perm.length;i++) hand=hand<<4 | discard>>>(perm[i]*4)&15;
+                s.d0=draw; s.draw=left;
+                s.hand|=hand<<(4*s.n); s.n+=s.discard-left;
+            } else {
+                s.d0=gather(s,perm,0,16);
+                s.d1=gather(s,perm,16,Math.min(32,s.discard));
+                if(s.discard>32) s.d2=gather(s,perm,32,s.discard);
+                s.draw=s.discard;
+                deal(s,count);
+            }
+            s.discard=0; s.x0=s.x1=s.x2=0;
+        }
+        // DrawCardAction queues an EmptyDeckShuffleAction when its request
+        // exceeds a nonempty draw pile, even with an empty discard. If a
+        // nonempty reshuffle is also short, the follow-up queues one more.
+        static int afterShuffle(int cursor,int discard,int needed) {
+            return cursor+1+(discard>0 && needed>discard?1:0);
         }
         boolean draw(State s,int amount) {
-            amount=Math.min(amount,10-s.n);
-            while(amount>0) {
-                if(s.draw==0) {
-                    if(s.discard==0) return true;
-                    if(s.shuffle>=in.seeds.length) return false;
-                    byte[] perm=order(s.shuffle++,s.discard);
-                    if(s.discard<=16) {
-                        long discard=s.x0, draw=0;
-                        for(int i=perm.length-1;i>=0;i--) draw=draw<<4 | discard>>>(perm[i]*4)&15;
-                        s.d0=draw; s.draw=s.discard;
-                    } else for(byte index:perm) s.putDraw(s.discarded(index));
-                    s.discard=0; s.x0=s.x1=s.x2=0;
-                }
-                // At most ten cards fit in hand. Within a single word
-                // the top group can be dealt by reversing its nibbles.
-                if(s.draw<=16 && amount>1) {
-                    int count=Math.min(amount,s.draw);
-                    s.draw-=count;
-                    long top=s.d0>>>(4*s.draw);
-                    s.d0&=(1L<<(4*s.draw))-1;
-                    top=(top&0x0f0f0f0f0f0f0f0fL)<<4 | (top&0xf0f0f0f0f0f0f0f0L)>>>4;
-                    s.hand|=Long.reverseBytes(top)>>>(64-4*count)<<(4*s.n);
-                    s.n+=count; amount-=count;
-                } else {
-                    s.give(s.takeDraw());
-                    amount--;
-                }
+            int count=Math.min(amount,10-s.n);
+            if(count<=0) return true;
+            if(s.draw>=count) {
+                if(count==1) s.give(s.takeDraw()); else deal(s,count);
+                return true;
             }
+            if(s.draw==0 && s.discard==0) return true;
+            count-=s.draw;
+            int next=afterShuffle(s.shuffle,s.discard,count);
+            if(next>in.seeds.length) return false;
+            if(s.draw!=0) deal(s,s.draw);
+            if(s.discard!=0) reshuffle(s,count);
+            s.shuffle=next;
             return true;
         }
 
+        // Append at most one packed word. A crossing write therefore has
+        // a nonzero shift and the next word must be empty.
+        private static void append(State s,long cards,int count) {
+            int from=s.discard,to=from+count,shift=4*(from&15);
+            if(from<16) {
+                s.x0|=cards<<shift;
+                if(to>16) s.x1=cards>>>(64-shift);
+            } else if(from<32) {
+                s.x1|=cards<<shift;
+                if(to>32) s.x2=cards>>>(64-shift);
+            } else s.x2|=cards<<shift;
+            s.discard=to;
+        }
         void discardHand(State s) {
-            // A retained Miracle stays in hand ahead of the next draw. Leave
-            // the order of retained copies alone, discard the rest right to left.
-            long retained=0;
-            int count=0;
-            for(int i=s.n-1;i>=0;i--) {
-                int token=s.hand(i), kind=in.cards[token].kind;
-                if(kind==MIRACLE) { retained=(retained<<4)|token; count++; }
-                else if(kind!=ETHEREAL) s.drop(token);
+            // Retained Miracles stay in order. Build a right-to-left
+            // discard suffix in a register, then append it in one operation.
+            long retained=0, discarded=0;
+            int keep=0, drop=0;
+            for(long h=s.hand;h!=0;h>>>=4) {
+                int token=(int)h&15, kind=in.cards[token].kind;
+                if(kind==MIRACLE) retained|=(long)token<<(4*keep++);
+                else if(kind!=ETHEREAL) { discarded=discarded<<4|token; drop++; }
             }
-            s.hand=retained;
-            s.n=count;
+            if(drop!=0) append(s,discarded,drop);
+            s.hand=retained; s.n=keep;
+        }
+        final boolean canRedeal(State s,int status) {
+            if(status<0 || status>0 && (in.statusToken<=0 || in.statusToken>=16)) return false;
+            int space=MAX_PILE-s.discard-status;
+            if(space>=s.n) return true;
+            if(space<0) return false;
+            // Only a near-full pile needs an exact count. Exhausted cards
+            // and retained Miracles never enter the discard pile.
+            for(long hand=s.hand;hand!=0;hand>>>=4) {
+                int kind=in.cards[(int)hand&15].kind;
+                if(kind!=ETHEREAL && kind!=MIRACLE) space--;
+            }
+            return space>=0;
+        }
+        final boolean discardAndAddStatus(State s,int status) {
+            if(!canRedeal(s,status)) return false;
+            discardHand(s);
+            if(status>0) {
+                if(status<=16) append(s,(0x1111111111111111L*in.statusToken)>>>(64-4*status),status);
+                else while(status-->0) s.drop(in.statusToken);
+            }
+            return true;
         }
         boolean redeal(State s,int status) {
-            discardHand(s);
-            while(status-->0) s.drop(in.statusToken);
-            return draw(s,in.handSize);
+            return discardAndAddStatus(s,status) && draw(s,in.handSize);
         }
 
         // Both searches revisit the same piles with different targets. Treat
@@ -537,12 +697,12 @@ public final class TurnPlanner {
             Deal deal=deals[index];
             if(deal==null) deal=deals[index]=new Deal();
             else {
-                State key=deal.before;
+                Deal.Key key=deal.before;
                 if(deal.added==status && key.shuffle==from.shuffle && key.hand==from.hand
                         && key.d0==from.d0 && key.d1==from.d1 && key.d2==from.d2
                         && key.x0==from.x0 && key.x1==from.x1 && key.x2==from.x2) return deal;
             }
-            deal.before.copyPiles(from);
+            deal.before.capture(from);
             deal.added=status;
             deal.after.copyPiles(from);
             if(!redeal(deal.after,status)) { deals[index]=null; return null; }
@@ -602,7 +762,47 @@ public final class TurnPlanner {
         }
     }
 
-    static final class Search extends Deck {
+    // At most one idle arena. A paused, nested or concurrent job owns its
+    // labels exclusively. Only complete paths (copied into Routes) escape.
+    private static final class Labels {
+        private static final AtomicReference<Labels> idle=new AtomicReference<>();
+        private static final int KEEP=40001;
+        private State[] labels=new State[64];
+        private int size;
+        final PriorityQueue<State> heap=new PriorityQueue<>();
+
+        static Labels acquire() {
+            Labels pool=idle.getAndSet(null);
+            return pool==null?new Labels():pool;
+        }
+        State take(int[] moves,int count) {
+            if(size==labels.length) labels=Arrays.copyOf(labels,size*2);
+            State item=labels[size];
+            if(item==null) labels[size]=item=new State();
+            size++;
+            if(item.actions==null || item.actions.length<count)
+                item.actions=new int[Math.max(5,count)];
+            System.arraycopy(moves,0,item.actions,0,count);
+            item.moveCount=count;
+            return item;
+        }
+        void release() {
+            if(size>KEEP || idle.get()!=null) return;
+            heap.clear();
+            for(int i=0;i<size;i++) {
+                State item=labels[i];
+                item.parent=item.next=null;
+                item.random=null;
+                item.intent=null;
+                item.stale=item.visited=item.lateSpores=false;
+                item.tiePeak=0;
+            }
+            size=0;
+            idle.compareAndSet(null,this);
+        }
+    }
+
+    static final class Search extends CombatKernel {
         final HandResources resources;
         final DrawHorizon horizon;
         // Numeric bounds alone never opt into a different strategy,
@@ -628,7 +828,16 @@ public final class TurnPlanner {
         final State[] stack=new State[MAX_DEPTH+2];
         State[] seen;
         private static final int STEP_BUCKETS=256;
-        final PriorityQueue<State> frontier=new PriorityQueue<>();
+        private Labels labels;
+        private PriorityQueue<State> frontier;
+        private void releaseLabels() {
+            if(labels==null) return;
+            seen=null;
+            origin=leader=null;
+            frontier=null;
+            labels.release();
+            labels=null;
+        }
         final int[] actions=new int[MAX_DEPTH+1];
 
         int expanded,generated,queued;
@@ -646,17 +855,20 @@ public final class TurnPlanner {
         // ranker also has a defined order for negative raw intent values.
         private static boolean fixedGroup(Input input) {
             if(input.enemies!=3 || input.branching || input.nextFrame!=null) return false;
-            for(Frame frame:input.frames) if(frame!=null &&
-                    (frame.attacks[0]|frame.attacks[1]|frame.attacks[2])<0) return false;
+            for(Frame frame:input.frames) if(frame!=null && (frame.spores!=0 ||
+                    (frame.attacks[0]|frame.attacks[1]|frame.attacks[2])<0)) return false;
             return true;
         }
 
         Search(Input input,int limit,long deadline) {
             super(input);
+            if(input.cardRandom==null && (input.contains(RANDOM_HITS) ||
+                    input.enemies>1 && (input.slots>0 || input.orbs!=0)))
+                throw new IllegalArgumentException("Missing cardRandomRng for random targets");
             potionPrice=input.forced?0:input.potionExpectedHp;
             // Implicitly absorbing the largest hit would erase a winning line
             // that keeps the potion when the saving is below its price.
-            explicitBlock=input.blockPotion>0 && potionPrice>0;
+            explicitBlock=input.blockPotion>0 && (potionPrice>0 || input.contains(SLAM));
             horizon=limit==0 && !input.attrition?null:DrawHorizon.inspect(input);
             attritionSearch=input.attrition && horizon!=null;
             resources=new HandResources(input,horizon);
@@ -685,7 +897,7 @@ public final class TurnPlanner {
             zeroCard=free;
             stanceDuel=stanceDuel(input);
             additive=DuelPolicy.additive(input);
-            additiveBound=additive && input.blockPotion>0 && input.statusToken==0 &&
+            additiveBound=additive && !input.pendingEnergy() && input.blockPotion>0 && input.statusToken==0 &&
                     input.handSize>0 && input.handSize<=10 && input.recharge>0 && input.recharge<=6?
                     new AdditiveBound(input):null;
             duel=DuelPolicy.supports(input)?new DuelPolicy(input):null;
@@ -722,8 +934,11 @@ public final class TurnPlanner {
                 if(diverse) {
                     omit(0,0,0);
                     for(int i=0;i<8;i++) schedule(start,i<4?32:20,i);
-                } else if(in.enemies==1) frontier.add(start);
-                else {
+                } else if(in.enemies==1) {
+                    labels=Labels.acquire();
+                    frontier=labels.heap;
+                    frontier.add(start);
+                } else {
                     // A few narrow passes reach distinct reshuffles. Jitter is
                     // deterministic and never consumes either game RNG.
                     schedule(start,20,0);
@@ -754,16 +969,19 @@ public final class TurnPlanner {
                             additiveBound.earliest(origin,origin.tiePeak)>=bestRound) continue;
                     expanded++;
                     if((explicitBlock || in.strengthPotion>0 && origin.round==0) && origin.used==0) {
-                        // Block can be used at the start of any hand. Permanent
-                        // strength only needs to be considered at the first one.
+                        // With Body Slam, block is also damage. Try drinking
+                        // before each hand as well as saving it. No supported
+                        // effect removes block mid-hand. Permanent strength
+                        // only needs to be considered at the initial decision.
                         visit(origin,0);
                         if(!stopped && competitive(origin.loss,1,origin.round)) {
                             // visit(s,d) writes its child into stack[d].
                             State buffed=stack[0];
                             buffed.copy(origin);
+                            in.kernelSteps++;
                             buffed.used=1;
-                            buffed.block+=in.blockPotion;
-                            buffed.strength+=in.strengthPotion;
+                            buffed.gainBlock(in.blockPotion);
+                            buffed.gainStrength(in.strengthPotion);
                             actions[0]=code(POTION,0,-1,-1,0);
                             visit(buffed,1);
                         }
@@ -897,15 +1115,12 @@ public final class TurnPlanner {
             return true;
         }
 
-        // Use single-step checkpoint transitions. Each whitelisted play or
-        // end of turn calls draw at most once. One draw can reshuffle at most
-        // once: the first reshuffle empties discard and no cards enter it
-        // during that draw. Require an available seed even for a partial pile.
+        // A draw may consume two seeds on a short deck. Both play and END
+        // must report complete transitions before we retain a successor.
         private void endingVisit(State s,int depth) {
             if(stopped || !competitive(s.loss,s.used,s.round)) return;
             if(s.hp==0) { accept(s,depth); return; }
-            if(generated>=finishLimit || !admit() || depth>=MAX_DEPTH ||
-                    s.discard+Math.max(2,s.n)>MAX_PILE || s.shuffle>=in.seeds.length) return;
+            if(generated>=finishLimit || !admit() || depth>=MAX_DEPTH) return;
             if(s.energy>0 && lacksBudget(s)) return;
             State child=stack[depth];
             boolean fixed=s.round==0;
@@ -933,13 +1148,8 @@ public final class TurnPlanner {
                 }
             }
             if(stopped || generated>=finishLimit || fixed && atIndex!=END || s.round+1>=bestRound) return;
-            // END is recorded before the deal. Require enough pile space
-            // and a known frame up front. With a seed reserved above, redeal
-            // cannot fail. A lethal hit or a dominated turn is rejected below.
-            int count=s.discard+s.n;
-            for(int j=0;j<in.enemies;j++) if(at(s.hp,j)>0) count+=s.intent.status[j];
-            if(count>MAX_PILE || in.frames[s.round+1]==null) return;
-            endTurn(s,child,depth);
+            if(in.frames[s.round+1]==null || !step(s,child,END)) return;
+            actions[depth]=END;
             if(child.loss>=in.hp || !competitive(child.loss,child.used,child.round)) return;
             if(child.round==bestRound-1 ? resources.lacksResources(child,-1) : lacksBudget(child)) return;
             int key=(child.bucket()^child.hp*61)&(seen.length-1);
@@ -982,11 +1192,13 @@ public final class TurnPlanner {
         }
         private int[] copyMoves(int depth) {
             int count=depth;
-            for(State p=origin;p.parent!=null;p=p.parent) count+=p.actions.length;
+            for(State p=origin;p.parent!=null;p=p.parent) count+=p.pathSize();
             int[] moves=new int[count];
             System.arraycopy(batchMoves!=null?batchMoves:actions,0,moves,count-=depth,depth);
-            for(State p=origin;p.parent!=null;p=p.parent)
-                System.arraycopy(p.actions,0,moves,count-=p.actions.length,p.actions.length);
+            for(State p=origin;p.parent!=null;p=p.parent) {
+                int n=p.pathSize();
+                System.arraycopy(p.actions,0,moves,count-=n,n);
+            }
             return moves;
         }
         // Three targets can yield hundreds of equivalent continuations per hand.
@@ -1280,8 +1492,7 @@ public final class TurnPlanner {
             for(long hand=s.hand;hand!=0;hand>>>=4) {
                 Card c=in.cards[(int)hand&15];
                 block+=c.block;
-                if(c.areaHit()) damage+=c.hit*active;
-                else damage+=c.hit;
+                damage+=c.hit*c.strikes()*(c.areaHit()?active:1);
                 if(c.kind==POMMEL || c.kind==SHRUG) draws++;
             }
             // A turn's damage also depends on how early the discarded cards
@@ -1361,7 +1572,7 @@ public final class TurnPlanner {
                     -Math.min(block,threat)-4*total(s.vulnerable)+3*total(s.artifact)+3*s.used-3*future;
         }
         private int resource(Card c,int active) {
-            return c.hit*(c.areaHit()?active:1)+c.block+(c.kind==ANGER || c.kind==SHRUG?4:0)
+            return c.hit*c.strikes()*(c.areaHit()?active:1)+c.block+(c.kind==ANGER || c.kind==SHRUG?4:0)
                     +(openingPath!=null && c.cost==0?4:0);
         }
         private boolean guidedAway(int loss,int used,int hp,int vulnerable,int artifact) {
@@ -1474,8 +1685,12 @@ public final class TurnPlanner {
                     prepared.hp=origin.hp-change.damage;
                     prepared.vulnerable=tick(change.vulnerable);
                     prepared.strength=change.strength+next.strength-f.strength;
-                    if(shuffle) catalog.shuffled(origin,prepared,change,this,cards);
-                    else {
+                    if(shuffle) {
+                        if(!catalog.shuffled(origin,prepared,change,this,cards)) {
+                            omit(loss,origin.used,prepared.round);
+                            continue;
+                        }
+                    } else {
                         prepared.discard=cards;
                         prepared.x0=origin.x0|(change.suffix<<(4*origin.discard));
                     }
@@ -1573,7 +1788,7 @@ public final class TurnPlanner {
                 loss=Math.max(loss,s.loss+floor+horizon.futureLoss);
                 if(loss>=in.hp || !competitive(loss,s.used,earliest)) return;
             }
-            State item=new State();
+            State item=labels.take(batchMoves!=null?batchMoves:actions,depth);
             item.copy(s);
             item.fixedDraw=fixed;
             item.remainingHits=hits;
@@ -1581,7 +1796,6 @@ public final class TurnPlanner {
             item.floor=loss; item.earliest=earliest; item.boundUsed=boundUsed;
             item.rank=total(item.hp)-item.strength*3-total(item.poison)*2;
             item.parent=origin;
-            item.actions=batchMoves!=null?batchMoves:Arrays.copyOf(actions,depth);
             item.next=seen[bucket]; seen[bucket]=item;
             frontier.add(item);
             if(++queued>labelLimit) stopped=true;
@@ -1619,7 +1833,7 @@ public final class TurnPlanner {
             if(s.woke && s.round<wakeAt) return;
             if(!admit()) return;
             if(stepwise && depth>0) { offer(s,depth); return; }
-            if(depth>=MAX_DEPTH || s.discard+Math.max(2,s.n)>MAX_PILE) {
+            if(depth>=MAX_DEPTH) {
                 omit(s.loss,s.used,s.round);
                 return;
             }
@@ -1658,6 +1872,7 @@ public final class TurnPlanner {
             if(in.fire>0 && s.used==0) {
                 for(int j=0;j<in.enemies;j++) if(at(s.hp,j)>0) {
                     child.copy(s);
+                    in.kernelSteps++;
                     child.used=1;
                     hit(child,j,in.fire);
                     actions[depth]=code(FIRE,0,j,-1,0);
@@ -1705,13 +1920,16 @@ public final class TurnPlanner {
                         if(k==STRIKE || k==DEFEND || k==NEUTRALIZE || k==WAVE || k==ANGER) continue;
                     }
                 }
-                if(c.kind==DAGGER) {
+                if(c.kind==SCRY) {
+                    // Scry before damage, including the "discard nothing"
+                    // answer. Two cards can enter discard in either order.
+                    int choices=scryChoices(s,c);
+                    for(int j=0;j<in.enemies;j++) if(at(s.hp,j)>0)
+                        for(int k=-1;k<choices;k++) play(s,child,depth,c,i,id,j,k,0);
+                } else if(c.kind==DAGGER) {
                     // A pre-existing choice has its old hand index. The drawn
                     // card uses n (one beyond the original hand).
-                    int extra=0;
-                    if(s.draw>0) extra=s.draw(s.draw-1);
-                    else if(s.discard>0 && s.shuffle<in.seeds.length)
-                        extra=s.discarded(order(s.shuffle,s.discard)[s.discard-1]);
+                    int extra=nextCard(s);
                     int count=s.n+(extra==0?0:1);
                     for(int j=0;j<in.enemies;j++) if(at(s.hp,j)>0) {
                         if(count<=2) {
@@ -1775,6 +1993,10 @@ public final class TurnPlanner {
         // mutable combat effects before trying each target. Only descendants
         // use deeper stack frames and any retained candidate owns a copy.
         private void targetChoices(State from,State s,int depth,Card c,int index,int id,int first) {
+            if(from.discard>MAX_PILE-(c.kind==ANGER?2:1)) {
+                omit(from.loss,from.used,from.round);
+                return;
+            }
             pay(from,s,c,index);
             if(c.kind==ANGER) s.drop(id);
             s.drop(id);
@@ -1785,110 +2007,17 @@ public final class TurnPlanner {
                 if(c.hit>0) attack(s,j,units*(at(from.vulnerable,j)>0?3:2)/8);
                 if(c.kind==BASH) {
                     s.vulnerable=from.vulnerable; s.artifact=from.artifact;
-                    debuff(s,j,BASH,c.magic);
+                    if(!debuff(s,j,BASH,c.magic)) { omit(s.loss,s.used,s.round); continue; }
                 }
                 actions[depth]=code(index,id,j,-1,0);
                 visit(s,depth+1);
             }
         }
-        private static void hit(State s,int enemy,int amount) {
-            int hp=at(s.hp,enemy);
-            if(hp==0 || amount<=0) return;
-            int block=at(s.armor,enemy);
-            if(block>0) s.armor=set(s.armor,enemy,Math.max(0,block-amount));
-            if(amount>block) {
-                s.hp=set(s.hp,enemy,Math.max(0,hp-amount+block));
-                if(s.intent.sleeping) s.woke=true;
-            }
-        }
-        private static void attack(State s,int enemy,int amount) {
-            int hp=s.hp;
-            hit(s,enemy,amount);
-            if(s.curl!=0 && s.hp!=hp && at(s.hp,enemy)>0 && at(s.curl,enemy)>0) {
-                s.armor=set(s.armor,enemy,at(s.armor,enemy)+at(s.curl,enemy));
-                s.curl=set(s.curl,enemy,0);
-            }
-        }
-        private static void debuff(State s,int enemy,int kind,int amount) {
-            int scale=1<<(enemy*10);
-            if(at(s.artifact,enemy)>0) s.artifact-=scale;
-            else if(kind==BASH) s.vulnerable+=amount*scale;
-            else if(kind==NEUTRALIZE) s.weak+=amount*scale;
-            else s.poison+=amount*scale;
-        }
-        private void evoke(State s,int times) {
-            int first=s.orbs&3;
-            if(first==LIGHTNING) hit(s,0,Math.max(0,8+s.focus)*times);
-            if(first==FROST) s.block+=Math.max(0,5+s.focus)*times;
-            s.orbs>>>=2;
-        }
-        private void channel(State s,int type) {
-            if(in.slots==0) return;
-            if((s.orbs>>>((in.slots-1)*2))!=0) evoke(s,1);
-            int i=0;
-            while((s.orbs>>>(i*2))!=0) i++;
-            s.orbs|=type<<(i*2);
-        }
-        private static void pay(State from,State s,Card c,int index) {
-            s.copy(from);
-            s.take(index);
-            s.energy-=c.cost;
-            if(c.skill) s.anger+=s.intent.enrage;
-            if(c.block>0) s.block+=Math.max(0,c.block+s.dexterity)*(s.intent.frail>0?3:4)/4;
-        }
-        private static int attackUnits(State s,Card c) {
-            return Math.max(0,c.hit+s.strength)*(s.stance==WRATH?2:1)*(s.intent.weak>0?3:4);
-        }
         void play(State from,State s,int depth,Card c,int index,int id,int enemy,int choice,int chosen) {
-            pay(from,s,c,index);
-            if(c.hit>0) {
-                int units=attackUnits(s,c);
-                if(enemy>=0) attack(s,enemy,units*(at(s.vulnerable,enemy)>0?3:2)/8);
-                else for(int j=0;j<in.enemies;j++) attack(s,j,units*(at(s.vulnerable,j)>0?3:2)/8);
+            if(!playCard(from,s,c,index,id,enemy,choice)) {
+                omit(s.loss,s.used,s.round);
+                return;
             }
-            boolean discard=true,ok=true;
-            switch(c.kind) {
-                case BASH: case NEUTRALIZE: case POISON:
-                    debuff(s,enemy,c.kind,c.magic);
-                    break;
-                case BLADES: case CLOAK:
-                    for(int k=0;k<c.magic;k++) {
-                        if(s.n<10) s.give(in.shivToken);
-                        else s.drop(in.shivToken);
-                    }
-                    break;
-                case SHIV: discard=false; break;
-                case DAGGER: case SURVIVOR:
-                    if(c.kind==DAGGER && !(ok=draw(s,1))) break;
-                    if(choice>=0) s.drop(s.take(choice>index?choice-1:choice));
-                    break;
-                case CATALYST:
-                    debuff(s,enemy,POISON,at(s.poison,enemy)*(c.magic-1));
-                    discard=false;
-                    break;
-                case ERUPTION:
-                    if(s.stance==CALM) s.energy+=2;
-                    s.stance=WRATH;
-                    break;
-                case VIGILANCE: s.stance=CALM; break;
-                case DUALCAST: evoke(s,2); break;
-                case ZAP: case BALL: channel(s,LIGHTNING); break;
-                case SNAP: channel(s,FROST); break;
-                case COOL: channel(s,FROST); ok=draw(s,c.magic); break;
-                case DEFRAG: s.focus+=c.magic; discard=false; break;
-                case ANGER: s.drop(id); break;
-                case POMMEL: ok=draw(s,c.magic); break;
-                case SHRUG: ok=draw(s,1); break;
-                case INFLAME:
-                    s.strength+=c.magic;
-                    discard=false;
-                    break;
-                case MIRACLE: s.energy+=c.magic; discard=false; break;
-                case SLIMED: discard=false; break;
-                default: break;
-            }
-            if(!ok) { omit(s.loss,s.used,s.round); return; }
-            if(discard) s.drop(id);
             actions[depth]=code(index,id,enemy,choice,chosen);
             if(!checking) visit(s,depth+1);
         }
@@ -1902,7 +2031,7 @@ public final class TurnPlanner {
             int incoming=hits[key], status=statuses[key];
             int loss=from.loss+Math.max(0,incoming-from.block),round=from.round+1;
             if(loss>=in.hp || !competitive(loss,from.used,round)) return;
-            if(from.discard+from.n+status>MAX_PILE || !in.ensure(round)) {
+            if(!in.ensure(round)) {
                 omit(loss,from.used,round);
                 return;
             }
@@ -1914,10 +2043,12 @@ public final class TurnPlanner {
             // A deal caches its piles only. The remaining fields are scratch:
             // offer and keep both copy their survivors before the next draw.
             State s=deal.after;
-            s.loss=loss; s.block=0; s.energy=in.recharge; s.round=round;
+            recharge(from,s);
+            s.loss=loss; s.round=round;
             s.hp=hp; s.vulnerable=tick(from.vulnerable); s.weak=s.poison=0;
             s.artifact=from.artifact; s.strength=from.strength+next.strength-f.strength;
             s.stance=from.stance; s.orbs=0; s.focus=from.focus; s.anger=0; s.used=from.used;
+            s.random=from.random; s.aiRolls=from.aiRolls+Integer.bitCount(key&7);
             s.dexterity=from.dexterity+next.dexterity-f.dexterity; s.curl=from.curl;
             frame(s,next);
             actions[depth]=END;
@@ -1952,28 +2083,10 @@ public final class TurnPlanner {
                 collecting.record(origin,s,actions,depth+1);
                 return;
             }
-            for(int orbs=s.orbs;orbs!=0;orbs>>>=2) {
-                if((orbs&3)==LIGHTNING) hit(s,0,Math.max(0,3+s.focus));
-                else s.block+=Math.max(0,2+s.focus);
-            }
-            int incoming=0,status=0;
-            for(int j=0;j<in.enemies;j++) {
-                int hp=at(s.hp,j);
-                if(hp==0) continue;
-                int poison=at(s.poison,j);
-                if(poison>0) {
-                    s.hp=set(s.hp,j,Math.max(0,hp-poison));
-                    if(hp<=poison) continue;
-                }
-                if(f.attacks[j]>0) {
-                    int raw=f.attacks[j]+s.anger;
-                    incoming+=raw*(at(s.weak,j)>0?3:4)*(f.vulnerable>0?3:2)*(s.stance==WRATH?2:1)/8;
-                }
-                status+=f.status[j];
-            }
+            int before=s.loss;
+            int status=resolveEnemies(s);
             if(s.hp==0) { accept(s,depth+1); return; }
-            int damage=Math.max(0,incoming-s.block);
-            s.loss+=damage;
+            int damage=s.loss-before;
             if(in.blockPotion>0 && !explicitBlock && !checking && damage>s.absorbed) {
                 // For fixed actions, net loss = sum(d) - min(B,max(d)).
                 // Nonnegative injuries make each prefix a valid survival
@@ -1998,28 +2111,19 @@ public final class TurnPlanner {
                 cycle.boundary(s);
                 return;
             }
-            if(s.discard+s.n+status>MAX_PILE || s.round>=in.frames.length) {
+            if(s.round>=in.frames.length) {
                 omit(s.loss,s.used,s.round);
                 return;
             }
-            Frame next;
-            if(in.branching) {
-                int survivors=0;
-                for(int j=0;j<in.enemies;j++) if(at(s.hp,j)>0) survivors|=1<<j;
-                next=f.after(in.branch,s.round,survivors,s.woke);
-            } else next=in.ensure(s.round)?in.frames[s.round]:null;
+            Frame next=following(s);
             if(next==null) { omit(s.loss,s.used,s.round); return; }
-            s.strength+=next.strength-f.strength;
-            s.dexterity+=next.dexterity-f.dexterity;
             Deal deal=null;
             if(in.enemies>1 && !checking) {
                 deal=afterDraw(s,status);
                 if(deal==null) { omit(s.loss,s.used,s.round); return; }
                 s.copyPiles(deal.after);
             } else if(!redeal(s,status)) { omit(s.loss,s.used,s.round); return; }
-            s.block=0; s.energy=in.recharge;
-            s.vulnerable=tick(s.vulnerable); s.weak=tick(s.weak); s.poison=tick(s.poison);
-            frame(s,next);
+            beginTurn(s,next);
             if(!checking) queue(s,depth+1,deal);
         }
     }

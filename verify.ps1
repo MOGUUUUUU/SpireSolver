@@ -1,16 +1,31 @@
 # Build once per invocation. Every stage of a release receives an identical private JAR.
 # Coverage runs only the candidate against saved, paired results. Full measures both.
+# Quick checks the numeric solver without requiring a historical build.
+# Supply -BaselineJar for a paired smoke test. Use -Suite legacy -SolverJar
+# with a frozen hybrid binary to reproduce the historical quick checks.
 [CmdletBinding()]
 param(
-    [ValidateSet('unit','stress','quick','belt','complex','coverage','extended','challenge','holdout','validation','crosscheck','shuffle','varied','catalog','defaults','full','release')][string]$Suite='quick',
+    [ValidateSet('unit','stress','quick','legacy','belt','complex','coverage','extended','challenge','holdout','validation','crosscheck','shuffle','varied','catalog','defaults','full','release')][string]$Suite='quick',
+    [string]$SolverJar,
+    [string]$BaselineJar,
     [ValidateRange(1,900000000)][int]$ChallengeSeed=34385807,
     [switch]$SeparateProcesses,
-    [string]$ReferenceDir = "$PSScriptRoot\dist",
+    [string]$ReferenceDir,
     [string]$SteamDir = "${env:ProgramFiles(x86)}\Steam",
     [string]$GameDir = "$SteamDir\steamapps\common\SlayTheSpire",
     [string]$WorkshopDir = "$SteamDir\steamapps\workshop\content\646570"
 )
 $ErrorActionPreference='Stop'
+if ($SolverJar -and $Suite -notin @('quick','legacy')) { throw 'SolverJar is only valid for quick and legacy checks. Release and full require a fresh build.' }
+if ($Suite -eq 'legacy' -and !$SolverJar) { throw '-Suite legacy requires -SolverJar pointing to a hybrid binary' }
+if ($SolverJar) { $SolverJar=(Resolve-Path -LiteralPath $SolverJar).ProviderPath }
+if ($BaselineJar) {
+    if ($Suite -ne 'quick') { throw 'BaselineJar is only valid for quick numeric checks' }
+    $BaselineJar=(Resolve-Path -LiteralPath $BaselineJar).ProviderPath
+}
+# Windows PowerShell 5.1 can evaluate default parameters before assigning
+# PSScriptRoot, resolving the reference fixtures to the root of the drive.
+if (!$ReferenceDir) { $ReferenceDir=Join-Path $PSScriptRoot 'dist' }
 $locationArgs=@{GameDir=$GameDir; WorkshopDir=$WorkshopDir}
 
 function Get-ExtendedRegressionPlan([string]$Directory) {
@@ -29,8 +44,27 @@ function Invoke-CombatVerification {
     Copy-Item -LiteralPath $Jar -Destination "$run\solver.jar"
     $sha256=(Get-FileHash -LiteralPath "$run\solver.jar" -Algorithm SHA256).Hash
     Set-Content -LiteralPath "$run\solver.sha256" -Encoding ASCII -Value "$sha256  solver.jar"
+    if ($Suite -eq 'quick') {
+        Write-Host "Numeric verification: $run | $sha256"
+        # execution-check includes the full kernel, split and recapture comparisons.
+        foreach ($mode in 'execution-check','numeric-check') {
+            & "$PSScriptRoot\bench.ps1" @locationArgs -Mode $mode -TimeoutSeconds 180 -SolverJar "$run\solver.jar" -Report "$run\$mode.json" |
+                Tee-Object -FilePath "$run\$mode.txt" | Write-Output
+            if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
+        }
+        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
+            Tee-Object -FilePath "$run\guards.txt" | Write-Output
+        if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during guards" }
+        if ($BaselineJar) {
+            & "$PSScriptRoot\tools\deep_bench.ps1" @locationArgs -Numeric -Set smoke -Rounds 1 -Baseline $BaselineJar -Jar "$run\solver.jar" -Output "$run\paired"
+        } else {
+            Write-Host 'Paired smoke test not requested. Supply -BaselineJar to compare a frozen hybrid build.'
+        }
+        Write-Host "Reports: $run"
+        return
+    }
     $jobs=@(
-        @{Name='guards'; Mode='guards'; Nodes=5200; BudgetMs=20000; Repeats=1},
+        @{Name='guards'; Mode='guards'; Legacy=$true; Nodes=5200; BudgetMs=20000; Repeats=1},
         @{Name='resume'; Mode='complex'; Audit=$true; Strict=$true; CheckResume=$true; SliceMs=1; Nodes=5200; BudgetMs=20000; Repeats=2; SeedStep=1000},
         @{Name='boss-win'; Mode='complex'; Audit=$true; Strict=$true; RequireWin=$true; Only='boss'; SeedOffset=59000; Nodes=5200; BudgetMs=20000; Repeats=1},
         @{Name='attrition'; Mode='midfight'; Audit=$true; Only='red-lagavulin'; CheckResume=$true; SliceMs=1; Nodes=5200; BudgetMs=20000; SeedOffset=2514533; SeedStep=9013; Repeats=6}
@@ -144,10 +178,10 @@ function Invoke-CombatVerification {
             $jobs+=$continuation
         }
     }
-    if ($Suite -in @('quick','full')) {
+    if ($Suite -in @('legacy','full')) {
         Write-Host 'Checking native execution, cancellation and potion policy'
-        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode execution-check -TimeoutSeconds 60 `
-            -SolverJar "$run\solver.jar" -Report "$run\execution.json" |
+        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode execution-check -TimeoutSeconds 180 `
+            -Legacy -SolverJar "$run\solver.jar" -Report "$run\execution.json" |
             Tee-Object -FilePath "$run\execution.txt" | Select-Object -Last 1 | Write-Output
     }
     $failed=@()
@@ -217,12 +251,18 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Use a non-overlapping challenge grid.' }
     }
     $stress = $Suite -in @('stress','release')
-    & "$PSScriptRoot\build.ps1" -Test -Stress:$stress @locationArgs
+    if ($SolverJar) {
+        Write-Host "Testing supplied binary without rebuilding or rerunning source unit tests: $SolverJar"
+    } else {
+        & "$PSScriptRoot\build.ps1" -Test -Stress:$stress @locationArgs
+    }
     & python -B -m unittest discover -s tools -p 'test_*.py'
     if ($LASTEXITCODE -ne 0) { throw 'Benchmark report tests failed.' }
+    & python -B -m unittest tools.bench.test_numeric_compare tools.bench.vanilla.test_compare
+    if ($LASTEXITCODE -ne 0) { throw 'Numeric comparison tests failed.' }
     if ($Suite -in @('unit','stress')) { return }
     $run = Join-Path $PSScriptRoot ('build\verify\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
-    $outputJar=Join-Path $PSScriptRoot 'dist\STS1-Solver.jar'
+    $outputJar=if ($SolverJar) { $SolverJar } else { Join-Path $PSScriptRoot 'dist\STS1-Solver.jar' }
     if ($Suite -ne 'release') {
         Invoke-CombatVerification -Suite $Suite -Run $run -Jar $outputJar -ChallengeSeed $ChallengeSeed `
             -CustomSeed $customSeed -ReferenceDir $ReferenceDir -ExtendedPlan $extendedPlan

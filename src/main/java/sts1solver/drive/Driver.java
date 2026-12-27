@@ -92,6 +92,8 @@ public final class Driver {
         if (nesting++ > 0) {
             return;
         }
+        savedScrySelection = scrySelection;
+        savedScryArmed = scryArmed;
         if (borrowedAt == null) {
             borrowedAt = new Throwable("frame delta borrowed here");
         }
@@ -115,6 +117,8 @@ public final class Driver {
             return;
         }
         nesting = 0;
+        scrySelection = savedScrySelection;
+        scryArmed = savedScryArmed;
         borrowedAt = null;
         if (installed) {
             Gdx.graphics = realGraphics;
@@ -168,6 +172,8 @@ public final class Driver {
         }
         int was = nesting;
         nesting = 0;
+        scrySelection = savedScrySelection;
+        scryArmed = savedScryArmed;
         if (installed) {
             Gdx.graphics = realGraphics;
             installed = false;
@@ -450,6 +456,15 @@ public final class Driver {
         return answerLeftUnfinished;
     }
 
+    // DeathQuiet suppresses the DeathScreen constructor in a fork. In
+    // the game that constructor also freezes the action manager. Without
+    // this boundary a lethal attack runs another enemy roll and can even
+    // start a new turn. Fairy and Lizard Tail resolve before isDead is set.
+    private static boolean sandboxDefeat() {
+        return AbstractDungeon.player != null && AbstractDungeon.player.isDead
+                && sts1solver.mirror.World.anyInstalled();
+    }
+
     public static Drain drain(int maxSteps, long maxMillis) {
         Drain r = new Drain();
         // B89: a latch that is ALREADY set when a drain starts is somebody else's business (the
@@ -473,6 +488,11 @@ public final class Driver {
         int unchanged = 0;
         int idleStreak = 0;
         frames: for (int i = 0; i < maxSteps; i++) {
+            if (sandboxDefeat()) {
+                r.settled = true;
+                settledDrains++;
+                break;
+            }
             // B128 (user m05245): the game's own frame for a player who is leaving the fight. Runs
             // before the idle test, because the escape is a PLAYER animation: the action queues are
             // empty for its whole duration, so an idle check that did not know about it would call
@@ -683,6 +703,9 @@ public final class Driver {
         if (!r.settled && !r.awaitingSelection && !r.stalled) {
             r.timedOut = true;
         }
+        // An empty draw pile lets ScryAction finish without opening a
+        // picker. A later discard (or a sibling) is not a scry decision.
+        if (r.settled && !r.awaitingSelection) clearScrySelection();
         r.combatOver = combatOver();
         return r;
     }
@@ -820,6 +843,7 @@ public final class Driver {
             // (PlayCardAction.java:100-108) -- the free card was never played and live vs panel
             // diverged from that step on (block 16 vs 2, NongAbacusPower2 missing). Stop here: the
             // caller answers the screen, and the still-set end-turn latch resumes this same end turn.
+            if (sandboxDefeat()) return false;
             if (managerFrozen()) {
                 return true;
             }
@@ -1142,12 +1166,16 @@ public final class Driver {
      * drive a whole step (the step drain and the end-of-turn card queue) go through here.
      */
     private static void engineFrame(GameActionManager gam) {
+        sts1solver.mirror.VanillaRewards receipt =
+                gam.currentAction instanceof com.megacrit.cardcrawl.actions.unique.AddCardToDeckAction
+                        ? sts1solver.mirror.VanillaRewards.beforeObtain(gam.currentAction) : null;
         FramePlan.begin(gam);
         try {
             gam.update();
         } finally {
             FramePlan.end();
         }
+        if (receipt != null) receipt.afterObtain();
     }
 
     private static boolean screenDeltaApplies() {
@@ -1220,6 +1248,16 @@ public final class Driver {
         fastDeltaForTest = value;
     }
 
+    /** AbstractPlayer turns before it queues an aimed card in a
+     * Surrounded fight. Direct submissions bypass the hover handler.
+     * Apply only to a card submitted by the player, never an auto-play. */
+    public static void faceSelectedTarget(AbstractCard card,AbstractMonster target) {
+        AbstractPlayer p=AbstractDungeon.player;
+        if(p!=null && target!=null && card!=null && (card.target==AbstractCard.CardTarget.ENEMY ||
+                card.target==AbstractCard.CardTarget.SELF_AND_ENEMY) && p.hasPower("Surrounded"))
+            p.flipHorizontal=target.drawX<p.drawX;
+    }
+
     private static boolean smallDeltaForPlay(AbstractCard card) {
         boolean fastOnly = fastDeltaForTest != null
                 ? fastDeltaForTest.booleanValue()
@@ -1260,6 +1298,7 @@ public final class Driver {
         float savedDelta = simDelta;
         simDelta = smallDeltaForPlay(card) ? SELECTION_DELTA : FAST_DELTA;
         try {
+            faceSelectedTarget(card,target);
             gam.addCardQueueItem(new CardQueueItem(card, target, energyOnUse));
             // B102: a drained queue is the state; a queue that ran out of time is not.
             Drain raw = drain();
@@ -1491,6 +1530,10 @@ public final class Driver {
             waiting.combatOver = combatOver();
             return waiting;
         }
+        if (sandboxDefeat()) {
+            d.settled = d.turnAdvanced = d.combatOver = true;
+            return d;
+        }
         // TWO calls, and both are required. endTurn() only latches turnHasEnded; the room's
         // endTurn() queues ClearCardQueue + DiscardAtEndOfTurn. Doing only the first never advances
         // the turn; doing only the second never discards the hand.
@@ -1687,7 +1730,11 @@ public final class Driver {
             }
             for (int i = 0; i < group.monsters.size(); i++) {
                 com.megacrit.cardcrawl.monsters.AbstractMonster m = group.monsters.get(i);
-                if (m != null && m.halfDead) {
+                // Darkling.damage resets halfDead only on the final
+                // sibling. The others retain it even after die(). Only
+                // let that stale bit pass for actually dying Darklings.
+                if (m != null && m.halfDead && !((m.isDead || m.isDying)
+                        && m instanceof com.megacrit.cardcrawl.monsters.beyond.Darkling)) {
                     return false;
                 }
             }
@@ -1708,6 +1755,7 @@ public final class Driver {
     public enum SelectionKind { NONE, HAND, GRID, REWARD, OTHER }
 
     private static boolean scrySelection;
+    private static boolean savedScrySelection, savedScryArmed;
     /** A ScryAction was seen waiting since the last selection was answered. */ 
     private static boolean scryArmed;
 
@@ -1758,7 +1806,8 @@ public final class Driver {
             if (gam == null) {
                 return false;
             }
-            if (hasScry(gam.actions) || hasScry(gam.preTurnActions)
+            if (gam.currentAction instanceof com.megacrit.cardcrawl.actions.utility.ScryAction
+                    || hasScry(gam.actions) || hasScry(gam.preTurnActions)
                     || (gam.turnStartCurrentAction instanceof com.megacrit.cardcrawl.actions.utility.ScryAction)) {
                 return true;
             }
@@ -1770,6 +1819,7 @@ public final class Driver {
 
     public static void clearScrySelection() {
         scrySelection = false;
+        scryArmed = false;
     }
 
     private static void pumpRoomFrames(AbstractRoom room, int frames) {
@@ -1793,6 +1843,25 @@ public final class Driver {
             }
         }
         return false;
+    }
+
+    /** GamblingChipAction pauses on its initial hand screen with a
+     * cosmetic wait in the queue. No other action may be skipped. */
+    public static boolean readyChip() {
+        GameActionManager manager=AbstractDungeon.actionManager;
+        if(!AbstractDungeon.isScreenUp || manager==null || manager.currentAction==null
+                || manager.currentAction.getClass()!=com.megacrit.cardcrawl.actions.unique.GamblingChipAction.class
+                || manager.currentAction.isDone || manager.turnHasEnded || manager.usingCard
+                || !manager.monsterQueue.isEmpty() || !manager.cardQueue.isEmpty()
+                || !manager.preTurnActions.isEmpty() || AbstractDungeon.player==null
+                || AbstractDungeon.player.isEndingTurn || AbstractDungeon.player.endTurnQueued
+                || AbstractDungeon.player.cardInUse!=null || !AbstractDungeon.player.limbo.isEmpty()
+                || selectionKind()!=SelectionKind.HAND
+                || !AbstractDungeon.handCardSelectScreen.canPickZero
+                || !AbstractDungeon.handCardSelectScreen.selectedCards.isEmpty()) return false;
+        for(com.megacrit.cardcrawl.actions.AbstractGameAction a:manager.actions)
+            if(a==null || a.getClass()!=com.megacrit.cardcrawl.actions.utility.WaitAction.class) return false;
+        return true;
     }
 
     public static SelectionKind selectionKind() {
@@ -2266,7 +2335,13 @@ public final class Driver {
     public static boolean resolveSelectionByNames(String cardIds, String displayNames, String choiceUuids,
                                                   String choicePrints, String movedIds,
                                                   String movedUuids) {
+        return resolveSelectionByNames(cardIds,displayNames,choiceUuids,choicePrints,movedIds,movedUuids,null);
+    }
+
+    public static boolean resolveSelectionByNames(String cardIds,String displayNames,String choiceUuids,
+            String choicePrints,String movedIds,String movedUuids,String movedPrints) {
         selectionFailure = "";
+        if (!expectedPicker(choicePrints)) return false;
         if (selectionKind() == SelectionKind.NONE) {
             refused("not-settled", "no select screen is open");
             return true;
@@ -2282,9 +2357,9 @@ public final class Driver {
             return false;
         }
         java.util.List<AbstractCard> moved =
-                picksFor(candidates, movedIds, null, movedUuids, null);
+                picksFor(candidates, movedIds, null, movedUuids, movedPrints);
         boolean askedMove = movedIds != null && !movedIds.trim().isEmpty();
-        if (askedMove && moved.isEmpty()) {
+        if (askedMove && (moved.size()!=movedIds.split(",").length || !java.util.Collections.disjoint(chosen,moved))) {
             refusedInBranch("not-offered", "the plan asks to move [" + movedIds
                     + "] to the end of the hand, but the screen offers [" + namesOf(candidates) + "]");
             return false;
@@ -2326,6 +2401,7 @@ public final class Driver {
     public static boolean resolveSelectionLive(String cardIds, String displayNames, String choiceUuids,
                                                String choicePrints) {
         selectionFailure = "";
+        if (!expectedPicker(choicePrints)) return false;
         if (selectionKind() == SelectionKind.NONE) {
             refused("not-settled", "no select screen is open");
             return false;
@@ -2395,21 +2471,33 @@ public final class Driver {
     public static boolean resolveSelectionLive(String cardIds, String displayNames, String choiceUuids,
                                                String choicePrints, String movedIds,
                                                String movedUuids) {
+        return resolveSelectionLive(cardIds,displayNames,choiceUuids,choicePrints,movedIds,movedUuids,null);
+    }
+
+    public static boolean resolveSelectionLive(String cardIds,String displayNames,String choiceUuids,
+            String choicePrints,String movedIds,String movedUuids,String movedPrints) {
         if (movedIds != null && !movedIds.trim().isEmpty()) {
             if (selectionKind() != SelectionKind.HAND) {
                 refused("not-offered", "only a hand picker can be reordered (" + selectionState() + ")");
                 return false;
             }
             java.util.List<AbstractCard> offers = selectionCandidates();
-            java.util.List<AbstractCard> moved = picksFor(offers, movedIds, null, movedUuids, null);
+            java.util.List<AbstractCard> moved = picksFor(offers, movedIds, null, movedUuids, movedPrints);
             if (moved.isEmpty()) {
                 refused("not-offered", "the plan asks to move [" + movedIds
                         + "] to the end of the hand, but the screen offers [" + namesOf(offers) + "]");
                 return false;
             }
-            if (!moveToEndOfHand(moved)) {
+            // The slot prints refer to the original picker. Resolve both
+            // lists before the first move, including an explicit zero pick.
+            boolean empty = cardIds == null || cardIds.trim().isEmpty();
+            if (empty && !allowsEmptyPick(SelectionKind.HAND) || !expectedPicker(choicePrints)) return false;
+            java.util.List<AbstractCard> chosen = picksFor(offers,cardIds,displayNames,choiceUuids,choicePrints);
+            if (!empty && chosen.size()!=cardIds.split(",").length ||
+                    moved.size()!=movedIds.split(",").length || !java.util.Collections.disjoint(chosen,moved))
                 return false;
-            }
+            if (!moveToEndOfHand(moved)) return false;
+            return answerLiveSelection(chosen,empty?"不选":cardIds);
         }
         return resolveSelectionLive(cardIds, displayNames, choiceUuids, choicePrints);
     }
@@ -2568,6 +2656,57 @@ public final class Driver {
         return picksFor(candidates, cardIds, displayNames, choiceUuids, null);
     }
 
+    // Physical answers issued by the numeric planner. Newly created copies
+    // have different UUIDs in every world. Picking the first equal face can
+    // change discard order. Keep the card IDs and localized labels plain.
+    private static final String SLOT = "@slot/";
+
+    public static String choiceAt(SelectionKind kind, int size, int index, AbstractCard card) {
+        if ((kind != SelectionKind.HAND && kind != SelectionKind.GRID) || index < 0 || index >= size)
+            throw new IllegalArgumentException("Invalid card selection");
+        // The existing plan uses commas between cards and pipes between
+        // screens. Escape both before a live answer is split into segments.
+        String print = sts1solver.mirror.CardPrint.of(card)
+                .replace("%", "%25").replace("|", "%7C").replace(",", "%2C");
+        return SLOT + kind + "/" + size + "/" + index + "/" + print;
+    }
+
+    private static boolean expectedPicker(String prints) {
+        if (prints == null || !prints.startsWith(SLOT) || prints.startsWith(SLOT + selectionKind() + "/"))
+            return true;
+        refused("not-offered", "the predicted card selection screen did not open");
+        return false;
+    }
+
+    /** Resolve all slots or none. A stale slot must never fall back to
+     * another copy, or leave a partially resolved multi-card answer. */
+    private static boolean pickSlots(List<AbstractCard> candidates, String[] ids, String[] prints,
+                                     List<AbstractCard> chosen) {
+        if (prints.length != ids.length) return false;
+        boolean[] used = new boolean[candidates.size()];
+        for (int i = 0; i < ids.length; i++) {
+            String p = prints[i];
+            SelectionKind kind = p.startsWith(SLOT + "HAND/") ? SelectionKind.HAND : SelectionKind.GRID;
+            String prefix = SLOT + kind + "/" + candidates.size() + "/";
+            if (!p.startsWith(prefix)) return false;
+            int end = p.indexOf('/', prefix.length());
+            if (end < 0) return false;
+            int slot;
+            try {
+                slot = Integer.parseInt(p.substring(prefix.length(), end));
+            } catch (NumberFormatException malformed) {
+                return false;
+            }
+            if (slot < 0 || slot >= used.length || used[slot]) return false;
+            AbstractCard c = candidates.get(slot);
+            if (c == null || !ids[i].equals(c.cardID) || !p.equals(choiceAt(kind, used.length, slot, c)))
+                return false;
+            chosen.add(c);
+            used[slot] = true;
+        }
+        return true;
+    }
+
     /** The same, with the STATE fingerprints (B98): the one belief order both engines share. */
     public static java.util.List<AbstractCard> picksFor(java.util.List<AbstractCard> candidates,
                                                 String cardIds, String displayNames,
@@ -2583,6 +2722,10 @@ public final class Driver {
         String[] prints = choicePrints == null || choicePrints.isEmpty()
                 ? null : choicePrints.split(",");
         String[] ids = cardIds.split(",");
+        if (choicePrints != null && choicePrints.startsWith(SLOT)) {
+            if (!pickSlots(candidates, ids, prints, chosen)) chosen.clear();
+            return chosen;
+        }
         boolean[] used = new boolean[candidates.size()];
         for (int i = 0; i < ids.length; i++) {
             // B206 (user m02438): B200 refused the whole answer here whenever no unused copy
@@ -2850,6 +2993,7 @@ public final class Driver {
         settlePumps = 0L;
         GameActionManager gam = AbstractDungeon.actionManager;
         for (int i = 0; i < maxUpdates; i++) {
+            if (sandboxDefeat()) return SelectionKind.NONE;
             SelectionKind now = selectionKind();
             if (now != SelectionKind.NONE) {
                 return now;
@@ -3142,6 +3286,15 @@ public final class Driver {
         if (moved == null || moved.isEmpty()) {
             return true;
         }
+        // HandCardSelectScreen.update closes a mandatory single pick when
+        // fast confirmation is on. A plan made before the setting changed
+        // must not simulate a cancellation which the live UI cannot do.
+        HandCardSelectScreen screen = AbstractDungeon.handCardSelectScreen;
+        if (selectionKind() != SelectionKind.HAND || screen == null || !screen.selectedCards.isEmpty()
+                || Settings.FAST_HAND_CONF && screen.numCardsToSelect == 1 && !screen.canPickZero) {
+            refused("not-offered", "the hand picker no longer allows a select-and-cancel move");
+            return false;
+        }
         com.megacrit.cardcrawl.cards.CardGroup hand =
                 AbstractDungeon.player == null ? null : AbstractDungeon.player.hand;
         if (hand == null) {
@@ -3256,7 +3409,6 @@ public final class Driver {
                 traceSandboxAnswer(kind, traceOffered, chosen, traceBefore);
             }
             clearScrySelection();
-            scryArmed = false;
         }
         return kind == SelectionKind.NONE;
     }
@@ -3689,6 +3841,9 @@ public final class Driver {
         java.util.List<AbstractCard> here = hand == null
                 ? new java.util.ArrayList<AbstractCard>()
                 : new java.util.ArrayList<AbstractCard>(hand.group);
+        // A live confirmation may refill before its consumer runs. Keep
+        // the exact selected objects available even after they left hand.
+        here.addAll(previous);
         java.util.List<AbstractCard> removed = new java.util.ArrayList<AbstractCard>();
         screen.selectedCards.group.clear();
         for (int i = 0; i < chosen.size() && screen.selectedCards.group.size() < want; i++) {
@@ -3816,32 +3971,34 @@ public final class Driver {
      * <p>The search explores options on a fork; the objects in that fork are different instances of
      * the same card. Feeding the fork's instance into the live screen's {@code selectedCards} makes
      * the game's own {@code discardPile.removeCard(c)} / {@code hand.moveToDeck(c)} miss (they match
-     * by identity), so the card would stay in its pile and appear in two places at once. UUID
-     * survives cloning, so it is the first key; id plus upgrade level is the fallback for a card the
-     * screen recreated.
-     *
-     * <p>The state pass (B200) sits between them and uses the same rule as {@link
-     * #matchOffered}: a card is identified by what it IS, and two copies with one print are
-     * interchangeable, so the first occurrence wins on both sides.
+     * by identity), so the card would stay in its pile and appear in two places at once.
+     * Position-bound plans already resolved an object on this screen. A
+     * same-instance copy elsewhere can share its UUID and have different
+     * upgrades, costs or future draw order. Prefer the exact object across
+     * the entire offer. Only search by UUID or state across forks.
      */
     private static AbstractCard rebind(AbstractCard wanted, java.util.List<AbstractCard> here) {
         if (wanted == null) {
             return null;
         }
-        String uuid = wanted.uuid == null ? "" : wanted.uuid.toString();
         for (int i = 0; i < here.size(); i++) {
-            AbstractCard c = here.get(i);
-            if (c == null || c.uuid == null) {
-                continue;
-            }
-            if (c == wanted) {
-                return c;
-            }
-            if (!uuid.isEmpty() && uuid.equals(c.uuid.toString())) {
-                return c;
-            }
+            if (here.get(i) == wanted) return wanted;
         }
+        AbstractCard byUuid = null;
+        boolean shared = false;
+        if (wanted.uuid != null) for (int i = 0; i < here.size(); i++) {
+            AbstractCard c = here.get(i);
+            if (c == null || !wanted.uuid.equals(c.uuid)) continue;
+            if (byUuid != null) shared = true;
+            byUuid = c;
+        }
+        if (byUuid != null && !shared) return byUuid;
         String print = sts1solver.mirror.CardPrint.of(wanted);
+        if (shared) for (int i = 0; i < here.size(); i++) {
+            AbstractCard c = here.get(i);
+            if (c != null && wanted.uuid.equals(c.uuid) && print.equals(sts1solver.mirror.CardPrint.of(c)))
+                return c;
+        }
         for (int i = 0; i < here.size(); i++) {
             AbstractCard c = here.get(i);
             if (c != null && print.equals(sts1solver.mirror.CardPrint.of(c))) {

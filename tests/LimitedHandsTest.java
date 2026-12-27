@@ -167,7 +167,10 @@ public final class LimitedHandsTest {
         int shuffle=s.shuffle;
         while(hand.size()<in.handSize) {
             if(draw.isEmpty()) {
-                if(discard.isEmpty()) break;
+                if(discard.isEmpty()) {
+                    if(!hand.isEmpty()) shuffle++; // queued after a partial draw
+                    break;
+                }
                 draw.addAll(discard); discard.clear();
                 Collections.shuffle(draw,new Random(in.seeds[shuffle++]));
                 shuffled++;

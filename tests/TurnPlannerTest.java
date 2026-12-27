@@ -81,7 +81,10 @@ public final class TurnPlannerTest {
             }
             for(int i=0;i<in.handSize && hand.size()<10;i++) {
                 if(draw.isEmpty()) {
-                    if(discard.isEmpty()) break;
+                    if(discard.isEmpty()) {
+                        if(i>0) shuffle++; // an empty shuffle follows a partial draw
+                        break;
+                    }
                     Collections.shuffle(discard,new Random(in.seeds[shuffle++]));
                     draw.addAll(discard); discard.clear();
                 }
@@ -149,6 +152,7 @@ public final class TurnPlannerTest {
             assert b.hp==s.enemy(0) && b.loss==s.loss() && b.block==s.block() &&
                     b.energy==s.energy() && b.enemyBlock==s.armor(0);
             assert b.hand.size()==s.handCount() && b.draw.size()==s.drawCount() && b.discard.size()==s.discardCount();
+            assert b.shuffle==s.shuffle;
             for(int j=0;j<b.hand.size();j++) assert b.hand.get(j)==s.hand(j);
             for(int j=0;j<b.draw.size();j++) assert b.draw.get(j)==s.draw(j);
             for(int j=0;j<b.discard.size();j++) assert b.discard.get(j)==s.discarded(j);

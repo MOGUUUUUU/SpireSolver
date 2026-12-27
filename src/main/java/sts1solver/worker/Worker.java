@@ -216,7 +216,7 @@ public final class Worker {
                 build(r);
             }
             String rootDigest = Digest.ofCurrent();
-            Solver.Result result = Solver.solve(World.captureLive(), r.beam, r.layers, r.budgetMs);
+            Solver.Result result = sts1solver.search.QuickSession.solve(World.captureLive(), r.budgetMs);
             File out = new File(requestFile.getParentFile(), r.out);
             File tmp = new File(out.getAbsolutePath() + ".tmp");
             PrintWriter w = new PrintWriter(tmp, "UTF-8");
@@ -293,7 +293,7 @@ public final class Worker {
             java.io.File request = writeLiveRequest(dir, "autotest-wbench.request", live, budgetMs,
                     24, 40, "wbench-result.txt");
             long t0 = System.currentTimeMillis();
-            Solver.Result result = Solver.solve(World.captureLive(), 24, 40, budgetMs);
+            Solver.Result result = sts1solver.search.QuickSession.solve(World.captureLive(), budgetMs);
             long ms = System.currentTimeMillis() - t0;
             PrintWriter b = new PrintWriter(new java.io.File(dir, "bench-baseline.txt"), "UTF-8");
             try {

@@ -18,6 +18,15 @@ public final class ReplayEquivalenceTest {
         assert !ReplayEquivalence.inertPermutation(sample("Wound,Dazed"),sample("Dazed,Wound"));
         assert !ReplayEquivalence.inertPermutation(sample("Dazed,Dazed"),sample("Dazed,Dazed"));
         assert !ReplayEquivalence.inertPermutation(sample("AscendersBane,Dazed,Shiv"),sample("Shiv,Dazed,AscendersBane"));
+        int[] batches={0,1,1,2,2};
+        String heart=sample("Shiv,Dazed,Void,AscendersBane,Dazed");
+        String flipped=sample("Shiv,Void,Dazed,Dazed,AscendersBane");
+        assert ReplayEquivalence.sameBatches(heart,flipped,batches);
+        assert !ReplayEquivalence.sameBatches(heart,sample("Shiv,Dazed,AscendersBane,Void,Dazed"),batches);
+        assert !ReplayEquivalence.sameBatches(heart,sample("Dazed,Shiv,Void,AscendersBane,Dazed"),batches);
+        assert !ReplayEquivalence.sameBatches(heart,flipped.replace("52","51"),batches);
+        assert !ReplayEquivalence.sameBatches(heart,flipped.replace("Void","Daze"),batches);
+        assert !ReplayEquivalence.sameBatches(heart,flipped,new int[]{1,1});
         System.out.println("ReplayEquivalenceTest OK");
     }
 }

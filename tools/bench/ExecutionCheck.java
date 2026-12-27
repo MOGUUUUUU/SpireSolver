@@ -38,6 +38,31 @@ import sts1solver.util.SilentInstance;
  * on the synthetic room itself, with the real action manager and no installed fork.
  */
 public final class ExecutionCheck {
+    static final boolean LEGACY=Boolean.getBoolean("sts1bench.legacy");
+
+    static void numericResult(QuickSession job,String status) {
+        if(LEGACY) return;
+        try {
+            require(Boolean.TRUE.equals(QuickSession.class.getMethod("numericOnly").invoke(job)) &&
+                    status.equals(QuickSession.class.getMethod("numericStatus").invoke(job)) &&
+                    job.nodes()==0 && !"beam".equals(job.searchPath()),
+                    "Numeric search contract failed: "+job.planningSummary()+" "+job.tacticalCounters());
+        } catch(ReflectiveOperationException e) {
+            throw new AssertionError("Missing numeric solver API",e);
+        }
+    }
+
+    static void noRoute(QuickSession job,String status) {
+        numericResult(job,status);
+        Solver.Result r=job.result();
+        require(!LEGACY && (job.finished() || job.paused()) && !job.planning() &&
+                r!=null && !r.win && !r.lineFinished && !r.planVerified && r.plan.isEmpty() &&
+                job.previewPath()==null && job.verifiedWinner()==null,"Refused position exposed actions");
+        if(!"incomplete".equals(status))
+            require(job.finished() && !job.paused() && !job.resume(1000L) && status.equals(job.searchPath()),
+                    "Rejected search was resumable: "+job.planningSummary());
+    }
+
     private static void require(boolean ok, String message) {
         if (!ok) throw new AssertionError(message + " | " + Gameplay.planStateForTest());
     }
@@ -56,6 +81,10 @@ public final class ExecutionCheck {
     }
 
     static AbstractPlayer room(Synthetic.Spec spec) {
+        return room(spec,5);
+    }
+
+    static AbstractPlayer room(Synthetic.Spec spec,int expectedHand) {
         require(!World.anyInstalled() && !Driver.isInstalled(), "Leaked sandbox");
         Gameplay.reset();
         // As in BattleBench, there is no renderer to clear the previous room.
@@ -80,8 +109,9 @@ public final class ExecutionCheck {
             if (Gameplay.inCombatForTest() && Gameplay.engineSettledForTest()) break;
             AbstractDungeon.actionManager.update();
         }
-        require(p.hand.size() == 5 && Gameplay.inCombatForTest() && Gameplay.engineSettledForTest(),
-                "Room must be ready");
+        require((expectedHand==-1?p.hand.size()>=1 && p.hand.size()<=10:p.hand.size()==expectedHand)
+                && Gameplay.inCombatForTest() && Gameplay.engineSettledForTest(),
+                "Room must be ready, expected "+expectedHand+" cards, got "+p.hand.size());
         return p;
     }
 
@@ -246,18 +276,19 @@ public final class ExecutionCheck {
         require(Gameplay.pendingForTest(), "First step did not reach the native action manager");
     }
 
-    // The only attack is in the draw pile. At 1 HP, surviving the incoming
-    // hit requires solving the discard -> Reflex -> Strike sequence.
+    // Both protocols require a discard and a drawn Strike before the
+    // incoming lethal. Only the hybrid solver can trigger Reflex.
     private static void guardedDiscard() throws Exception {
-        AbstractPlayer p = room("Survivor", "Reflex", "Wound", "Wound", "Wound");
+        String card=LEGACY?"Survivor":"Dagger Throw",choice=LEGACY?"Reflex":"Wound";
+        AbstractPlayer p = room(card, choice, "Wound", "Wound", "Wound");
         p.currentHealth = 1;
-        enemy().currentHealth = 6;
+        enemy().currentHealth = LEGACY?6:15;
         require(enemy().getIntentDmg() > 8, "Expected a lethal opening attack");
-        p.drawPile.addToTop(CardLibrary.getCopy("Defend_G"));
+        if(LEGACY) p.drawPile.addToTop(CardLibrary.getCopy("Defend_G"));
         p.drawPile.addToTop(CardLibrary.getCopy("Strike_G"));
         Solver.Result solved = solve();
         Action first = solved.plan.get(0).action;
-        require("Survivor".equals(first.cardId) && first.choice.contains("Reflex")
+        require(card.equals(first.cardId) && first.choice.contains(choice)
                 && "Strike_G".equals(solved.plan.get(1).action.cardId), "Wrong discard proposal");
         playFirstStep();
         Gameplay.stopExecution();
@@ -268,7 +299,7 @@ public final class ExecutionCheck {
         require(Driver.isAwaitingSelection() && Gameplay.awaitingSettlement(), "Expected a manual discard");
         Thread.sleep(AutoPace.selectMinOpenMs() + 40L);
         Gameplay.tick();
-        require(Driver.isAwaitingSelection() && Driver.resolveSelectionLive("Reflex"),
+        require(Driver.isAwaitingSelection() && Driver.resolveSelectionLive(choice),
                 "Player could not take over the solver's discard");
         settle();
         Thread.sleep(AutoPace.delayMs() + 40L);
@@ -434,22 +465,35 @@ public final class ExecutionCheck {
     }
 
     private static void checkBudget(boolean narrow, boolean unlimited) throws Exception {
-        // Footwork is outside NativeTactics. It must hand this fight back to
-        // the normal beam without replenishing the planner's time allowance.
-        room("Strike_G", "Defend_G", "Footwork", "Neutralize", "Backflip");
+        // Noxious Fumes is deliberately outside the narrow card table.
+        // Recovery from an expired grant must enter the detached planner.
+        require(NativeTactics.kind("Noxious Fumes")==0,"Expected a general power");
+        room("Strike_G", "Defend_G", "Noxious Fumes", "Neutralize", "Backflip");
         WorldBaseline live = new WorldBaseline();
         World root = World.captureLive();
         long budget = unlimited ? sts1solver.ui.DeepBudget.UNLIMITED : 6000L;
         QuickSession job = new QuickSession(root, budget, narrow, true, 5200);
-        Field start = QuickSession.class.getDeclaredField("startedAt");
+        Field start = QuickSession.class.getDeclaredField(LEGACY?"startedAt":"spent");
         start.setAccessible(true);
         // Charge 6.5 seconds without a sleep or a dependence on JVM speed.
-        start.setLong(job, System.currentTimeMillis() - 6500L);
+        start.setLong(job, LEGACY?System.currentTimeMillis()-6500L:6500000000L);
         if (!unlimited) {
             require(!job.advance(4L) && job.paused() && job.nodes()==0 && !job.finished(),
                     "Expired budget started a new search");
             live.restored(root);
             require(job.resume(5000L) && !job.paused(), "Root could not resume after expiry");
+        }
+        if(!LEGACY) {
+            for(int i=0;i<1250 && !job.finished() && !job.paused();i++) job.advance(4L);
+            numericResult(job,"verified");
+            require("vanilla".equals(job.searchPath()) && job.verifiedWinner()!=null &&
+                    job.result().hpLoss==0 && job.result().potionsUsed==0 && job.finished() &&
+                    job.elapsedMs()>=6500L && job.budgetMs()==budget+(unlimited?0:5000L) &&
+                    job.resumeCount()==(unlimited?0:1) && job.workNodes()>0 &&
+                    job.tacticalCounters().contains("attempts=1 ") &&
+                    job.tacticalCounters().contains("rejected=0 "),"Numeric resumption failed");
+            live.restored(root);
+            return;
         }
         Field child = QuickSession.class.getDeclaredField(narrow ? "session" : "portfolio");
         child.setAccessible(true);
@@ -476,10 +520,35 @@ public final class ExecutionCheck {
 
     private static NativeTactics preparedCandidates(World root) throws Exception {
         NativeTactics t = new NativeTactics();
+        if(!LEGACY) {
+            root.install();
+            try { require(t.inspectInstalled(),"Numeric rejection fixture unsupported"); }
+            finally { root.uninstall(); }
+            java.lang.reflect.Method plan=NativeTactics.class.getDeclaredMethod("plan",long.class,long.class);
+            plan.setAccessible(true);
+            require((Boolean)plan.invoke(t,Long.MAX_VALUE,Long.MAX_VALUE),"Numeric rejection fixture did not finish");
+            Field ready=NativeTactics.class.getDeclaredField("ready");
+            ready.setAccessible(true);
+            ready.setBoolean(t,true);
+            return t;
+        }
         java.lang.reflect.Method forecast = NativeTactics.class.getDeclaredMethod("forecast", World.class, long.class);
         forecast.setAccessible(true);
         forecast.invoke(t, root, Long.MAX_VALUE);
         return t;
+    }
+
+    /** A real candidate is corrupted after planning. Refusal must be
+     * terminal even if another winning route was retained by the search. */
+    private static void rejectCandidate(World root,NativeTactics tactics) throws Exception {
+        QuickSession job=new QuickSession(root,5000L,false,true,20,true);
+        Field field=QuickSession.class.getDeclaredField("tactics");
+        field.setAccessible(true);
+        field.set(job,tactics);
+        require(job.advance(1000L),"Rejected plan should stop immediately");
+        noRoute(job,"mismatch");
+        require(job.advance(1000L) && !tactics.pending && tactics.attempts==1 && tactics.rejected==1,
+                "Rejected plan was retried: "+job.tacticalCounters());
     }
 
     /** The caller has just checked an opening where retargeting shaved one
@@ -491,6 +560,14 @@ public final class ExecutionCheck {
         for (int faults=1; faults<=2; faults++) {
             NativeTactics t=preparedCandidates(root);
             sts1solver.fast.TurnPlanner.Route lead=(sts1solver.fast.TurnPlanner.Route)accessField(t,"route");
+            if(!LEGACY) {
+                require(lead!=null && lead.moves!=null && lead.moves.length>1,"Missing numeric turn plan");
+                lead.moves[lead.moves.length-1]=sts1solver.fast.TurnPlanner.END;
+                rejectCandidate(root,t);
+                live.restored(root);
+                Log.info("Turn mismatch attempts="+t.attempts+" rejected="+t.rejected);
+                return;
+            }
             sts1solver.fast.TurnPlanner.Job search=(sts1solver.fast.TurnPlanner.Job)accessField(t,"turnSearch");
             sts1solver.fast.TurnPlanner.Route older=search.previousWin();
             require(lead!=null && older!=null && !older.settled && lead.round<older.round
@@ -540,6 +617,14 @@ public final class ExecutionCheck {
         for (int faults = 0; faults <= 2; faults++) {
             NativeTactics t = preparedCandidates(root);
             Proposal first = (Proposal) accessField(t, "phasePlan");
+            if(!LEGACY) {
+                require(first!=null && first.win && first.moves.length>1,"Missing numeric phase plan");
+                first.checkpoints[first.moves.length-1]=first.checkpoints[0];
+                rejectCandidate(root,t);
+                live.restored(root);
+                Log.info("EXECUTION PASS phase-mismatch");
+                return;
+            }
             Object backups = accessField(t, "phaseBackups");
             require(first != null && first.win && backups != null, "Missing real boss candidates");
             java.util.Deque<?> wins = (java.util.Deque<?>) accessField(backups, "wins");
@@ -639,13 +724,38 @@ public final class ExecutionCheck {
         Gameplay.reset();
     }
 
-    public static void run() throws Exception {
+    private static void checkHarness() throws Exception {
+        boolean numeric;
+        try {
+            QuickSession.class.getMethod("numericOnly");
+            numeric=true;
+        } catch(NoSuchMethodException absent) { numeric=false; }
+        require(LEGACY!=numeric,"Wrong solver binary for the requested verification protocol");
         // The directive fixture belongs only to the new private BenchBoot home.
         File config = new File(SolverMod.dir()).getCanonicalFile();
         if (!SilentInstance.isArmed() || !new File("run.json").isFile()
                 || !new File("home/sts1-battle-solver").getCanonicalFile().equals(config)
                 || new File(config, "settings.txt").exists())
             throw new IllegalStateException("Execution checks require a fresh isolated harness directory");
+    }
+
+    public static void runKernels() throws Exception {
+        checkHarness();
+        // The full suite loads the pad bindings in DiscardOrderCheck.
+        // Standalone room.update() uses the same native input handlers.
+        com.megacrit.cardcrawl.helpers.controller.CInputActionSet.load();
+        kernels();
+    }
+
+    private static void kernels() throws Exception {
+        KernelCheck.run();
+        SlimeScheduleCheck.run();
+        PhaseKernelCheck.run();
+        require(!World.anyInstalled() && !Driver.isInstalled(), "Final sandbox leak");
+    }
+
+    public static void run() throws Exception {
+        checkHarness();
         finalAnswerOwnership();
         discard("discard-auto", false, false);
         discard("discard-stop-queued", true, false);
@@ -674,7 +784,7 @@ public final class ExecutionCheck {
         Log.info("EXECUTION PASS shared-budget");
         phaseRetry();
         NativeOptimalityCheck.run();
-        ForecastCheck.run();
+        if(LEGACY) ForecastCheck.run();
         InventoryCheck.run();
         LiveProfileCheck.run();
         Log.info("EXECUTION PASS live-profile");
@@ -682,7 +792,7 @@ public final class ExecutionCheck {
         Log.info("EXECUTION PASS optional-belt");
         NativeRegressionCheck.run();
         DiscardOrderCheck.run();
-        require(!World.anyInstalled() && !Driver.isInstalled(), "Final sandbox leak");
-        Log.info("EXECUTION DONE cases=20");
+        kernels();
+        Log.info("EXECUTION DONE cases="+(LEGACY?20:19));
     }
 }

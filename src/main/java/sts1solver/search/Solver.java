@@ -691,7 +691,18 @@ public final class Solver {
         }
     }
 
-    public static Result solve(World world, int n, int n2, long l) {
+    /** Public solving never dispatches a game-backed beam. The legacy
+     * width and layer arguments remain for source compatibility. */
+    public static Result solve(World world, int width, int layers, long ms) {
+        return QuickSession.solve(world,ms);
+    }
+
+    public static Result solvePortfolio(World world, long ms) {
+        return QuickSession.solve(world,ms);
+    }
+
+    /** Explicit offline oracle for differential tests only. */
+    public static Result solveMirrorForProbe(World world, int n, int n2, long l) {
         Solver.resetGuards();
         Solver.logLimits();
         // B219 (user m00005): a search that starts on the second of the two A20 act-3 bosses takes
@@ -710,7 +721,7 @@ public final class Solver {
     /*
      * WARNING - Removed try catching itself - possible behaviour change.
      */
-    public static Result solvePortfolio(World world, long l) {
+    public static Result solveMirrorPortfolioForProbe(World world, long l) {
         // B59: a parked-candidate ceiling belongs to ONE search. Without this reset the static clock
         // survived the previous search and the next one gave up on its parked work in the first layer.
         Solver.resetGuards();
@@ -2416,6 +2427,20 @@ public final class Solver {
     /** A proposal is bound only after the preceding move has settled. A null
      * binding rejects it cleanly without executing a substitute action. */
     static List<Step> replay(World world,List<Action> list,java.util.function.IntFunction<Action> binder) {
+        return replay(world,list,binder,null);
+    }
+
+    /** Resolve a fixed sequence of numeric positions on screens that exist
+     * only after application (for example, a newly generated reward).
+     * No search, substitution or alternate route is allowed here. */
+    interface LockedChoices extends java.util.function.IntFunction<Action> {
+        Action answer(int index,Action issued);
+    }
+
+    /** Check terminal effects before uninstalling the disposable replay
+     * world. A rejected last step leaves an incomplete, unusable route. */
+    static List<Step> replay(World world,List<Action> list,java.util.function.IntFunction<Action> binder,
+                             java.util.function.BooleanSupplier afterLast) {
         ArrayList<Step> arrayList = new ArrayList<Step>(list.size());
         // Read both sides afresh. A turn transition, a picker or a mod can
         // change the list. Only the buffers, never their contents, are reused.
@@ -2477,7 +2502,11 @@ public final class Solver {
                     // resolveSelectionHeuristically(), which answered with a different card and
                     // shifted every later hand position -- the printed plan and the verified plan
                     // were then two different games.
-                    Solver.answerForReplay(action);
+                    if(binder instanceof LockedChoices) {
+                        action=((LockedChoices)binder).answer(i,action);
+                        if(action==null) break;
+                        list.set(i,action);
+                    } else Solver.answerForReplay(action);
                     Solver.readPlayedNames(after);
                     Solver.recordAutoPlays(action, before, after);
                     action.turnAfter = Solver.turnAfterOf(turnBefore);
@@ -2486,6 +2515,7 @@ public final class Solver {
                     // disposable fork is discarded. Digest and RNG read the
                     // installed game, so it needs no future installation image.
                     if(binder==null) world2.readBack();
+                    if(afterLast!=null && i+1==list.size() && !afterLast.getAsBoolean()) break;
                     Step replayStep = new Step(action, Digest.ofCurrent(),
                             sts1solver.mirror.RngStamp.of(),
                             sts1solver.mirror.PlayTrace.describe(traceMark),
@@ -2520,6 +2550,7 @@ public final class Solver {
                 REPLAY_FAILURE.set(String.valueOf(throwable));
             }
             Log.warn("plan replay failed at step " + arrayList.size() + ": " + throwable);
+            if(Boolean.getBoolean("sts1bench.audit")) throwable.printStackTrace();
         }
         finally {
             Driver.end();
@@ -2739,12 +2770,9 @@ public final class Solver {
      * (not-offered / not-settled) so the log can be read without guessing which one happened.
      */
     public static void answerForReplay(Action a) {
-        if (a.isSelection()) {
-            // B162: the answer IS the action. Legal.apply() already filled the picker and closed it,
-            // so asking here again would pump a screen that is no longer open -- and refuse a line
-            // that just replayed correctly.
-            return;
-        }
+        // Legal.apply has answered the opening picker itself. A second
+        // screen triggered by that choice still belongs to this step.
+        if (a.isSelection() && (a.choice == null || a.choice.indexOf('|') < 0)) return;
         // A split with trailing empties has multiple entries exactly when
         // there is a separator. Most actions have no picker at all.
         if (a.choice == null || a.choice.indexOf('|') < 0) {
@@ -2790,7 +2818,7 @@ public final class Solver {
                             Solver.firstScreen(a.screenOffered),
                             Driver.stateRunOf(Driver.selectionCandidates()),
                             Solver.firstScreen(a.screenOffered)),
-                    a.choice, a.choiceDisplay, a.choiceUuids, a.choicePrints, a,
+                    a.choice, a.choiceDisplay, a.choiceUuids, a.choicePrints, a, 0,
                     Boolean.TRUE.equals(a.replayLive));
             Solver.checkChainFinished(a, 1);
             return;
@@ -2803,7 +2831,7 @@ public final class Solver {
         String[] uuids = Solver.segments(a.choiceUuids);
         String[] prints = Solver.segments(a.choicePrints);
         String[] kinds = Solver.segments(a.screenKinds);
-        for (int i = 0; i < choices.length; i++) {
+        for (int i = a.isSelection() ? 1 : 0; i < choices.length; i++) {
             if (!Driver.pumpUntilSelection(24)) {
                 // B140 (user m09491): the chain the plan recorded ends before the plan's answers
                 // do. Stopping here would hand a mid-chain state to the caller as if it were the
@@ -2821,7 +2849,7 @@ public final class Solver {
                             Solver.at(Solver.segments(a.screenOffered), i),
                             Driver.stateRunOf(Driver.selectionCandidates()),
                             Solver.at(Solver.segments(a.screenOffered), i)),
-                    choices[i], Solver.at(displays, i), Solver.at(uuids, i), Solver.at(prints, i), a,
+                    choices[i], Solver.at(displays, i), Solver.at(uuids, i), Solver.at(prints, i), a, i,
                     Boolean.TRUE.equals(a.replayLive));
         }
         Solver.checkChainFinished(a, choices.length);
@@ -2868,7 +2896,7 @@ public final class Solver {
 
     /** Answers exactly one screen with one recorded answer, retrying once after a settle. */
     private static void answerOneScreen(String resolved, String recorded, String display, String uuids,
-                                        String prints, Action a, boolean live) {
+                                        String prints, Action a, int screen, boolean live) {
         // B204 (user m01614): "resolved" is the recorded answer re-expressed for the screen that is
         // open (positions resolved); null means the two enumerations do not line up.
         String fail = resolved == null
@@ -2884,6 +2912,13 @@ public final class Solver {
         if (resolved == null) {
             Driver.refuseNow("not-offered", fail.substring("not-offered: ".length()));
             throw new ReplayException("not-offered", "the line cannot be replayed: " + fail);
+        }
+        String moved=at(segments(a.moved),screen);
+        if (!moved.isEmpty()) {
+            if (!Driver.resolveSelectionByNames(resolved,display,uuids,prints,moved,
+                    at(segments(a.movedUuids),screen),at(segments(a.movedPrints),screen)))
+                throw new ReplayException("not-offered","Hand order: "+Driver.lastSelectionFailure());
+            return;
         }
         if (Driver.resolveSelectionByNames(resolved, display, uuids, prints)) {
             return;
@@ -2911,7 +2946,7 @@ public final class Solver {
     }
 
     /** The first '|' separated entry of a plan chain ("" -> ""). */
-    private static String firstScreen(String joined) {
+    static String firstScreen(String joined) {
         if (joined == null) return "";
         int at = joined.indexOf('|');
         return at < 0 ? joined : joined.substring(0, at);
@@ -4475,6 +4510,9 @@ public final class Solver {
     public static final class Step {
         public final Action action;
         public final String digest;
+        // Optional per-slot end-turn numbers for inert exhaust batches.
+        // Filled only on a verified line whose future never reads them.
+        int[] fadedBatches;
         /**
          * B147 (user m12327): where the game's random streams stood when this step finished, as the
          * sandbox measured them ({@link sts1solver.mirror.RngStamp#of()}). "" for a step built by

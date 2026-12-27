@@ -1,18 +1,18 @@
 package sts1solver.fast;
 
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 
 import static sts1solver.fast.TurnPlanner.*;
 
 /**
  * A phase is an enemy action schedule. HP and hand variations share the schedule
- * up to the next kill or split. Only the native adapter can supply successors.
+ * up to the next kill or split. SlimeTurns or a native adapter supplies successors.
  * This planner accepts a small, explicit set of attack/defence cards.
  */
-public final class PhasePlanner {
+public final class PhasePlanner extends PhaseKernel {
     public static final int BOSS=1, SPIKE=2, ACID=3, SMALL_SPIKE=4, SMALL_ACID=5;
     public static final int SURVIVE=0, KILL=1, SPLIT=2;
-    private static final int MAX_ROUND=32;
     private static final int MAX_STEPS=12;
     public interface Forecast {
         Wave after(Wave wave,int changes);
@@ -23,10 +23,22 @@ public final class PhasePlanner {
                 weak=new int[4], frail=new int[4], status=new int[4];
         public boolean boss() { return kind[0]==BOSS; }
         private Wave[] following;
+        // Keep native templates collectible and share one weak identity
+        // across the schedule, including cycles and the cached first split.
+        private WeakReference<Forecast> followingSource;
+        private void bindSource(Forecast source,WeakReference<Forecast> inherited) {
+            if(followingSource==null || followingSource.get()!=source) {
+                following=null;
+                followingSource=inherited!=null?inherited:new WeakReference<>(source);
+            }
+        }
         final Wave next(int changes,Forecast source) {
+            if(source==null) return following==null || changes>=following.length?null:following[changes];
+            bindSource(source,null);
             if(following==null) following=new Wave[1<<(n*2)];
             Wave next=following[changes];
             if(next==null) following[changes]=next=source.after(this,changes);
+            if(next!=null && next.followingSource!=followingSource) next.bindSource(source,followingSource);
             return next;
         }
     }
@@ -37,14 +49,14 @@ public final class PhasePlanner {
         int maxHp,frail,playerWeak;
         boolean tookSlam;
         @Override public int enemy(int index) { return get(hp,index); }
+        public int maximum(int index) { return get(maxHp,index); }
+        public int attackBase(int index) { return splitting(index)?0:wave.hit[index]; }
         @Override public int armor(int index) { return 0; }
         @Override public int enemyVulnerable(int index) { return get(vulnerable,index); }
-        // Only the original boss can be weakened in the supported card
-        // set. The two new monsters do not inherit that power.
-        @Override public int enemyWeak(int index) { return index==0 && wave.boss()?weak:0; }
-        private int incoming(int index) {
+        @Override public int enemyWeak(int index) { return get(weak,index); }
+        int incoming(int index) {
             int raw=wave.hit[index];
-            return weak>0 && enemyWeak(index)>0?raw*3/4:raw;
+            return enemyWeak(index)>0?raw*3/4:raw;
         }
         public int count() { return wave.n; }
         public int kind(int index) { return wave.kind[index]; }
@@ -69,13 +81,10 @@ public final class PhasePlanner {
     }
 
     static int get(int packed,int i) { return packed>>>(i*8)&255; }
-    private static int put(int packed,int i,int v) { return (packed&~(255<<(8*i))) | (v<<(8*i)); }
+    static int put(int packed,int i,int v) { return (packed&~(255<<(8*i))) | (v<<(8*i)); }
     private final int hpWeight;
     private final boolean setup;
-    private final Input in;
     private final int minHandCost;
-    private final Forecast source;
-    private final Deck deck;
     private final Deal[] previews;
     private final Position[] branch=new Position[MAX_STEPS+1];
     private final int[] moves=new int[MAX_STEPS+1];
@@ -85,7 +94,6 @@ public final class PhasePlanner {
     private int size,cursor;
     private boolean done;
     private final int limit;
-    private final Position root;
     private Position origin;
     private Position[] next;
     private int count;
@@ -94,16 +102,16 @@ public final class PhasePlanner {
     private int leastRemaining=Integer.MAX_VALUE;
 
     public PhasePlanner(Input input,Forecast source,Wave start,int maxHp,long budgetNanos,int limit,int hpWeight,boolean setup) {
+        super(input,source,start,maxHp);
+        // Expansion uses the unchecked play path after this one-time gate.
+        // Direct callers need the same card whitelist as native imports.
+        for(Card c:input.cards) if(c!=null && !supports(c.kind))
+            throw new IllegalArgumentException("Unsupported split card kind "+c.kind);
         this.setup=setup;
         this.hpWeight=hpWeight;
         minHandCost=minimumHandCost(input);
-        this.in=input; this.source=source; this.remainingNanos=Math.max(0L,budgetNanos); this.limit=limit;
-        deck=new Deck(input);
+        this.remainingNanos=Math.max(0L,budgetNanos); this.limit=limit;
         previews=new Deal[MAX_PILE+1];
-        root=new Position();
-        root.copy(deck.root());
-        root.wave=start; root.maxHp=maxHp;
-        root.playerWeak=in.frames[0].weak; root.frail=in.frames[0].frail;
         for(int i=0;i<branch.length;i++) branch[i]=new Position();
     }
 
@@ -122,19 +130,20 @@ public final class PhasePlanner {
     }
 
     private PhasePlanner(PhasePlanner previous,long budgetNanos,int limit,int hpWeight,boolean setup) {
+        super(previous);
         this.setup=setup;
         this.hpWeight=hpWeight;
         this.remainingNanos=Math.max(0L,budgetNanos);
         this.limit=limit;
         minHandCost=previous.minHandCost;
-        in=previous.in; source=previous.source; root=previous.root;
-        deck=previous.deck; previews=previous.previews; packedDeals=previous.packedDeals;
+        previews=previous.previews; packedDeals=previous.packedDeals;
         for(int i=0;i<branch.length;i++) branch[i]=new Position();
     }
 
     private Position[] guide;
     private int similarLimit=4;
-    private boolean focusAcid,earlySplit,shuffleAttacks;
+    private boolean focusAcid,splitSetup,earlySplit,shuffleAttacks;
+    private boolean concentrate;
 
     /** A quiet first split leaves a turn to concentrate damage on the
      * enemy that applies Weak. Only used to enable an extra basic-deck
@@ -153,6 +162,15 @@ public final class PhasePlanner {
     public void focusAcid() {
         if(current!=null) throw new IllegalStateException("already started");
         focusAcid=true;
+    }
+
+    /** Keep alternatives before and after the split for an attacking
+     * Acid with a quiet Spike, or two turns of debuffs from both slimes.
+     * Never replace an earlier victory. */
+    public void prepareSplit() {
+        focusAcid();
+        splitSetup=true;
+        similarLimit=24;
     }
 
     /** Secondary search for basic decks. Preserve alternative shuffles
@@ -209,6 +227,38 @@ public final class PhasePlanner {
         similarLimit=1;
     }
 
+    /** Reuse a complete turn boundary from this fight. The parent links
+     * already hold the legal prefix, including its original discard order.
+     * A loss that never reached a split has no reusable suffix. */
+    void revisitSplit(Proposal prior) {
+        if(current!=null) throw new IllegalStateException("already started");
+        if(prior==null || prior.checkpoints==null || !root.wave.boss()) return;
+        for(Position p:prior.checkpoints) {
+            if(p==null || p.wave.boss()) continue;
+            Position start=(Position)p.parent;
+            if(start==null || start==root || !start.wave.boss()) return;
+            State ancestor=start;
+            while(ancestor.parent!=null) ancestor=ancestor.parent;
+            if(ancestor!=root) return;
+            current=new Position[]{start};
+            size=1;
+            return;
+        }
+    }
+
+    /** Independent of the first-answer rankings. Vary discard ordering
+     * while retaining more than one attack distribution per board. */
+    void varyAttacks(int perBoard) {
+        if(current!=null) throw new IllegalStateException("already started");
+        shuffleAttacks=true;
+        similarLimit=perBoard;
+    }
+
+    void concentrate() {
+        if(current!=null) throw new IllegalStateException("already started");
+        concentrate=true;
+    }
+
     /** Keep only routes that can beat an existing win. The originating
      * pass retains the incumbent even if this pass has no proposal. */
     public void improve(Proposal prior) {
@@ -251,7 +301,7 @@ public final class PhasePlanner {
             if(cursor==0) {
                 // Reserve more distinct shuffles while setting up the split.
                 // Once the leading line has split, focus this extra pass.
-                int widthHere=focusAcid && !current[0].wave.boss()?Math.min(width,24):width;
+                int widthHere=focusAcid && !splitSetup && !current[0].wave.boss()?Math.min(width,24):width;
                 next=new Position[widthHere];
                 Arrays.fill(groups,null);
                 Arrays.fill(fullGroups,null);
@@ -302,6 +352,9 @@ public final class PhasePlanner {
         return sum;
     }
     private void record(Position s,int depth,boolean win) {
+        // A lethal enemy turn completes without dealing another hand.
+        // Victories already counted the last attack or potion.
+        if(!win) in.kernelSteps++;
         if(in.forced && s.used==0) return;
         int enemies=remaining(s);
         if(win) {
@@ -345,7 +398,7 @@ public final class PhasePlanner {
     // already have lost a draw. Inflame has no effect on a plain Defend.
     private static boolean commute(Card prior,Card card,int afterPrior) {
         if(prior.kind==SLIMED) return afterPrior+draws(card)<=10;
-        if(card.kind==SLIMED) return afterPrior<10 || draws(prior)==0;
+        if(card.kind==SLIMED) return prior.kind!=ENERGY && (afterPrior<10 || draws(prior)==0);
         return prior.kind==INFLAME && card.kind==DEFEND ||
                 prior.kind==DEFEND && card.kind==INFLAME;
     }
@@ -382,9 +435,10 @@ public final class PhasePlanner {
     // hits. Neither attack can modify Vulnerable. Splits happen after play.
     private int firstTarget(Card c,int prior,int depth) {
         if(!c.aimed) return -1;
-        if(prior!=0 && c.hit>0 && c.kind!=BASH) {
+        if(prior!=0 && c.hit>0 && c.kind!=BASH && c.kind!=UPPERCUT && c.kind!=NEUTRALIZE) {
             Card last=in.cards[prior];
-            if(last.aimed && last.kind!=BASH && last.hit==c.hit)
+            if(last.aimed && last.kind!=BASH && last.kind!=UPPERCUT && last.kind!=NEUTRALIZE
+                    && last.hit==c.hit && last.strikes()==c.strikes())
                 return Math.max(0,target(moves[depth-1]));
         }
         return 0;
@@ -417,9 +471,10 @@ public final class PhasePlanner {
         steady.maxHp=origin.maxHp&activeBytes;
         steady.tookSlam=origin.tookSlam || w.boss() && noChangeHit>0;
         steady.used=origin.used; steady.strength=origin.strength;
+        steady.random=origin.random;
         steady.frail=noChangeFrail; steady.playerWeak=noChangeWeak;
-        steadyHand=guide==null && !focusAcid && !earlySplit && origin.n+origin.discard+noChangeStatus<=16
-                && in.handSize<=10;
+        steadyHand=guide==null && !focusAcid && !earlySplit && !shuffleAttacks && origin.n+origin.discard+noChangeStatus<=16
+                && in.handSize<=10 && deck.canRedeal(origin,noChangeStatus);
         hasEthereal=false;
         for(long h=origin.hand;h!=0;h>>>=4) if(in.cards[(int)h&15].kind==ETHEREAL) {
             hasEthereal=true; break;
@@ -465,14 +520,17 @@ public final class PhasePlanner {
                 boolean exhaust=c.kind==SLIMED;
                 long packed=exhaust?pile:pile|((long)id<<(4*discard));
                 int nextDiscard=exhaust?discard:discard+1;
-                int guard=block+shield(origin,c);
+                int guard=Math.min(999,block+shield(origin,c));
                 int damage=Math.max(0,c.hit+origin.strength);
                 int first=firstTarget(c,prior,depth),last=c.aimed?origin.wave.n:0;
                 for(int j=first;j<last;j++) {
                     if(j>=0 && get(hp,j)==0) continue;
                     moves[depth]=code(k,id,j,-1,0);
                     int health=j<0?hp:afterAttack(hp,vulnerable,origin.playerWeak,j,damage);
-                    int debuff=c.kind==BASH?vulnerable+(c.magic<<(8*j)):vulnerable;
+                    boolean apply=c.kind==BASH && get(health,j)>0;
+                    if(apply && c.magic>255-get(vulnerable,j)) { result.truncated=true; continue; }
+                    int debuff=apply?vulnerable+(c.magic<<(8*j)):vulnerable;
+                    in.kernelSteps++;
                     expandHand(rest,packed,nextDiscard,health,debuff,energy-c.cost,guard,depth+1);
                 }
             }
@@ -504,7 +562,7 @@ public final class PhasePlanner {
         if(s.wave==null) {
             s.wave=origin.wave.next(0,source);
             if(s.wave.n!=origin.wave.n) throw new IllegalStateException("unexpected spawn count");
-            s.weak=s.wave.boss()?Math.max(0,origin.weak-1):0;
+            s.weak=tickStatuses(origin.weak&activeBytes);
         }
         s.loss=loss; s.hp=hp&activeBytes; s.vulnerable=tickStatuses(vuln&activeBytes);
         boolean fixed=origin.draw>=in.handSize;
@@ -528,7 +586,7 @@ public final class PhasePlanner {
         if(stop || !better(s.loss,s.used,s.round)) return;
         if(s.hp==0) { record(s,depth,true); return; }
         if(!admit()) return;
-        if(depth>=MAX_STEPS || s.discard+Math.max(2,s.n)>MAX_PILE) {
+        if(depth>=MAX_STEPS) {
             result.truncated=true; return;
         }
         Position child=branch[depth];
@@ -553,59 +611,21 @@ public final class PhasePlanner {
                 if(j>=0 && s.enemy(j)==0) continue;
                 moves[depth]=code(k,id,j,-1,0);
                 if(!applied) {
-                    if(!play(s,child,moves[depth])) { result.truncated=true; break; }
+                    if(!play(s,child,moves[depth])) { result.truncated=true; continue; }
                     applied=true;
                 } else {
                     // Target choice does not affect card movement, even when
                     // the card draws or adds a copy to the discard pile.
                     child.hp=s.hp;
                     child.vulnerable=s.vulnerable;
-                    if(c.hit>0) attack(child,j,Math.max(0,c.hit+s.strength));
-                    if(c.kind==BASH) child.vulnerable+=c.magic<<(8*j);
+                    child.weak=s.weak;
+                    if(!aimed(s,child,c,j)) { result.truncated=true; continue; }
+                    in.kernelSteps++;
                 }
                 expand(child,depth+1);
             }
         }
         if(!stop) finish(s,child,depth,false);
-    }
-    private static int afterAttack(int hp,int vulnerable,int weak,int i,int damage) {
-        int hit=damage*(weak>0?3:4)*(get(vulnerable,i)>0?3:2)/8;
-        return put(hp,i,Math.max(0,get(hp,i)-hit));
-    }
-    private static void attack(Position p,int i,int damage) {
-        p.hp=afterAttack(p.hp,p.vulnerable,p.playerWeak,i,damage);
-    }
-    private int shield(Position p,Card c) {
-        return c.block>0?Math.max(0,c.block+in.dexterity)*(p.frail>0?3:4)/4:0;
-    }
-    private boolean play(Position from,Position p,int move) {
-        p.copyFrom(from);
-        int i=target(move);
-        if(index(move)==FIRE) {
-            p.used=1;
-            p.hp=put(p.hp,i,Math.max(0,p.enemy(i)-in.fire));
-            return true;
-        }
-        int id=p.take(index(move));
-        Card c=in.cards[id];
-        p.energy-=c.cost;
-        if(c.hit>0) {
-            int damage=Math.max(0,c.hit+p.strength);
-            if(i>=0) attack(p,i,damage);
-            else for(int j=0;j<p.wave.n;j++) attack(p,j,damage);
-        }
-        p.block+=shield(p,c);
-        switch(c.kind) {
-            case BASH: p.vulnerable+=c.magic<<(8*i); break;
-            case POMMEL: if(!deck.draw(p,c.magic)) return false; break;
-            case SHRUG: if(!deck.draw(p,1)) return false; break;
-            case ANGER: p.drop(id); break;
-            case SLIMED: return true;
-            case INFLAME: p.strength+=c.magic; return true;
-            default: break;
-        }
-        p.drop(id);
-        return true;
     }
     private void finish(Position from,Position s,int depth,boolean packed) {
         Wave wave=from.wave;
@@ -613,38 +633,20 @@ public final class PhasePlanner {
         // splitting now would send two almost-full large slimes onto the field.
         if(setup && wave.boss() && !from.tookSlam && from.splitting(0)
                 && 3*from.enemy(0)>get(from.maxHp,0)) return;
-        int incoming=0,changes=0,slots=0,health=0,max=0,vuln=0,status=0;
-        int weak=Math.max(0,from.playerWeak-1),frail=Math.max(0,from.frail-1);
         if(packed && allSurvive(from.hp)) {
-            incoming=noChangeHit; status=noChangeStatus;
-            weak=noChangeWeak; frail=noChangeFrail;
-            slots=wave.n; health=from.hp&activeBytes; max=from.maxHp&activeBytes;
-            vuln=tickStatuses(from.vulnerable&activeBytes);
-        } else for(int i=0;i<wave.n;i++) {
-            int hp=from.enemy(i);
-            if(hp<=0) {
-                changes|=KILL<<(i*2);
-            } else if(from.splitting(i)) {
-                changes|=SPLIT<<(i*2);
-                if(slots>2) return;
-                health=put(put(health,slots,hp),slots+1,hp);
-                max=put(put(max,slots,hp),slots+1,hp);
-                slots+=2;
-            } else {
-                incoming+=from.incoming(i);
-                status+=wave.status[i];
-                weak+=wave.weak[i]; frail+=wave.frail[i];
-                health=put(health,slots,hp);
-                max=put(max,slots,get(from.maxHp,i));
-                vuln=put(vuln,slots,Math.max(0,get(from.vulnerable,i)-1));
-                slots++;
-            }
-        }
+            turn.incoming=noChangeHit; turn.status=noChangeStatus;
+            turn.weak=noChangeWeak; turn.frail=noChangeFrail;
+            turn.changes=0; turn.slots=wave.n;
+            turn.health=from.hp&activeBytes; turn.max=from.maxHp&activeBytes;
+            turn.vuln=tickStatuses(from.vulnerable&activeBytes);
+            turn.enemyWeak=tickStatuses(from.weak&activeBytes);
+        } else if(!turn.resolve(from)) return;
+        int incoming=turn.incoming,status=turn.status;
         moves[depth]=END;
         int loss=from.loss+Math.max(0,incoming-from.block);
         if(loss>=in.hp) { record(from,depth+1,false); return; }
         if(!better(loss,from.used,from.round+1)) return;
-        if(from.round+1>=MAX_ROUND || from.discard+from.n+status>MAX_PILE || slots==0) {
+        if(from.round+1>=MAX_ROUND || turn.slots==0 || !deck.canRedeal(from,status)) {
             result.truncated=true; return;
         }
         // The supplemental search spends its remaining budget on reaching
@@ -653,19 +655,13 @@ public final class PhasePlanner {
         if(guide!=null) {
             Position ref=guide[from.round+1];
             boolean keepBoss=ref!=null && ref.wave.boss();
-            if(keepBoss!=(wave.boss() && changes==0)) return;
-            if(keepBoss && (loss>ref.loss || health>ref.enemy(0) ||
-                    vuln<ref.vulnerable || from.strength<ref.strength)) return;
+            if(keepBoss!=(wave.boss() && turn.changes==0)) return;
+            if(keepBoss && (loss>ref.loss || turn.health>ref.enemy(0) ||
+                    turn.vuln<ref.vulnerable || from.strength<ref.strength)) return;
         }
         // The scratch child may still hold a sibling's piles. Score only the
         // new board. Materialize the next hand once it enters the beam.
-        s.tookSlam=from.tookSlam || wave.boss() && incoming>0;
-        s.loss=loss; s.used=from.used; s.strength=from.strength;
-        s.hp=health; s.maxHp=max; s.vulnerable=vuln;
-        s.frail=frail; s.playerWeak=weak;
-        s.wave=wave.next(changes,source);
-        s.weak=s.wave.boss()?Math.max(0,from.weak-1):0;
-        if(s.wave.n!=slots) throw new IllegalStateException("unexpected spawn count");
+        beginWave(from,s,loss);
         int score;
         Deal deal;
         if(packed && from.draw>=in.handSize && from.discard+from.n+status<=16) {
@@ -687,7 +683,8 @@ public final class PhasePlanner {
             if(deal==null) { result.truncated=true; return; }
             score=evaluate(s,deal);
         }
-        if(focusAcid) {
+        if(splitSetup) score=BasicSplit.score(in,s,deal,concentrate);
+        else if(focusAcid) {
             if(s.wave.boss()) {
                 // Set up Vulnerable for the split and block the first slam.
                 if(s.enemyVulnerable(0)>0) score-=100;
@@ -745,11 +742,12 @@ public final class PhasePlanner {
         Deal deal=packedDeals[slot];
         if(deal==null) packedDeals[slot]=deal=new Deal();
         else {
-            State key=deal.before;
+            Deal.Key key=deal.before;
             if(key.x0==temp.x0 && key.d0==from.d0 && key.shuffle==from.shuffle
                     && key.discard==temp.discard && key.draw==from.draw) return deal;
         }
-        State key=deal.before,d=deal.after;
+        Deal.Key key=deal.before;
+        State d=deal.after;
         d.x0=key.x0=temp.x0; d.discard=key.discard=temp.discard;
         d.d0=key.d0=from.d0; d.draw=key.draw=from.draw;
         d.shuffle=key.shuffle=from.shuffle;
@@ -779,13 +777,14 @@ public final class PhasePlanner {
             Card c=in.cards[(int)hand&15];
             if(c.kind==POMMEL || c.kind==SHRUG) deal.draws++;
             deal.shield+=c.block;
-            deal.attack+=c.hit;
+            deal.attack+=c.hit*c.strikes();
             if(c.kind==SLIMED) deal.residual++;
         }
         return deal;
     }
 
     private int evaluate(Position s,Deal deal) {
+        if(splitSetup) return 0; // Needs the complete discard pile in finish().
         int health=0,threat=0,canDisable=0;
         int protection=deal.shield,burst=deal.attack,draws=deal.draws,residual=deal.residual;
         burst=Math.min(20,burst)*(s.playerWeak>0?3:4)/4;
@@ -863,9 +862,13 @@ public final class PhasePlanner {
     private static boolean sameBoard(Position e,Position s) {
         return e.hp==s.hp && e.wave==s.wave && e.loss==s.loss && e.vulnerable==s.vulnerable &&
                 e.maxHp==s.maxHp && e.weak==s.weak && e.strength==s.strength && e.used==s.used &&
-                e.tookSlam==s.tookSlam && e.playerWeak==s.playerWeak && e.frail==s.frail;
+                e.tookSlam==s.tookSlam && e.playerWeak==s.playerWeak && e.frail==s.frail &&
+                e.random==s.random;
     }
     private void keep(Position from,Position s,int depth,Deal deal,int score) {
+        // Both expansion paths have resolved the enemy turn and next deal.
+        // A rank preview discarded before the deal is not a completed END.
+        in.kernelSteps++;
         if(guide!=null || shuffleAttacks) {
             // Prefer cheap hits and area damage after a split. Vary the
             // tie order by discard order without advancing any game RNG.
@@ -911,10 +914,11 @@ public final class PhasePlanner {
             dest.copy(from);
             dest.slot=count++;
         }
-        dest.strength=s.strength; dest.used=s.used;
+        dest.strength=s.strength; dest.used=s.used; dest.random=s.random;
         dest.copyPiles(deal.after);
         dest.round=from.round+1;
-        dest.energy=in.recharge; dest.block=0; dest.loss=s.loss;
+        deck.recharge(from,dest);
+        dest.loss=s.loss;
         dest.hp=s.hp; dest.maxHp=s.maxHp; dest.vulnerable=s.vulnerable;
         dest.frail=s.frail; dest.playerWeak=s.playerWeak;
         dest.wave=s.wave; dest.weak=s.weak; dest.tookSlam=s.tookSlam;

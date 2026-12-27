@@ -2655,7 +2655,7 @@ public final class Probe {
                         "the growth pricing rules are not on the panel", text);
                 Probe.check(text.indexOf("预计掉血") < 0 && text.indexOf("回合") < 0,
                         "the damage and the turn count are not repeated in the headline", text);
-                Probe.check(text.indexOf("打赢后固定回血") >= 0 && text.indexOf("上界") < 0,
+                Probe.check(text.contains("此刻胜利预计回血") && text.contains("不计入战损") && !text.contains("上界"),
                         "the post-combat heal line says what it is", text);
             }
         });

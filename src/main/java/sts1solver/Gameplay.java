@@ -58,7 +58,7 @@ public final class Gameplay {
     public static long searchElapsed() {
         return quick != null ? quick.elapsedMs() : deep != null ? now() - deepStartedAt : 0;
     }
-    public static int searchNodes() { return deep != null ? deep.nodes() : quickNodesForTest(); }
+    public static int searchNodes() { return deep != null ? deep.passNodes() : quickNodesForTest(); }
     public static String searchSpeed() {
         return quick != null ? RouteMetrics.speed(quick.workNodes(), quick.measuredMs())
                 : RouteMetrics.speed(Math.max(0,searchNodes()), searchElapsed());
@@ -88,8 +88,18 @@ public final class Gameplay {
 
     public static boolean canExecute() {
         return !searching() && !executing() && pending == null && winningRoute()
-                && inFight() && !planIsStale() && engineSettled()
+                && inFight() && !planIsStale() && readyForStep()
                 && automation.matches(livePosition());
+    }
+
+    private static boolean openingSelection() {
+        return step==0 && hasPlan() && plan.plan.get(0).action.isSelection();
+    }
+
+    // Keep engineSettled strict for steps already in flight.
+    private static boolean readyForStep() {
+        if(!openingSelection()) return engineSettled();
+        return winningRoute() && sts1solver.search.VanillaOpening.ready() && selectionAnswerFits(plan.plan.get(0).action);
     }
 
     public static void executeTurn() { playVerified(true); }
@@ -163,14 +173,20 @@ public final class Gameplay {
         for (AbstractPotion potion : AbstractDungeon.player.potions) {
             key.append('|').append(potion == null ? "-" : potion.ID);
         }
-        return key.append('|').append(sts1solver.mirror.RngStamp.of()).toString();
+        if(sts1solver.search.VanillaOpening.ready()) {
+            key.append('|').append(Driver.selectionKind()).append('|')
+                    .append(Driver.stateRunOf(Driver.selectionCandidates()));
+        }
+        return key.append('|').append(com.megacrit.cardcrawl.core.Settings.FAST_HAND_CONF)
+                .append('|').append(sts1solver.mirror.RngStamp.of()).toString();
     }
 
     private static void tickAutomation(boolean active) {
         if (!autoSearch() || sts1solver.util.SilentInstance.isArmed()) return;
-        if (!active || searching() || executing() || pending != null || !engineSettled()
+        if (!active || searching() || executing() || pending != null
                 || GameActionManager.turn < 1 || AbstractDungeon.player.endTurnQueued
-                || AbstractDungeon.player.currentHealth <= 0 || blockedReason() != null) {
+                || AbstractDungeon.player.currentHealth <= 0
+                || !sts1solver.search.VanillaOpening.ready() && (!engineSettled() || blockedReason() != null)) {
             automation.unsteady();
             return;
         }
@@ -321,6 +337,7 @@ public final class Gameplay {
     private static String pendingChoiceMoved = "";
     /** One uuid per entry of {@link #pendingChoiceMoved}, or "" (see Action#movedUuids). */
     private static String pendingChoiceMovedUuids = "";
+    private static String pendingChoiceMovedPrints = "";
     /**
      * Which screen of the chain is being answered (P2-57).
      *
@@ -382,7 +399,7 @@ public final class Gameplay {
     private static int worldSwitches;
 
     // ---- deep search (P1-4a): a slice-able portfolio, one adaptive slice per frame ----
-    private static Solver.PortfolioSession deep;
+    private static sts1solver.search.QuickSession deep;
     private static String deepBefore;
     private static RenderState.Snap deepRenderBefore;
     private static ViewState deepView;
@@ -395,6 +412,12 @@ public final class Gameplay {
     // algorithm, the budget or the stop rules; it only lets the render thread breathe and lets the
     // panel show how many worlds have been reviewed.
     private static sts1solver.search.QuickSession quick;
+    // Only the most recent verified position may reuse a numeric frontier.
+    private static sts1solver.search.QuickSession refinable;
+    private static String refinementKey;
+    private static com.megacrit.cardcrawl.characters.AbstractPlayer refinementPlayer;
+    private static String refinementStamp;
+    private static long refinementAt;
     private static String quickBefore;
     private static RenderState.Snap quickRenderBefore;
     /** B59: static colours + spine state of the same search, checked so damage cannot last 15s. */
@@ -581,12 +604,6 @@ public final class Gameplay {
         sts1solver.mirror.InputMute.resetSkipLog();
         try {
             Solver.clearExpandFailures();
-            // B109 stage 2: same calibration, same reason (before the root world is captured).
-            try {
-                sts1solver.mirror.StaticCalibrate.beforeSearch();
-            } catch (Throwable t) {
-                Log.warn("static calibration skipped: " + t);
-            }
             World root = World.captureLive();
             deepBefore = Digest.ofCurrent();
             rememberRoot(deepBefore);
@@ -598,7 +615,7 @@ public final class Gameplay {
             deepStartedAt = now();
             deepBudgetMs = deepened(deepBudgetMs());
             sts1solver.search.Solver.resetSlowSteps(); // B170
-            deep = new Solver.PortfolioSession(root, deepBudgetMs, deepNodes());
+            deep = new sts1solver.search.QuickSession(root, deepBudgetMs, true);
             autopilot = false;
             nextActionAtMs = 0L;
             pending = null;
@@ -651,7 +668,7 @@ public final class Gameplay {
                 return;
             }
             long elapsed = now() - deepStartedAt;
-            status = "深度搜索 " + (elapsed / 1000) + "s / " + deep.nodes() + " 节点 / 最优 "
+            status = "深度搜索 " + (elapsed / 1000) + "s / " + deep.workNodes() + " 候选 / 最优 "
                     + deep.bestActions() + " 步（点「计算」停止）";
             Hud.set(lines());
             return;
@@ -660,11 +677,13 @@ public final class Gameplay {
     }
 
     private static void finishDeep() {
-        Solver.Result r = deep.result();
+        sts1solver.search.QuickSession job=deep;
+        Solver.Result r = job.result();
+        String numericMessage = deep.diagnostic();
         long elapsed = now() - deepStartedAt;
         if (r != null) {
             r.searchMillis = elapsed;
-            r.searchWork = deep.nodes();
+            r.searchWork = deep.workNodes();
         }
         String before = deepBefore;
         RenderState.Snap renderBefore = deepRenderBefore;
@@ -684,14 +703,25 @@ public final class Gameplay {
             return;
         }
         String after = Digest.ofCurrent();
-        if (before != null && !Digest.stable(before).equals(Digest.stable(after))) {
+        if (before != null && (!Digest.stable(before).equals(Digest.stable(after))
+                || !position(after).equals(routeRoot))) {
             status = "搜索期间局面变化，结果已丢弃；请重新搜索";
             Log.warn("deep search: LIVE STATE CHANGED DURING SEARCH | "
                     + firstDiff(Digest.stable(before), Digest.stable(after)));
             Hud.set(lines());
             return;
         }
-        // m00448: a deep answer that ignores a FORCE directive is not an answer (same rule as quick).
+        Gameplay.releaseParked("deep search replaced previous job");
+        if(job.paused()) parkJob(job,routeRoot);
+        if(r.win && r.planVerified) rememberRefinement(job,battleCacheKey(before));
+        if (!r.planVerified || !r.win) {
+            plan = executablePlan = null;
+            autopilot = autoplayArmed = false;
+            status = numericMessage;
+            Hud.set(lines());
+            return;
+        }
+        // A forced potion must be present in the verified route.
         if (r.forcedUnsatisfied) {
             plan = null;
             status = "按当前强制药水设置无解：搜到的线没有喝 " + PotionPolicy.mustUse();
@@ -1397,6 +1427,15 @@ public final class Gameplay {
      * the sort of thing that shows up later as a GC hitch.
      */
     private static void maintainParked() {
+        if(refinable!=null) {
+            long ttl=sts1solver.search.Limits.parkTtlMs();
+            if(refinementPlayer!=AbstractDungeon.player || !Gameplay.inFight() ||
+                    !refinementStamp.equals(boardStamp()) || ttl>0 && System.currentTimeMillis()-refinementAt>ttl) {
+                refinable=null;
+                refinementPlayer=null;
+                refinementKey=null;
+            }
+        }
         if (parked == null) {
             return;
         }
@@ -1414,7 +1453,24 @@ public final class Gameplay {
         }
     }
 
-    /** m00448: drop a parked tree and say why (it is the only thing keeping that world alive). */
+    private static void rememberRefinement(sts1solver.search.QuickSession job,String key) {
+        refinable=job;
+        refinementKey=key;
+        refinementPlayer=AbstractDungeon.player;
+        refinementStamp=boardStamp();
+        refinementAt=System.currentTimeMillis();
+    }
+
+    private static void parkJob(sts1solver.search.QuickSession job,String root) {
+        parked=job;
+        parkedDigest=root;
+        parkedPlayer=AbstractDungeon.player;
+        parkedStamp=boardStamp();
+        parkedPolicy=sts1solver.search.PotionPolicy.cacheTag();
+        parkedAt=System.currentTimeMillis();
+    }
+
+    /** Drop the paused frontier after a board or policy change. */
     private static void releaseParked(String why) {
         if (parked == null) {
             return;
@@ -1717,18 +1773,6 @@ public final class Gameplay {
         } else if (parked != null) {
             Gameplay.releaseParked("the board changed or the player object was replaced");
         }
-        // B221 (user m00869): calibration runs only for a NEW search, never before a resume. Its
-        // probes register a field and unregister it again, i.e. they move the registration counter
-        // twice per candidate while the mirrored set does not change -- the parked tree captured
-        // before it then died on its first install, which is exactly "停止后再点计算=重新开始".
-        // B109 stage 2: decide the fields the sandbox was seen writing BEFORE the search captures its
-        // root (a world captured earlier cannot be installed after a registration). No candidate ->
-        // this returns immediately; a candidate costs two probe turns.
-        try {
-            sts1solver.mirror.StaticCalibrate.beforeSearch();
-        } catch (Throwable t) {
-            Log.warn("static calibration skipped: " + t);
-        }
         // m00448 (user m00796): once 计算 is pressed on a DIFFERENT board, answers cached for the old
         // one can never be asked for again (a save-scum restores the same digest, so it is kept).
         String stableNow = Digest.stable(digest);
@@ -1801,9 +1845,16 @@ public final class Gameplay {
             quickView = view;
             quickStartedAt = now();
             sts1solver.search.Solver.resetSlowSteps(); // B170
-            quick = retained==null ? new sts1solver.search.QuickSession(liveRoot,budgetMs,expensive)
-                    : sts1solver.search.QuickSession.refine(liveRoot,budgetMs,expensive,
-                            Integer.getInteger("sts1solver.quickNodes",0),retained);
+            if (retained!=null && refinable!=null && refinementPlayer==AbstractDungeon.player
+                    && cacheKey!=null && cacheKey.equals(refinementKey) && refinable.optimize(retained,budgetMs)) {
+                quick=refinable;
+            } else {
+                quick = retained==null ? new sts1solver.search.QuickSession(liveRoot,budgetMs,expensive)
+                        : sts1solver.search.QuickSession.refine(liveRoot,budgetMs,expensive,
+                                Integer.getInteger("sts1solver.quickNodes",0),retained);
+            }
+            refinable=null;
+            refinementPlayer=null;
             // P9 (m00711): the queued skips are applied to the brand-new job (the ladder is built by
             // the priming advance inside) so the search really starts at the tier the player chose.
             Gameplay.applyArmedTierSkips(quick);
@@ -2187,13 +2238,10 @@ public final class Gameplay {
             return "";
         }
         StringBuilder b = new StringBuilder();
-        b.append("已查阅 ").append(job.nodes()).append(" 条世界线");
-        int pass = job.passNodes();
-        if (pass > 0 && pass != job.nodes()) {
-            b.append("（本档 ").append(pass).append("）");
-        }
+        b.append("已检查 ").append(job.workNodes()).append(" 个数值候选");
+        if(job.passes()>1) b.append("（第 ").append(job.passes()).append(" 轮）");
         if (job.nodesPerSecond() > 0) {
-            b.append("（").append(job.nodesPerSecond()).append(" 节点/秒）");
+            b.append("（").append(job.nodesPerSecond()).append(" 候选/秒）");
         }
         return b.toString();
     }
@@ -2210,7 +2258,7 @@ public final class Gameplay {
 
     /** B119: gate seam -- nodes expanded by the running search (-1 when none). */
     public static int quickNodesForTest() {
-        return quick == null ? -1 : quick.nodes();
+        return quick == null ? -1 : quick.passNodes();
     }
 
     /** Drives the sliced search from a headless gate; returns true when it is finished. */
@@ -2370,12 +2418,7 @@ public final class Gameplay {
                 startQuickSolve(armForRestart);
                 return;
             }
-            parked = job;
-            parkedDigest = before == null ? null : routeRoot;
-            parkedPlayer = AbstractDungeon.player;
-            parkedStamp = Gameplay.boardStamp();
-            parkedPolicy = sts1solver.search.PotionPolicy.cacheTag();
-            parkedAt = System.currentTimeMillis();
+            parkJob(job,before==null?null:routeRoot);
             Log.info("quick search: PAUSED (m00448), tree kept | round=" + job.resumeCount()
                     + " elapsed=" + elapsed + "ms best=" + (r == null ? "none" : r.plan.size() + " steps"));
             if (r == null) {
@@ -2438,6 +2481,20 @@ public final class Gameplay {
         Cloner.EFFECT_CLONES.clear();
         if (!"clean".equals(vfxSweep)) {
             Log.warn("vfx guard after quick search: " + vfxSweep);
+        }
+        if (job!=null && job.numericOnly() && !r.planVerified) {
+            autoplayArmed=autopilot=false;
+            smartPlan=executablePlan=plan=null;
+            quickIsReplan=false;
+            quickReason=null;
+            if ("mismatch".equals(job.numericStatus()) && key!=null) PlanCache.remove(key);
+            status=job.diagnostic();
+            Log.info("numeric search: "+status+" | "+job.planningSummary());
+            Hud.set(lines());
+            return;
+        }
+        if (job!=null && r.win && r.planVerified) {
+            rememberRefinement(job,key);
         }
         boolean wasReplan = quickIsReplan;
         String replanReason = quickReason;
@@ -2980,7 +3037,8 @@ public final class Gameplay {
         // Idle frames while the engine resolves an action are NOT failures. Counting them as such
         // stopped autopilot with "engine busy 31 times" and refreshed the panel every frame, which
         // is its own stutter.
-        if (!Gameplay.engineSettled()) {
+        if (!Gameplay.readyForStep()) {
+            if (openingSelection()) stopAutopilot("选牌窗口已变化，已停止执行");
             return;
         }
         // P2-14: one beat per action. The frame loop only compares the clock -- it never sleeps --
@@ -3114,6 +3172,9 @@ public final class Gameplay {
     }
 
     public static void reset() {
+        refinable=null;
+        refinementKey=null;
+        refinementPlayer=null;
         automation.resetFight();
         executablePlan = null;
         guardedExecution = false;
@@ -3353,7 +3414,7 @@ public final class Gameplay {
             long elapsed = now() - deepStartedAt;
             progress.add("STS1 Engine Solver  [深度搜索中]");
             progress.add("已用 " + (elapsed / 1000) + "s / " + budgetText(deepBudgetMs) + "   节点 "
-                    + deep.nodes() + "   最优 " + deep.bestActions() + " 步");
+                    + deep.workNodes() + "   最优 " + deep.bestActions() + " 步");
             progress.add(deep.phase());
             if (!expandFailures.isEmpty()) {
                 progress.add("引擎异常: " + expandFailures);
@@ -3828,31 +3889,7 @@ public final class Gameplay {
                 // a missing monster list just means the single-monster budget
             }
             long budgetMs = bossRoom ? 8000L : (aliveMonsters >= 5 ? 12000L : (aliveMonsters >= 3 ? 8000L : (aliveMonsters >= 2 ? 5000L : 3000L)));
-            // P2-2d: a phase boss (or a fight whose monsters have a lot of HP) gets ONE narrow-deep
-            // pass with the whole budget. A portfolio splits the budget across members, and measured
-            // on Awakened One the deep member never got enough time to pass 15 layers.
-            int bossHp = 0;
-            try {
-                for (int i = 0; i < AbstractDungeon.getMonsters().monsters.size(); i++) {
-                    AbstractMonster m = AbstractDungeon.getMonsters().monsters.get(i);
-                    if (m != null && m.maxHealth > bossHp) {
-                        bossHp = m.maxHealth;
-                    }
-                }
-            } catch (Throwable ignored) {
-                // a missing monster list just means the normal portfolio
-            }
-            boolean expensive = bossRoom || bossHp >= 200;
-            found = expensive
-                    ? Solver.solve(liveRoot, 10, 96, budgetMs)
-                    : Solver.solvePortfolio(liveRoot, budgetMs);
-            if (expensive && !found.win && !found.escaped) {
-                // one wide pass with whatever is left, so a found short line is not the only answer
-                Solver.Result widePass = Solver.solve(liveRoot, 40, 40, Math.max(800L, budgetMs / 3L));
-                if (widePass.win && !found.win) {
-                    found = widePass;
-                }
-            }
+            found = sts1solver.search.QuickSession.solve(liveRoot,budgetMs);
             if (found != null && (found.win || found.lineFinished)) {
                 PlanCache.putRun(cacheKey, new PlanCache.Run(found,
                         new Solver.Result[0], new boolean[0], new boolean[0], false));
@@ -3954,46 +3991,13 @@ public final class Gameplay {
      * WARNING - Removed try catching itself - possible behaviour change.
      */
     public static EndTurnRisk predictEndTurnRisk() {
-        int hpBefore = Gameplay.currentHp();
-        Driver.begin();
-        World world = null;
-        boolean installed = false;
-        try {
-            world = World.captureLive();
-            world.install();
-            installed = true;
-            int incoming = Gameplay.intentDamage();
-            // B159 (user m15391): B151 froze the action queue while a picker is up, so this gate
-            // used to stop at the FIRST screen the end turn opened (Tang auto-playing SealGuide)
-            // and report the state half way through a turn -- a number the plan never had. It now
-            // replays the whole end turn with the very answers this step recorded, so it finishes
-            // where the plan's step finishes. A screen the plan has no answer for is not guessed:
-            // the risk comes back as unknown and the gate stops the autopilot.
-            Action answers = Gameplay.endTurnStepAnswers();
-            Driver.endTurn();
-            Gameplay.EndTurnRisk unfinished = Gameplay.answerEndTurnScreens(answers, hpBefore, incoming);
-            if (unfinished != null) {
-                return unfinished;
-            }
-            int hpAfter = Gameplay.currentHp();
-            return new EndTurnRisk(hpBefore, hpAfter, incoming, true, null);
+        int hpBefore=currentHp();
+        if (plan!=null && plan.planVerified && step>=0 && step<plan.plan.size()) {
+            Solver.Step verified=plan.plan.get(step);
+            if (verified.action.isEndTurn())
+                return new EndTurnRisk(hpBefore,verified.hp,Gameplay.intentDamage(),true,null);
         }
-        catch (Throwable failure) {
-            return new EndTurnRisk(hpBefore, hpBefore, 0, false, String.valueOf(failure));
-        }
-        finally {
-            if (installed && world != null) {
-                try {
-                    world.readBack();
-                    world.uninstall();
-                }
-                catch (Throwable ignored) {
-                    // Cleanup path: a world that cannot be restored must not mask the failure that
-                    // brought us here. World.forceRestore() and the startup check are the backstop.
-                }
-            }
-            Driver.end();
-        }
+        return new EndTurnRisk(hpBefore,hpBefore,0,false,"没有已复核的结束回合步骤");
     }
 
     /** B159: the answers the plan recorded for the end-turn step at the cursor (null when none). */
@@ -4325,6 +4329,7 @@ public final class Gameplay {
                     return false;
                 }
                 card.energyOnUse = action.energyOnUse;
+                Driver.faceSelectedTarget(card,target);
                 AbstractDungeon.actionManager.addCardQueueItem(new CardQueueItem(card, target, action.energyOnUse));
                 lastActionAtMs = now();
                 return true;
@@ -4484,9 +4489,18 @@ public final class Gameplay {
         if (!planned.isEmpty() && !planned.equals(open.name())) {
             return false;
         }
+        java.util.List<AbstractCard> offered = Driver.selectionCandidates();
+        java.util.List<AbstractCard> moved = java.util.Collections.emptyList();
+        String reorder = firstSegment(action.moved);
+        if (!reorder.isEmpty()) {
+            if (open != Driver.SelectionKind.HAND) return false;
+            moved = Driver.picksFor(offered, reorder, null, firstSegment(action.movedUuids),
+                    firstSegment(action.movedPrints));
+            if (moved.size() != reorder.split(",").length) return false;
+        }
         String ids = Gameplay.firstSegment(action.choice);
         if (ids.isEmpty()) {
-            // "答选牌（不选）": legal exactly when the planned screen is the one that is open.
+            // Even a zero-pick answer can have a nonempty reorder script.
             return true;
         }
         // B204: the plan names a card as "id@STATE#k", where k is the copy's position on the screen
@@ -4495,12 +4509,11 @@ public final class Gameplay {
         // live enumeration -- a plan whose positions no longer line up is refused instead of
         // answered with a shifted card.
         String idsNow = sts1solver.search.Solver.positionsOn(ids,
-                sts1solver.search.Solver.positionedIds(Driver.selectionCandidates()),
+                sts1solver.search.Solver.positionedIds(offered),
                 Gameplay.firstSegment(action.screenOffered));
         if (idsNow == null) {
             return false;
         }
-        java.util.List<com.megacrit.cardcrawl.cards.AbstractCard> offered = Driver.selectionCandidates();
         if (offered.isEmpty()) {
             return false;
         }
@@ -4510,7 +4523,7 @@ public final class Gameplay {
                 Gameplay.firstSegment(action.choicePrints));
         // Every named card has to be offered: a stale plan that names three cards while the screen
         // shows one would answer a different question than the one it scored.
-        return chosen.size() == idsNow.split(",").length;
+        return chosen.size() == idsNow.split(",").length && java.util.Collections.disjoint(chosen, moved);
     }
 
     /** The first '|' separated entry of a planned answer chain, or "" (B86/B167). */
@@ -4858,6 +4871,7 @@ public final class Gameplay {
         String[] prints = choiceSegments(pendingChoicePrints);
         String[] moved = choiceSegments(pendingChoiceMoved);
         String[] movedUuids = choiceSegments(pendingChoiceMovedUuids);
+        String[] movedPrints = choiceSegments(pendingChoiceMovedPrints);
         String[] offered = choiceSegments(pendingChoiceOffered);
         int at = Math.min(pendingChoiceAt, screens - 1);
         // B203 (user m01393): was the card this answer names ON the screen the sandbox walked? The
@@ -4894,7 +4908,9 @@ public final class Gameplay {
             // B190 (user m01149): the plan answered this screen with nothing -- pick nothing and
             // press 确定. Driver refuses it unless the picker itself allows zero picks; it never
             // guesses a card instead.
-            ok = Driver.resolveSelectionLiveEmpty(kindAt);
+            ok = segmentAt(moved,at).isEmpty() ? Driver.resolveSelectionLiveEmpty(kindAt)
+                    : "HAND".equals(kindAt) && Driver.resolveSelectionLive("", "", "", "",
+                            segmentAt(moved,at),segmentAt(movedUuids,at),segmentAt(movedPrints,at));
         } else {
             // B204 (user m01614): the recorded answer carries "id@STATE#k" -- which copy of a card,
             // not just which card. Re-express it against the LIVE enumeration: same distinct cards in
@@ -4933,7 +4949,7 @@ public final class Gameplay {
             } else {
                 ok = Driver.resolveSelectionLive(idsNow, segmentAt(displays, at),
                         segmentAt(uuids, at), segmentAt(prints, at), segmentAt(moved, at),
-                        segmentAt(movedUuids, at));
+                        segmentAt(movedUuids, at),segmentAt(movedPrints, at));
             }
         }
         if (ok) {
@@ -4961,6 +4977,7 @@ public final class Gameplay {
         pendingChoicePrints = action.choicePrints == null ? "" : action.choicePrints;
         pendingChoiceMoved = action.moved == null ? "" : action.moved;
         pendingChoiceMovedUuids = action.movedUuids == null ? "" : action.movedUuids;
+        pendingChoiceMovedPrints = action.movedPrints == null ? "" : action.movedPrints;
         // B190: the screens this step answered, including the ones it answered with nothing.
         pendingChoiceKinds = action.screenKinds == null ? "" : action.screenKinds;
         // B203: what the sandbox saw on those screens, compared with what the live screen offers.
@@ -4982,6 +4999,7 @@ public final class Gameplay {
         pendingChoicePrints = "";
         pendingChoiceMoved = "";
         pendingChoiceMovedUuids = "";
+        pendingChoiceMovedPrints = "";
         pendingChoiceKinds = "";
         pendingChoiceOffered = "";
         pendingScreens = 0;
@@ -5076,6 +5094,9 @@ public final class Gameplay {
      */
     private static void answerLatentSelection() {
         try {
+            // The opening screen is itself the next action. No preceding
+            // card has a pending answer for it.
+            if (pending == null && openingSelection()) return;
             Driver.SelectionKind kind = Driver.selectionKind();
             boolean open = Driver.isAwaitingSelection()
                     || kind == Driver.SelectionKind.REWARD;
@@ -5526,7 +5547,7 @@ public final class Gameplay {
         String digestNow = Digest.ofCurrent();
         String stableNow = Digest.stable(digestNow);
         String stableExpected = Digest.stable(step.digest);
-        boolean sameStep = ReplayEquivalence.sameStep(stableExpected, stableNow);
+        boolean sameStep = ReplayEquivalence.sameStep(step, stableExpected, stableNow);
         // B85: an end turn that ENDED THE FIGHT can never match the planned digest -- the room is
         // gone and the monster turn the line predicted never runs -- so the drift path below would
         // sit in its settle window while the panel clears the finished fight out from under the
@@ -5893,6 +5914,7 @@ public final class Gameplay {
         pendingChoicePrints = "";
         pendingChoiceMoved = "";
         pendingChoiceMovedUuids = "";
+        pendingChoiceMovedPrints = "";
         pendingChoiceAt = 0;
     }
     /** Probe hook (S127): the state a failed step leaves behind, for the gate's assertions. */
@@ -6023,6 +6045,10 @@ public final class Gameplay {
             }
             boolean pick = Driver.isAwaitingSelection() || AbstractDungeon.isScreenUp;
             boolean answerStep = answering != null && answering.isSelection();
+            if (answerStep && gameActionManager.currentAction instanceof
+                    com.megacrit.cardcrawl.actions.unique.GamblingChipAction && !sts1solver.search.VanillaOpening.ready()) {
+                return "engine busy";
+            }
             if (!(gameActionManager.actions.isEmpty() && gameActionManager.cardQueue.isEmpty() && gameActionManager.monsterQueue.isEmpty() && gameActionManager.preTurnActions.isEmpty() && !gameActionManager.usingCard)) {
                 if (!(pick && answerStep)) {
                     return "engine busy";

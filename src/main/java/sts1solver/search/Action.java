@@ -190,6 +190,8 @@ public final class Action {
 
     /** One uuid per entry of {@link #moved}, or "" (see {@link #choiceUuids}). */
     public String movedUuids = "";
+    /** Original picker slots and faces, also valid after a save reload with fresh UUIDs. */
+    public String movedPrints = "";
 
     /** The same as {@link #choiceDisplay}, for {@link #moved}: panel text only. */
     public String movedDisplay = "";
@@ -305,6 +307,8 @@ public final class Action {
             // A chain answer reads as "A → B" in the panel, never as a pipe.
             suffix = raw.isEmpty() ? "" : "（选：" + text.replace("|", " → ") + "）";
         }
+        if (movedDisplay != null && !movedDisplay.isEmpty())
+            suffix = "（依次选中再取消 " + movedDisplay + "）" + suffix;
         Action a = new Action(handIndex, targetIndex, energyOnUse, potionSlot, label + suffix,
                 cardName, targetName, kind, raw, cardId, cardUuid, text,
                 uuids == null ? "" : uuids, cardPrint, prints == null ? "" : prints);
@@ -316,6 +320,7 @@ public final class Action {
         // B163: the click script travels with the answer through every copy of the decision.
         a.moved = moved;
         a.movedUuids = movedUuids;
+        a.movedPrints = movedPrints;
         a.movedDisplay = movedDisplay;
         a.escaped = escaped;
         a.rngNormalized = rngNormalized;
@@ -404,6 +409,7 @@ public final class Action {
         // B163: the click script travels with the answer through every copy of the decision.
         a.moved = moved;
         a.movedUuids = movedUuids;
+        a.movedPrints = movedPrints;
         a.movedDisplay = movedDisplay;
         a.escaped = escaped;
         a.rngNormalized = rngNormalized;
@@ -423,6 +429,7 @@ public final class Action {
         // B163: the click script travels with the answer through every copy of the decision.
         a.moved = moved;
         a.movedUuids = movedUuids;
+        a.movedPrints = movedPrints;
         a.movedDisplay = movedDisplay;
         a.escaped = escaped;
         a.rngNormalized = rngNormalized;

@@ -1,6 +1,7 @@
 package sts1solver.search;
 
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
+import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.helpers.CardLibrary;
 import com.megacrit.cardcrawl.potions.*;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
@@ -41,15 +42,26 @@ final class InventoryCheck {
         Limits.setPotionDirective(slot,bottle.ID+":"+mode);
     }
 
-    private static void reject(String reason) { inspect(reason,false); }
+    private static void reject(String reason) throws Exception { inspect(reason,false); }
 
-    private static void inspect(String reason,boolean expected) {
+    private static void inspect(String reason,boolean expected) throws Exception {
         World root=World.captureLive();
         root.install();
         try {
             NativeTactics t=new NativeTactics();
             require(t.inspectInstalled()==expected,"Unexpected planner eligibility: "+reason);
-            if(expected) require(t.optionalInventory(),"Optional potion was disabled: "+reason);
+            if(expected && !ExecutionCheck.LEGACY && !t.optionalInventory()) {
+                // The general numeric belt can represent a forced slot and
+                // more SMART effects than the original two duel potions.
+                Object belt=field(field(t,"beltSnapshot"),"belt");
+                Class<?> type=belt.getClass();
+                require(Integer.valueOf(1).equals(type.getMethod("slots").invoke(belt)) &&
+                        Boolean.valueOf(reason.startsWith("mandatory ")).equals(
+                                type.getMethod("required",int.class).invoke(belt,0)) &&
+                        Integer.valueOf(AbstractDungeon.player.potions.get(0).getPotency()).equals(
+                                type.getMethod("potency",int.class).invoke(belt,0)),"Wrong numeric belt: "+reason);
+            } else if(expected) require(t.optionalInventory() && !reason.startsWith("mandatory "),
+                    "Optional potion was disabled or forced slot was skipped: "+reason);
         } finally { root.uninstall(); }
     }
 
@@ -59,6 +71,7 @@ final class InventoryCheck {
         QuickSession q=new QuickSession(root,8000L,false,true,5200,true);
         for(int i=0;i<100 && !q.finished() && !q.paused();i++) q.advance(40L);
         Solver.Result r=q.result();
+        ExecutionCheck.numericResult(q,"verified");
         require(q.finished() && r!=null && r.win && r.planVerified && r.plan!=null
                 && !r.plan.isEmpty() && "tactical".equals(q.searchPath()),
                 "Missing numeric proposal or native verification: "+name+" "+q.tacticalCounters());
@@ -180,6 +193,20 @@ final class InventoryCheck {
                 }
             } finally { p.energy.energy=4; }
         }
+    }
+
+    // The narrow planner must decline a bottle it cannot represent.
+    // The production session must then solve it using the full model.
+    private static void checkGeneralPotion(String name,boolean force) throws Exception {
+        String live=Digest.ofCurrent()+RngStamp.of();
+        QuickSession q=new QuickSession(World.captureLive(),8000L,false);
+        while(!q.finished() && !q.paused()) q.advance(40L);
+        ExecutionCheck.numericResult(q,"verified");
+        Solver.Result r=q.result();
+        require(r!=null && r.win && r.planVerified && "vanilla".equals(q.searchPath())
+                && (!force || r.potionsUsed==1) && live.equals(Digest.ofCurrent()+RngStamp.of()),
+                "Incorrect general potion route "+name+" "+q.tacticalCounters());
+        replayChecked(name,r);
     }
 
     private static void transferCheck(String name,boolean allowed) {
@@ -493,7 +520,17 @@ final class InventoryCheck {
                 } finally { p.relics.remove(r); }
             }
             p.relics.add(new Orichalcum());
-            reject("on end-turn block");
+            if(ExecutionCheck.LEGACY) reject("on end-turn block");
+            else {
+                // This active effect must be modeled, never classified as
+                // passive. An unfamiliar implementation can reuse its ID.
+                require(!PassiveInventory.outsideCombat(p.relics.get(0)),"Orichalcum treated as passive");
+                Solver.Result equipped=solve("stock Orichalcum",null);
+                replayChecked("stock Orichalcum",equipped);
+                p.relics.clear();
+                p.relics.add(new Orichalcum(){});
+                reject("modded Orichalcum subclass");
+            }
             p.relics.clear();
             for(String name:BOTTLES.trim().split(" ")) {
                 AbstractPotion b=(AbstractPotion)Class.forName("com.megacrit.cardcrawl.potions."+name)
@@ -502,10 +539,19 @@ final class InventoryCheck {
                 solve(name,plain);
                 require(ContinuationBound.healAllowance(World.captureLive())<0,"Relaxed native bound "+name);
                 Limits.setPotionDirective(0,b.ID+":SMART");
-                inspect("optional "+name,true);
+                boolean broad=b instanceof AncientPotion || b instanceof CultistPotion || b instanceof EssenceOfSteel ||
+                        b instanceof LiquidBronze || b instanceof PotionOfCapacity;
+                boolean general=false;
+                if(broad && !ExecutionCheck.LEGACY) {
+                    try { Class.forName("sts1solver.fast.vanilla.BattlePlanner"); general=true; }
+                    catch(ClassNotFoundException preview) { /* narrow numeric preview */ }
+                }
+                inspect("optional "+name,!general);
+                if(general) checkGeneralPotion(name,false);
                 transferCheck(name,true);
                 Limits.setPotionDirective(0,b.ID+":FORCE");
-                reject("mandatory "+name);
+                inspect("mandatory "+name,!ExecutionCheck.LEGACY && !broad);
+                if(general) checkGeneralPotion(name,true);
                 bottles++;
             }
             belt(0,p,new FairyPotion(),"DISABLED");

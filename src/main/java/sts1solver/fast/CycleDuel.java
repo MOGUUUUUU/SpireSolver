@@ -15,7 +15,7 @@ final class CycleDuel {
     // Called only after DuelPolicy.supports. No mid-turn draw, retention,
     // energy change, status generation, scaling, or non-additive attacks.
     static boolean supports(Input in) {
-        if(in.fire!=0 || in.forced || in.poison!=0 || in.artifact!=0 || in.curl!=0 ||
+        if(in.fire!=0 || in.forced || in.poison!=0 || in.artifact!=0 || in.curl!=0 || in.pendingEnergy() ||
                 in.statusToken!=0 || in.handSize!=5 || in.hand.length<1 || in.hand.length>7 ||
                 in.hand.length+in.draw.length+in.discard.length>MAX_CARDS) return false;
         int survivor=0;

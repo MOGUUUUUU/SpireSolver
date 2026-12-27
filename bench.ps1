@@ -3,13 +3,16 @@
 # The original cost-* probes have fixed budgets, independent of -BudgetMs/-Repeats.
 # Invoke -Mode battle-bench for repeated, comparable solver runs.
 # Invoke -Mode execution-check for the native action/selection and potion safety checks.
+# Invoke -Mode kernel-check for the isolated step-by-step engine comparisons.
+# Numeric guards are single-candidate audits. Their report is a CSV.
+# Use -Legacy for the historical hybrid protocols against a frozen hybrid JAR.
 # UI fallback for a separate integration test: use a disposable Windows profile
 # with a separate game installation and Steam Cloud disabled for that profile,
 # then launch ModTheSpire with --mods basemod,sts1-battle-solver --skip-intro.
 # Never use an existing player profile as a temporary benchmark directory.
 [CmdletBinding()]
 param(
-    [ValidateSet('cost-normal','cost-all','cost-fork','cost-repeat','cost-slime','cost-world','battle-bench','guards','complex','field','midfight','catalog','belt','execution-check')]
+    [ValidateSet('cost-normal','cost-all','cost-fork','cost-repeat','cost-slime','cost-world','battle-bench','guards','complex','field','midfight','catalog','belt','execution-check','numeric-check','kernel-check')]
     [string]$Mode = 'battle-bench',
     [ValidateRange(300, 600000)][int]$BudgetMs = 1500,
     [ValidateRange(0, 1000000)][int]$Nodes = 0,
@@ -24,12 +27,18 @@ param(
     [ValidatePattern('^[a-z0-9-]+$')][string]$Only,
     [switch]$Trace,
     [switch]$ExactAttrition,
+    [switch]$Legacy,
     [switch]$Audit,
     [ValidatePattern('^[a-zA-Z0-9,;-]+$')][string]$AuditGroups,
     [string]$Against,
     [switch]$CheckResume,
     [switch]$TimedResume,
+    [switch]$NumericPair,
+    [switch]$ExpectNumeric,
     [switch]$CoreHoldout,
+    [switch]$KernelCases,
+    [switch]$KernelTiming,
+    [ValidateRange(0,50)][int]$KernelBatches=0,
     [switch]$Allocations,
     [switch]$Flight,
     [switch]$EdgeAudit,
@@ -61,19 +70,37 @@ foreach ($f in @($java,$SolverJar)+$deps) {
     if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f" }
 }
 $Mode = $Mode.ToLowerInvariant()
+$numericGuards=$Mode -eq 'guards' -and !$Legacy
+if ($numericGuards) {
+    if ($Against -or $CheckResume -or $TimedResume -or $NumericPair) {
+        throw 'Numeric guards use their own fixed score and refusal checks'
+    }
+    $Audit=$true
+}
+if ($ExpectNumeric -and !$NumericPair) { throw 'ExpectNumeric requires NumericPair' }
+if ($NumericPair -and (!$Audit -or (!$TimedResume -and $Mode -ne 'belt') -or
+        $CheckResume -or $Strict -or $Against -or $AuditGroups -or $Flight -or $Allocations -or $PauseCandidate)) {
+    throw 'NumericPair needs a standalone timed audit (or belt audit) without diagnostic instrumentation'
+}
+if ($Mode -eq 'numeric-check' -and ($Audit -or $Only -or $Allocations -or $Flight -or $TimedResume -or $Trace -or $PauseCandidate)) {
+    throw 'numeric-check instruments a separate JVM and does not produce timing measurements'
+}
 # Paired protocols and their archived CSV/JSON comparison jobs rank raw HP.
 # An unpaired audit with no reference still exercises the installed defaults.
 $referenceFire = $Mode -in @('complex','battle-bench') -and
     (!$Audit -or $TimedResume -or $Against -or $AuditGroups)
-if ($ExactAttrition -and $Mode -ne 'execution-check') { throw 'ExactAttrition requires execution-check' }
-if ($Mode -eq 'execution-check' -and ($Audit -or $AuditGroups -or $Only)) {
-    throw 'execution-check runs fixed integration checks, without benchmark or audit options'
+if ($ExactAttrition -and ($Mode -ne 'execution-check' -or !$Legacy)) { throw 'ExactAttrition compares native death routes and requires execution-check -Legacy' }
+$checkKernel = $Mode -in @('execution-check','kernel-check')
+if (($KernelTiming -or $KernelBatches) -and !$checkKernel) { throw 'KernelTiming and KernelBatches require execution-check or kernel-check' }
+if ($Legacy -and !$checkKernel -and $Mode -ne 'guards') { throw 'Legacy requires guards, execution-check or kernel-check' }
+if ($checkKernel -and ($Audit -or $AuditGroups -or $Only)) {
+    throw "$Mode runs fixed integration checks, without benchmark or audit options"
 }
 if ($Mode -eq 'belt' -and ((!$Audit -and ($Only -or $Trace)) -or $CheckResume -or $Baseline -ne 'v030' -or
         $VaryDecks -or $ContinueNoWin -or $RawSpine -or $PhaseMs -or $PhaseWidth -or $PhaseSafety)) {
     throw 'belt runs eight fixed SMART scenarios with v030, or -Audit for verification. Only -Audit supports -Only or -Trace.'
 }
-$scenarios = if ($Only) { 1 } elseif ($Mode -eq 'belt') { 8 } elseif ($Mode -in @('guards','complex','catalog')) { 10 } elseif ($Mode -in @('field','midfight')) { 17 } else { 16 }
+$scenarios = if ($Only) { 1 } elseif ($KernelCases) { 15 } elseif ($Mode -eq 'belt') { 8 } elseif ($Mode -in @('guards','complex','catalog')) { 10 } elseif ($Mode -in @('field','midfight')) { 17 } else { 16 }
 if (($CheckResume -or $Strict -or $Against -or $RequireWin) -and !$Audit) { throw '-CheckResume, -Strict, -RequireWin and -Against require -Audit' }
 if ($VaryDecks -and $Mode -notin @('field','midfight')) { throw '-VaryDecks requires field or midfight' }
 if ($Audit -and $Mode -like 'cost-*') { throw '-Audit requires a battle benchmark' }
@@ -83,7 +110,7 @@ if ($AuditGroups -and (!$Audit -or $Mode -ne 'battle-bench' -or !$Report -or $Tr
     throw 'AuditGroups is only for a plain audit run with a report directory'
 }
 if ($Strict -and $Mode -ne 'complex') { throw 'Strict planner coverage applies only to -Mode complex' }
-$runDir = if ($Mode -eq 'execution-check') { 'build\execution-check\' } else { 'build\bench\' }
+$runDir = if ($checkKernel) { 'build\execution-check\' } else { 'build\bench\' }
 $work = Join-Path $PSScriptRoot ($runDir + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
 $private = Join-Path $work 'home'
 $temp = Join-Path $work 'tmp'
@@ -95,6 +122,7 @@ $classpath = (@($work,"$work\solver.jar")+$deps) -join ';'
 Write-Host "Harness directory $work"
 @{
     mode = $Mode
+    legacy = $Legacy.IsPresent
     baseline = $Baseline
     only = $Only
     trace = $Trace.IsPresent
@@ -105,9 +133,15 @@ Write-Host "Harness directory $work"
     pauseMs = $PauseMillis
     audit = $Audit.IsPresent
     referenceFire = $referenceFire
+    kernelCases = $KernelCases.IsPresent
+    kernelBatches = $KernelBatches
+    kernelTiming = $KernelTiming.IsPresent
     groups = $AuditGroups
     against = $Against
     checkResume = $CheckResume.IsPresent
+    timedResume = $TimedResume.IsPresent
+    numericPair = $NumericPair.IsPresent
+    expectNumeric = $ExpectNumeric.IsPresent
     strict = $Strict.IsPresent
     requireWin = $RequireWin.IsPresent
     continueNoWin = $ContinueNoWin.IsPresent
@@ -135,23 +169,38 @@ if ($Mode -eq 'cost-world') {
     $entry += Join-Path $PSScriptRoot 'tools\bench\WorldCostBench.java'
 }
 if ($CoreHoldout) {
-    if (!$TimedResume -or $Mode -ne 'catalog') { throw 'CoreHoldout requires a timed catalog audit' }
+    if (!$TimedResume -or $Mode -ne 'catalog' -or $KernelCases) { throw 'CoreHoldout requires its own timed catalog audit' }
     # Replace only the fixture provider in the isolated harness classpath.
     $entry += Join-Path $PSScriptRoot 'tools\holdout\CatalogBattles.java'
+}
+if ($KernelCases) {
+    if (!$TimedResume -or $Mode -ne 'catalog') { throw 'KernelCases requires a timed catalog audit' }
+    $entry += Join-Path $PSScriptRoot 'tools\kernel\CatalogBattles.java'
 }
 if ($TimedResume) {
     if (!$Audit -or $CheckResume -or $ContinueNoWin -or $AuditGroups -or $Mode -notin @('field','midfight','complex','catalog')) {
         throw 'TimedResume requires a standalone field/midfight/complex/catalog audit'
     }
+}
+if ($TimedResume -or ($Mode -eq 'belt' -and $Audit) -or $Mode -in @('numeric-check','guards')) {
     # Use exactly the same probe class ahead of both JARs. Solver classes
-    # and scenario definitions still come from the selected binary.
+    # still come from the selected binary. Report the actual starting HP
+    # for both sides, including turn-two and optional-potion fixtures.
     $entry += Join-Path $PSScriptRoot 'src\main\java\sts1solver\probe\BattleBench.java'
+}
+if ($Mode -eq 'numeric-check') {
+    $entry += Join-Path $PSScriptRoot 'tools\bench\NumericCheck.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\NumericProbe.java'
 }
 if ($Mode -eq 'belt' -or $referenceFire) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\BeltBenchmark.java'
 }
-if ($Mode -eq 'execution-check') {
+if ($checkKernel) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\ExecutionCheck.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\KernelCheck.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\KernelTiming.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\SlimeScheduleCheck.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\PhaseKernelCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\MirrorCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\ForecastCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\InventoryCheck.java'
@@ -179,9 +228,14 @@ if ($PauseCandidate) {
 if ($EdgeAudit) { $argv = @('-Dsts1solver.edgeAudit=true') + $argv }
 if ($Flight) { $argv = @("-XX:FlightRecorderOptions=repository=$env:TEMP","-XX:StartFlightRecording=settings=$PSScriptRoot\tools\bench\solver.jfc,dumponexit=true,filename=$work\solver.jfr") + $argv }
 if ($ExactAttrition) { $argv = @('-Dsts1bench.exactAttrition=true') + $argv }
+if ($Legacy) { $argv = @('-Dsts1bench.legacy=true') + $argv }
+if ($numericGuards) { $argv = @('-Dsts1bench.numericGuards=true') + $argv }
+if ($KernelTiming) { $argv = @('-Dsts1bench.kernelTiming=true') + $argv }
+if ($KernelBatches) { $argv = @("-Dsts1bench.kernelBatches=$KernelBatches") + $argv }
 if ($referenceFire) { $argv = @('-Dsts1bench.referenceFire=true') + $argv }
 if ($Allocations) { $argv = @('-Dsts1bench.allocations=true') + $argv }
 if ($TimedResume) { $argv = @('-Dsts1bench.timedResume=true') + $argv }
+if ($NumericPair) { $argv = @('-Dsts1bench.numericPair=true', "-Dsts1bench.expectNumeric=$($ExpectNumeric.IsPresent)") + $argv }
 if ($AuditGroups) { $argv = @("-Dsts1bench.groups=$AuditGroups") + $argv }
 if ($PhaseSafety) { $argv = @("-Dsts1bench.phaseSafety=$PhaseSafety") + $argv }
 if ($PhaseWidth) { $argv = @("-Dsts1bench.phaseWidth=$PhaseWidth") + $argv }
@@ -214,11 +268,30 @@ try {
     }
     # The upstream CostProbe always prints "passed=1", even when FTUE, a
     # missing class or an uninitialized game service prevented all search.
+    if ($Mode -eq 'numeric-check') {
+        $cases=@('calibration','quick','resume','refine','phase','solve','portfolio','mismatch','unsupported','third-party',
+                 'vanilla-resume','vanilla-refine','vanilla-mismatch')
+        $lines=@(Select-String -LiteralPath $log -Pattern ' INFO NUMERIC PASS ' -CaseSensitive)
+        if ($lines.Count -ne $cases.Count) { throw "Unexpected numeric check count. See $log" }
+        foreach ($case in $cases) {
+            if (@($lines | Where-Object { $_.Line -cmatch " INFO NUMERIC PASS $case " }).Count -ne 1) {
+                throw "Missing or duplicate numeric result for $case. See $log"
+            }
+        }
+        $lines | ForEach-Object { Write-Output $_.Line }
+        if ($Report) {
+            [ordered]@{solverSha256=$solverHash; passed=$true; observations=@($lines | ForEach-Object {
+                $_.Line -replace '^.*? INFO NUMERIC PASS ',''
+            })} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $Report -Encoding UTF8
+        }
+        return
+    }
     if ($Mode -eq 'execution-check') {
         $expected = @('discard-auto','discard-stop-queued','discard-stop-open','guarded-discard',
             'potion-replaced','potion-disabled','potion-duplicate','guarded-battle',
             'world-partial-install','world-interrupted-uninstall','shared-budget','phase-retry','passive-draw','native-optima','passive-inventory','discard-order','native-regressions',
             'live-profile','optional-belt','world-fingerprint')
+        if (!$Legacy) { $expected=@($expected | Where-Object { $_ -ne 'passive-draw' }) -replace '^phase-retry$','phase-mismatch' }
         foreach ($case in $expected) {
             if (@(Select-String -LiteralPath $log -Pattern "EXECUTION PASS $case$" -CaseSensitive).Count -ne 1) {
                 throw "Missing or duplicate execution result for $case. See $log"
@@ -255,15 +328,109 @@ try {
             }
         })
         $forecasts=@(Select-String -LiteralPath $log -Encoding UTF8 -CaseSensitive -Pattern 'Passive forecasts matched: fights=(\d+) frames=(\d+) ')
-        if ($forecasts.Count -ne 1 -or $optima.Count -ne 15) { throw 'Incomplete native comparison results' }
-        $matchesFound=$forecasts[0].Matches[0].Groups
-        $starts=[int]$matchesFound[1].Value
-        $frames=[int]$matchesFound[2].Value
-        if ($starts -ne 50*$Repeats -or $frames -ne 14*$starts) { throw 'Unexpected passive forecast count' }
+        if ($optima.Count -ne 15 -or @($optima | ForEach-Object { $_.case } | Sort-Object -Unique).Count -ne 15) {
+            throw 'Incomplete native comparison results'
+        }
+        $execution=[ordered]@{solverSha256=$solverHash; passed=$true; cases=$expected; optima=$optima}
+        if ($Legacy) {
+            if ($forecasts.Count -ne 1) { throw 'Incomplete native forecast results' }
+            $matchesFound=$forecasts[0].Matches[0].Groups
+            $starts=[int]$matchesFound[1].Value
+            $frames=[int]$matchesFound[2].Value
+            if ($starts -ne 50*$Repeats -or $frames -ne 14*$starts) { throw 'Unexpected passive forecast count' }
+            $execution['forecastStarts']=$starts
+            $execution['forecastFrames']=$frames
+        } else {
+            $uncovered=@(Select-String -LiteralPath $log -Encoding UTF8 -CaseSensitive -Pattern 'BELT NO ROUTE status=(incomplete|unsupported) case=(.*)$' | ForEach-Object {
+                [ordered]@{status=$_.Matches[0].Groups[1].Value;case=$_.Matches[0].Groups[2].Value}
+            })
+            $verified=@(Select-String -LiteralPath $log -CaseSensitive -Pattern 'BELT VERIFIED case=').Count
+            $beltOptima=@(Select-String -LiteralPath $log -CaseSensitive -Pattern 'BELT (INJURED|OPTIMUM) ').Count
+            if ($forecasts.Count -or $verified -ne 72 -or $uncovered.Count -ne 0 -or $beltOptima -ne 6) {
+                throw "Unexpected numeric execution coverage (belt=$verified uncovered=$($uncovered.Count) optima=$beltOptima). See $log"
+            }
+            $execution['protocol']='numeric'
+            $execution['beltVerified']=$verified
+            $execution['beltOptima']=$beltOptima
+            $execution['beltUncovered']=$uncovered
+            Write-Output "Belt verified=$verified nativeOptima=$beltOptima uncovered=$($uncovered.Count)"
+            foreach ($row in $uncovered) { Write-Output "  $($row.status) $($row.case)" }
+        }
+    }
+    if ($checkKernel) {
+        $guard=if ($Legacy) { 'fallback' } else { 'mismatch' }
+        $pattern='KERNEL roots=(\d+) branches=(\d+) actions=(\d+) turns=(\d+) shuffles=(\d+) randomTargets=(\d+) verifiedWins=(\d+) '+$guard+'=checked$'
+        $checks=@(Select-String -LiteralPath $log -Pattern $pattern -Encoding UTF8 -CaseSensitive)
+        if ($checks.Count -ne 1) { throw "Missing kernel comparison. See $log" }
+        $g=$checks[0].Matches[0].Groups
+        $kernel=[ordered]@{roots=[int]$g[1].Value; branches=[int]$g[2].Value; actions=[int]$g[3].Value
+            turns=[int]$g[4].Value; shuffles=[int]$g[5].Value; randomTargets=[int]$g[6].Value; verifiedWins=[int]$g[7].Value}
+        if ($kernel.roots -lt (136+32*$KernelBatches) -or $kernel.branches -lt (288+96*$KernelBatches) -or
+            $kernel.actions -lt 4111 -or $kernel.turns -lt 1263 -or
+            $kernel.shuffles -lt 783 -or $kernel.randomTargets -lt 875 -or
+            $kernel.verifiedWins -lt 15) { throw "Incomplete kernel comparison. See $log" }
+        Write-Output $checks[0].Line
+        if ($KernelBatches) {
+            $extra=@(Select-String -LiteralPath $log -Pattern 'KERNEL EXTRA batches=(\d+) actions=(\d+) wins=(\d+) losses=(\d+)$' -CaseSensitive)
+            if ($extra.Count -ne 1) { throw "Missing extra walks. See $log" }
+            $g=$extra[0].Matches[0].Groups
+            $kernel['extra']=[ordered]@{batches=[int]$g[1].Value; actions=[int]$g[2].Value
+                wins=[int]$g[3].Value; losses=[int]$g[4].Value}
+            if ($kernel.extra.batches -ne $KernelBatches -or $kernel.extra.wins -lt 1 -or
+                    $kernel.extra.losses -lt 1 -or ($kernel.extra.wins+$kernel.extra.losses) -gt (96*$KernelBatches) -or
+                    $kernel.actions -lt (4111+$kernel.extra.actions)) {
+                throw "Incomplete extra walks. See $log"
+            }
+            Write-Output $extra[0].Line
+        }
+        if ($KernelTiming) {
+            $pattern='KERNEL TIMING branches=(\d+) actions=(\d+) runs=(\d+) stepsPerRun=(\d+) nsPerStep=([\d.]+) stepsPerSecond=(\d+) bytesPerRun=(\d+)$'
+            $timing=@(Select-String -LiteralPath $log -Pattern $pattern -CaseSensitive)
+            if ($timing.Count -ne 1) { throw "Missing kernel measurements. See $log" }
+            $g=$timing[0].Matches[0].Groups
+            if ([int]$g[1].Value -ne $kernel.branches -or [int]$g[2].Value -ne $kernel.actions -or
+                    [int]$g[3].Value -ne 7 -or [long]$g[4].Value -ne (3000*$kernel.actions)) {
+                throw "Timed paths differ from verified paths. See $log"
+            }
+            $kernel['timing']=[ordered]@{branches=[int]$g[1].Value; actions=[int]$g[2].Value
+                runs=[int]$g[3].Value; stepsPerRun=[long]$g[4].Value; nsPerStep=[double]$g[5].Value
+                stepsPerSecond=[long]$g[6].Value; bytesPerRun=[long]$g[7].Value}
+            Write-Output $timing[0].Line
+        }
+        $slime=@(Select-String -LiteralPath $log -Pattern 'SLIME KERNEL roots=(\d+) turns=(\d+) waves=(\d+) ms=' -CaseSensitive)
+        if ($slime.Count -ne 1) { throw "Missing split comparison. See $log" }
+        $g=$slime[0].Matches[0].Groups
+        $kernel['splitRoots']=[int]$g[1].Value
+        $kernel['splitTurns']=[int]$g[2].Value
+        $kernel['splitWaves']=[int]$g[3].Value
+        if ($kernel.splitRoots -lt 35 -or $kernel.splitTurns -lt 427 -or $kernel.splitWaves -lt 16065) {
+            throw "Incomplete split comparison. See $log"
+        }
+        Write-Output $slime[0].Line
+        $phase=@(Select-String -LiteralPath $log -Pattern 'PHASE KERNEL setupSteps=(\d+) branchSteps=(\d+) fourTargets=checked$' -CaseSensitive)
+        if ($phase.Count -ne 1) { throw "Missing phase replay. See $log" }
+        $g=$phase[0].Matches[0].Groups
+        $kernel['setupSteps']=[int]$g[1].Value
+        $kernel['branchSteps']=[int]$g[2].Value
+        if ($kernel.setupSteps -lt 49 -or $kernel.branchSteps -lt 36) { throw "Incomplete phase replay. See $log" }
+        Write-Output $phase[0].Line
+        $resumed=@(Select-String -LiteralPath $log -Pattern 'RESUMED PHASE roots=(\d+) actions=(\d+)$' -CaseSensitive)
+        if ($resumed.Count -ne 1) { throw "Missing phase recapture. See $log" }
+        $g=$resumed[0].Matches[0].Groups
+        $kernel['resumedRoots']=[int]$g[1].Value
+        $kernel['resumedActions']=[int]$g[2].Value
+        if ($kernel.resumedRoots -lt 18 -or $kernel.resumedActions -lt 96) { throw "Incomplete phase recapture. See $log" }
+        Write-Output $resumed[0].Line
+        $kernel['solverSha256']=$solverHash
+        $kernel['guard']=$guard
+        $kernel | ConvertTo-Json | Set-Content -LiteralPath "$work\kernel.json" -Encoding UTF8
+        if ($Mode -eq 'kernel-check') {
+            if ($Report) { Copy-Item -LiteralPath "$work\kernel.json" -Destination $Report -Force }
+            return
+        }
         if ($Report) {
-            [ordered]@{solverSha256=$solverHash; passed=$true; cases=$expected; optima=$optima;
-                forecastStarts=$starts; forecastFrames=$frames} |
-                ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Report -Encoding UTF8
+            if (!$Legacy) { $execution['kernel']=$kernel }
+            $execution | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Report -Encoding UTF8
         }
         Select-String -LiteralPath $log -Pattern 'EXECUTION (PASS|DONE) ' -Encoding UTF8 | ForEach-Object { Write-Output $_.Line }
         return
@@ -333,7 +500,10 @@ try {
             Write-Host "Checked resume during planning: $planner, into native search: $native, refining wins: $refine"
             if (!$planner -or $native -ne $defeats -or $refine -ne $wins) { throw "Resume coverage incomplete. Try -SliceMs 1. See $log" }
         }
-        if ($Against -or $Mode -eq 'belt') {
+        if ($ExpectNumeric -and $Mode -eq 'belt') {
+            & python -X utf8 -B "$PSScriptRoot\tools\deep_compare.py" --numeric-belt $work $Report
+            if ($LASTEXITCODE -ne 0) { throw "Numeric belt audit failed. See $Report" }
+        } elseif ($Against -or $Mode -eq 'belt') {
             $auditArgs = @()
             if ($Against) { $auditArgs += $Against }
             $auditArgs += $Report
@@ -342,7 +512,13 @@ try {
             & python -X utf8 -B "$PSScriptRoot\tools\audit.py" @auditArgs
             if ($LASTEXITCODE -ne 0) { throw "Invalid audit, reference or quality regression. See $Report" }
         }
-        Write-Host "Validated $expected solver runs, $Report"
+        if ($numericGuards) {
+            $wins=@($rows | Where-Object { $_.status -ceq 'verified' -and $_.win -ceq '1' -and $_.verified -ceq '1' }).Count
+            $refused=@($rows | Where-Object { $_.status -ceq 'unsupported' -and $_.win -ceq '0' -and $_.verified -ceq '0' }).Count
+            if ($wins+$refused -ne $expected) { throw "Unaccounted numeric guard result. See $Report" }
+            Write-Host "Numeric guards verified wins=$wins unsupported=$refused, $Report"
+        } elseif ($NumericPair) { Write-Host "Recorded $expected runs for paired validation, $Report" }
+        else { Write-Host "Validated $expected solver runs, $Report" }
         return
     } elseif (!(Select-String -LiteralPath $log -Pattern 'BENCH case=' -Quiet) -or
               !(Select-String -LiteralPath $log -Pattern 'BENCH DONE' -Quiet)) {

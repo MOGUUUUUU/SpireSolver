@@ -26,7 +26,10 @@ public final class DeckTransitionsTest {
         for(int i=0;i<added;i++) discard.add(3);
         for(int i=0;i<deck.in.handSize && hand.size()<10;i++) {
             if(draw.isEmpty()) {
-                if(discard.isEmpty()) break;
+                // The initial request stops at two empty piles. If a
+                // partial draw has already happened, its queued shuffle
+                // still runs even when there is nothing to move.
+                if(discard.isEmpty() && i==0) break;
                 if(next>=deck.in.seeds.length) {
                     assert deck.afterDraw(s,added)==null;
                     assert deck.afterDraw(s,added)==null;
@@ -34,6 +37,7 @@ public final class DeckTransitionsTest {
                 }
                 draw.addAll(discard); discard.clear();
                 Collections.shuffle(draw,new Random(deck.in.seeds[next++]));
+                if(draw.isEmpty()) break;
             }
             hand.add(draw.remove(draw.size()-1));
         }

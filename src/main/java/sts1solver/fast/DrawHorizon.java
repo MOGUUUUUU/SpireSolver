@@ -47,7 +47,9 @@ final class DrawHorizon {
 
     static DrawHorizon inspect(Input in) {
         // Only use a schedule that is independent of damage and card order.
-        if(in.utilityPotion() || in.branching || in.enemies!=1 || in.stance!=NEUTRAL || in.slots!=0 ||
+        // A bonus can already be pending at a mid-turn root, even if its
+        // source is no longer in the active piles. The cap assumes fixed energy.
+        if(in.utilityPotion() || in.pendingEnergy() || in.branching || in.enemies!=1 || in.stance!=NEUTRAL || in.slots!=0 ||
                 in.statusToken!=0 || in.frames[0]==null || in.frames[0].sleeping ||
                 in.orbs!=0 || in.poison!=0 || in.curl!=0 || in.handSize<=0 || in.handSize>10 || in.recharge<=0
                 || in.recharge>=6) return null;

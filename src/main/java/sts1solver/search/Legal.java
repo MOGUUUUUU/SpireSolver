@@ -355,8 +355,9 @@ public final class Legal {
                 throw new ReplayException("the line cannot be replayed: " + describe(a)
                         + " -- not-settled: no selection screen is open");
             }
-            if (!Driver.resolveSelectionByNames(a.choice, a.choiceDisplay, a.choiceUuids,
-                    a.choicePrints, a.moved, a.movedUuids)) {
+            if (!Driver.resolveSelectionByNames(Solver.firstScreen(a.choice), Solver.firstScreen(a.choiceDisplay),
+                    Solver.firstScreen(a.choiceUuids), Solver.firstScreen(a.choicePrints),
+                    Solver.firstScreen(a.moved), Solver.firstScreen(a.movedUuids), Solver.firstScreen(a.movedPrints))) {
                 String why = Driver.lastSelectionFailure();
                 throw new ReplayException("the line cannot be replayed: " + describe(a)
                         + " -- not-offered: the screen does not offer it ("
