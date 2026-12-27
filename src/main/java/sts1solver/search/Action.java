@@ -84,6 +84,10 @@ public final class Action {
     /** The turn this action left the fight in, or -1 when unknown. */
     public int turnAfter = -1;
 
+    /** Display-only end state of an expanded branch. Never execute from these
+     * estimates. A verified route reads the replay's Step instead. */
+    public int previewHp = -1, previewEnergy = -1;
+
     /**
      * B129 (user m05700): whether the fight was left behind when this action finished.
      *

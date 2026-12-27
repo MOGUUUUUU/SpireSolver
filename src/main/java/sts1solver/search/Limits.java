@@ -352,6 +352,14 @@ public final class Limits {
         write("potions.directive." + slot, value == null ? "" : value);
     }
 
+    static String potionExpectation(int slot) {
+        return read("potions.expectedHp." + slot, "");
+    }
+
+    static void setPotionExpectation(int slot, String value) {
+        write("potions.expectedHp." + slot, value);
+    }
+
     /** m00448: the whole-belt ban, the old {@code search.potions=ban} switch, without the toggle. */
     public static void setPotionsBanned(boolean banned) {
         potionsForced = null;

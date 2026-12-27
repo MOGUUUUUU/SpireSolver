@@ -104,6 +104,28 @@ final class NativeTactics {
     long inspectUs,planUs,replayUs;
     String outcome="skip";
 
+    Estimate estimate() {
+        if(!pending) return null;
+        if(!phased) {
+            if(route!=null && route.moves!=null) return new Estimate(route.loss,route.potions,route.round);
+            return turnSearch==null ? null : turnSearch.estimate();
+        }
+        PhasePlanner.Proposal prior=phasePlan!=null?phasePlan:incumbent;
+        Estimate active=phaseSearch==null?null:phaseSearch.estimate();
+        if(prior==null || !prior.win) return active;
+        if(active!=null && TurnPlanner.prefer(in.potionExpectedHp,active.loss,active.potions,active.round,
+                prior.loss,prior.used,prior.round)) return active;
+        return new Estimate(prior.loss,prior.used,prior.round);
+    }
+
+    public String estimatePotionName() {
+        Estimate plan=estimate();
+        AbstractPlayer player=AbstractDungeon.player;
+        if(plan==null || plan.potions==0 || slot<0 || player==null || slot>=player.potions.size()) return "";
+        AbstractPotion potion=player.potions.get(slot);
+        return potion==null || potion instanceof PotionSlot || potion.name==null ? "" : potion.name;
+    }
+
     String counters() {
         return " proposals="+generated+" rounds="+expanded+" samples="+samples
                 +" attempts="+attempts+" rejected="+rejected+" tactics="+outcome+" rolls="+rolls
@@ -328,6 +350,8 @@ final class NativeTactics {
                 else in.strengthPotion=potency;
             }
         }
+        if(slot>=0 && !in.forced)
+            in.potionExpectedHp=PotionPolicy.expectedHp(slot,p.potions.get(slot).ID);
         if(optionalBelt && in.attrition) {
             // Keep the attrition horizon strictly potion-free. A covered
             // win is eligible only if it can realize the full loss bound.
@@ -558,19 +582,20 @@ final class NativeTactics {
         if(pass==PhasePass.DIVERSITY) phaseSearch.preferDeckDiversity();
         if(pass==PhasePass.ACID) phaseSearch.focusAcid();
     }
-    private static boolean preferred(PhasePlanner.Proposal a,PhasePlanner.Proposal b) {
+    private static boolean preferred(PhasePlanner.Proposal a,PhasePlanner.Proposal b,int price) {
         if(a.moves==null) return false;
         if(b==null || a.win!=b.win) return b==null || a.win;
         if(!a.win) return a.remaining<b.remaining;
-        if(a.loss!=b.loss) return a.loss<b.loss;
-        if(a.used!=b.used) return a.used<b.used;
-        return a.round<b.round;
+        return TurnPlanner.prefer(price,a.loss,a.used,a.round,b.loss,b.used,b.round);
     }
     // Each completed pass owns its proposal. Only strict improvements
     // displace the incumbent, so the most recent displaced win ranks first.
     // Reuse its existing checkpoints without retaining the old search.
     static final class PhaseBackups {
         private final ArrayDeque<PhasePlanner.Proposal> wins=new ArrayDeque<>(2);
+        private final int price;
+        PhaseBackups() { this(0); }
+        PhaseBackups(int price) { this.price=price; }
         private static boolean complete(PhasePlanner.Proposal p) {
             if(p==null || !p.win || p.moves==null || p.moves.length==0 ||
                     p.checkpoints==null || p.checkpoints.length!=p.moves.length) return false;
@@ -578,7 +603,7 @@ final class NativeTactics {
             return true;
         }
         void displaced(PhasePlanner.Proposal prior,PhasePlanner.Proposal winner) {
-            if(!complete(prior) || !complete(winner) || !preferred(winner,prior)) return;
+            if(!complete(prior) || !complete(winner) || !preferred(winner,prior,price)) return;
             wins.removeIf(p->Arrays.equals(p.moves,winner.moves) || Arrays.equals(p.moves,prior.moves));
             if(Arrays.equals(prior.moves,winner.moves)) return;
             if(wins.size()==2) wins.removeLast();
@@ -602,10 +627,10 @@ final class NativeTactics {
             // Additional basic-deck passes may only replace a completed
             // first-pass line with an actual win.
             boolean winOnly=phasePass==PhasePass.DIVERSITY || phasePass==PhasePass.ACID;
-            if((!winOnly || proposed.win) && preferred(proposed,incumbent)) {
+            if((!winOnly || proposed.win) && preferred(proposed,incumbent,in.potionExpectedHp)) {
                 phaseSearch.fillCheckpoints();
                 if(incumbent!=null && incumbent.win) {
-                    if(phaseBackups==null) phaseBackups=new PhaseBackups();
+                    if(phaseBackups==null) phaseBackups=new PhaseBackups(in.potionExpectedHp);
                     phaseBackups.displaced(incumbent,proposed);
                 }
                 incumbent=proposed;

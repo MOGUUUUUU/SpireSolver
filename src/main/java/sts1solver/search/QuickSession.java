@@ -32,12 +32,15 @@ public final class QuickSession {
     private String path = "beam";
     public String searchPath() { return path; }
     public boolean planning() { return inspectTactics && tactics!=null && tactics.pending; }
+    public sts1solver.fast.TurnPlanner.Estimate estimate() { return planning() ? tactics.estimate() : null; }
+    public String estimatePotionName() { return planning() ? tactics.estimatePotionName() : ""; }
     public boolean refining() { return retained!=null; }
     /** m00448: not final -- resume() hands the job a whole new round of budget. */
     private long budgetMs;
     private final boolean narrowDeep;
     /** B119: not final -- a paused span is handed back instead of being billed to the budget. */
     private long startedAt = System.currentTimeMillis();
+    private long rateStartNs = System.nanoTime();
 
     private Solver.PortfolioSession portfolio;
     /* B177 (user m23168, option C): ONE session runs the whole ladder. The narrow rung and every
@@ -185,6 +188,7 @@ public final class QuickSession {
         this.paused = false;
         this.stopRequested = false;
         this.startedAt += idle;
+        this.rateStartNs += idle * 1000000L;
         if (this.lastProgressAt != 0L) {
             this.lastProgressAt = now;
         }
@@ -198,6 +202,14 @@ public final class QuickSession {
 
     public Solver.Result result() {
         return this.best;
+    }
+
+    /** Finished tiers and a retained refinement winner are already replayed.
+     * Reading either is safe between slices and never initiates a replay. */
+    public Solver.Result verifiedWinner() {
+        Solver.Result r = session != null ? session.result() : portfolio != null ? portfolio.result() : null;
+        if (eligible(r) && (!eligible(best) || Solver.better(r, best))) return r;
+        return eligible(best) ? best : null;
     }
 
     public long budgetMs() {
@@ -216,6 +228,7 @@ public final class QuickSession {
             return;
         }
         this.startedAt += ms;
+        this.rateStartNs += ms * 1000000L;
         if (this.lastProgressAt != 0L) {
             this.lastProgressAt += ms;
         }
@@ -231,6 +244,11 @@ public final class QuickSession {
         return System.currentTimeMillis() - this.startedAt;
     }
 
+    /** Preserve sub-millisecond solves for the speed readout without changing deadlines. */
+    public double measuredMs() {
+        return Math.max(0L, System.nanoTime() - rateStartNs) / 1000000.0;
+    }
+
     public int nodes() {
         int n = this.finishedNodes;
         if (this.portfolio != null) {
@@ -244,6 +262,12 @@ public final class QuickSession {
             this.lastProgressAt = System.currentTimeMillis();
         }
         return n;
+    }
+
+    /** Displayed work includes compact candidate states even when a native
+     * fallback follows. Those states do not consume the native node cap. */
+    public long workNodes() {
+        return (long)nodes() + (tactics == null ? 0 : tactics.generated);
     }
 
     /** Harness hook (B177): rungs the single session was given (1 = no widening ladder). */
@@ -366,7 +390,7 @@ public final class QuickSession {
         if (ms < 200L) {
             return 0L;
         }
-        return this.nodes() * 1000L / ms;
+        return workNodes() * 1000L / ms;
     }
 
     /** Milliseconds since the node counter last moved. */
@@ -487,6 +511,7 @@ public final class QuickSession {
             this.paused = false;
             this.pausedAt = 0L;
             this.startedAt += idle;
+            this.rateStartNs += idle * 1000000L;
             if (this.lastProgressAt != 0L) {
                 this.lastProgressAt = System.currentTimeMillis();
             }

@@ -4,6 +4,8 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
+import sts1solver.Gameplay.Bottle;
+import sts1solver.search.PotionPolicy;
 
 /**
  * Game-independent renderer. Positions and hit regions are both in top-left pixels.
@@ -19,14 +21,25 @@ final class BattleView {
     static class State {
         int width=820, height=440, scroll, sideScroll, current, memory, limit, opacity=96;
         boolean collapsed, search, play, settling, ready, autoSearch, autoPlay, won, paused, refine, hasPlan, canCopy, copied, guide;
-        String side="", hover="", outcome="", status="", message="", details="", seconds="", pace="", notice="";
+        String side="", hover="", outcome="", status="", message="", details="", notice="", speed="";
+        String export="导出日志", dropdown="", menuBottle="";
+        int seconds, pace, menuScroll=-1;
+        boolean potionsAllowed=true;
+        boolean noWin;
+        RouteMetrics summary;
+        List<Bottle> bottles = new ArrayList<>();
         List<Turn> turns = new ArrayList<>();
         List<String> items = new ArrayList<>();
+        void closeMenu() { dropdown=menuBottle=""; menuScroll=-1; }
     }
     static final class Turn {
-        final String title, stats;
+        final String title, stats, resources, potions;
+        final boolean damaged;
         final List<Pill> pills = new ArrayList<>();
-        Turn(String title, String stats) { this.title=title; this.stats=stats; }
+        Turn(String title, String stats, String resources, boolean damaged, String potionNames) {
+            this.title=title; this.stats=stats; this.resources=resources;
+            this.damaged=damaged; this.potions=potionNames.isEmpty()?"":"用药 "+potionNames;
+        }
         Turn add(String text, int color, int step) {
             pills.add(new Pill(text,color,step));
             return this;
@@ -47,13 +60,23 @@ final class BattleView {
     private final Graphics2D g;
     private final Font font = new Font("Microsoft YaHei UI", Font.PLAIN,14);
     final BufferedImage image;
-    int maxScroll, maxSide, actualScroll;
+    int maxScroll, maxSide, actualScroll, menuStart, maxMenu;
     private int origin;
     BattleView(State state) {
+        this(state,null);
+    }
+    BattleView(State state, BufferedImage reuse) {
         s=state;
         int w=s.width, h=s.height;
-        image=new BufferedImage(w+(s.side.isEmpty()?0:SIDE),h,BufferedImage.TYPE_INT_ARGB);
+        int fullWidth=w+(s.side.isEmpty()?0:SIDE);
+        image=reuse!=null && reuse.getWidth()==fullWidth && reuse.getHeight()==h
+                ?reuse:new BufferedImage(fullWidth,h,BufferedImage.TYPE_INT_ARGB);
         g=image.createGraphics();
+        if(image==reuse) {
+            g.setComposite(AlphaComposite.Clear);
+            g.fillRect(0,0,fullWidth,h);
+            g.setComposite(AlphaComposite.SrcOver);
+        }
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         panel(w,h);
@@ -73,6 +96,7 @@ final class BattleView {
             origin=w+GAP;
             g.translate(origin,0);
             sidebar(SIDE-GAP,h);
+            if(menu!=null) dropdown(h);
         }
         g.dispose();
     }
@@ -102,6 +126,9 @@ final class BattleView {
         return g.getFontMetrics();
     }
     private void text(String str,int x,int cy,int w,int size,int tint,int align) {
+        text(str,x,cy,w,size,tint,align,"");
+    }
+    private void text(String str,int x,int cy,int w,int size,int tint,int align,String damage) {
         if(str.isEmpty() || w<10) return;
         FontMetrics fm=metrics(size);
         if(fm.stringWidth(str)>w) {
@@ -109,8 +136,20 @@ final class BattleView {
             while(i<str.length() && fm.stringWidth(str.substring(0,i+1)+"…")<=w) i++;
             str=str.substring(0,i)+"…";
         }
+        int left=x+(w-fm.stringWidth(str))*align/2, base=cy+(fm.getAscent()-fm.getDescent())/2;
+        int mark=damage.isEmpty()?-1:str.indexOf(damage);
         g.setColor(color(tint));
-        g.drawString(str,x+(w-fm.stringWidth(str))*align/2,cy+(fm.getAscent()-fm.getDescent())/2);
+        if(mark<0) {
+            g.drawString(str,left,base);
+            return;
+        }
+        String prefix=str.substring(0,mark);
+        g.drawString(prefix,left,base);
+        left+=fm.stringWidth(prefix);
+        g.setColor(color(RED));
+        g.drawString(damage,left,base);
+        g.setColor(color(tint));
+        g.drawString(str.substring(mark+damage.length()),left+fm.stringWidth(damage),base);
     }
     private void button(String id,String name,int x,int y,int w,boolean enabled) {
         boolean selected=id.equals(s.side);
@@ -123,32 +162,41 @@ final class BattleView {
     }
     private void header(int w) {
         hit("drag",0,0,w,54);
-        text("尖塔求解",14,29,w-340,16,WHITE,0);
-        button("potion","药水",w-324,12,54,true);
-        button("growth","成长",w-262,12,54,true);
-        button("relic","遗物",w-200,12,54,true);
+        text("尖塔求解",14,29,90,16,WHITE,0);
+        text(s.speed,108,29,w-388,13,SOFT,0);
+        button("potion","药水",w-262,12,54,true);
+        button("growth","成长",w-200,12,54,true);
         button("settings","设置",w-138,12,54,true);
         button("fold",s.collapsed?"展开":"收起",w-76,12,64,true);
         box(12,55,w-24,1,0,BORDER,BORDER);
     }
     private void body(int w,int h) {
-        box(12,65,w-24,36,6,SURFACE,LINE);
-        text("当前路线摘要",22,83,120,14,WHITE,0);
-        text(s.outcome,142,83,w-166,14,s.won?GREEN:s.search?SOFT:GOLD,2);
-        routes(w,h-292);
+        int size=w<620?13:14;
+        boolean wrap=s.summary!=null && !s.summary.potionNames.isEmpty() &&
+                metrics(size).stringWidth(s.outcome)>w-150;
+        int extra=wrap?14:0;
+        box(12,65,w-24,36+extra,6,SURFACE,LINE);
+        text("当前路线摘要",22,83+extra/2,105,14,WHITE,0);
+        String damage=s.summary!=null && s.summary.loss>0?s.summary.lossText():"";
+        text(wrap?s.summary.budget(false):s.outcome,128,wrap?79:83,w-150,size,
+                s.noWin?RED:s.won?GREEN:s.search?SOFT:GOLD,2,damage);
+        if(wrap) text(s.summary.potionNames,128,100,w-150,13,POTION,2);
+        routes(w,h-292-extra,110+extra);
         int y=h-174;
         box(12,y,w-24,51,6,SURFACE,LINE);
         box(22,y+7,82,23,4,RAISED,LINE);
-        text(s.status,22,y+18,82,13,s.search?BLUE:s.won?GREEN:GOLD,1);
-        text(s.message,116,y+18,w-142,15,WHITE,0);
+        text(s.status,22,y+18,82,13,s.noWin?RED:s.search?BLUE:s.won?GREEN:GOLD,1);
+        text(s.message,116,y+18,w-142,15,s.noWin && s.message.contains("未找到胜局")?RED:WHITE,0);
         text(s.notice.isEmpty()?s.details:s.notice,24,y+38,w-48,13,s.notice.isEmpty()?SOFT:GOLD,0);
         box(12,h-115,w-24,1,0,BORDER,BORDER);
     }
-    private void routes(int w,int view) {
-        int top=110, end=w-(w>=700?238:182), y=0;
+    private void routes(int w,int view,int top) {
+        boolean compact=w<700;
+        int end=w-(compact?30:238), y=0;
         hit("routes",12,top,w-24,view);
         if(s.turns.isEmpty()) {
-            text(s.search?"正在搜索整场路线…":"等待搜索结果",12,top+view/2,w-24,14,MUTED,1);
+            text(s.noWin?"本轮未找到胜局":s.search?"正在搜索整场路线…":"等待搜索结果",
+                    12,top+view/2,w-24,14,s.noWin?RED:MUTED,1);
             return;
         }
         int n=s.turns.size(), active=-1;
@@ -167,7 +215,9 @@ final class BattleView {
                     focus=y+py;
                 }
             }
-            heights[i]=py+36;
+            heights[i]=py+36+(compact && !row.stats.isEmpty()?20:0);
+            if(!row.potions.isEmpty() && metrics(13).stringWidth(row.potions)>(compact?w-330:w-end-35))
+                heights[i]+=20;
             y+=heights[i]+8;
         }
         maxScroll=Math.max(0,y-8-view);
@@ -185,14 +235,30 @@ final class BattleView {
                 box(12,y,w-32,rh,6,current?RAISED:SURFACE,current?0x395363:LINE);
                 if(current) box(20,y+8,3,rh-16,1,BLUE,BLUE);
                 text(t.title,32,y+rh/2,70,14,current?BLUE:WHITE,0);
-                text(t.stats,end+5,y+rh/2,w-end-35,13,SOFT,2);
+                boolean separate=!t.potions.isEmpty() && metrics(13).stringWidth(t.potions)>(compact?w-330:w-end-35);
+                int bottom=y+rh-(separate?20:0);
+                String damage=t.damaged?t.stats:"";
+                if(compact || !t.potions.isEmpty() && !separate) {
+                    int tx=compact?104:end+5, tw=w-tx-30;
+                    int cy=compact?bottom-15:(y+bottom)/2-9;
+                    text(t.stats+"    "+t.resources,tx,cy,tw,13,SOFT,compact?0:2,damage);
+                    if(compact && !separate) text(t.potions,tx+194,cy,tw-194,13,POTION,0);
+                    if(!compact) text(t.potions,tx,cy+18,tw,13,POTION,2);
+                } else {
+                    int mid=(y+bottom)/2;
+                    text(t.stats,end+5,t.resources.isEmpty()?mid:mid-9,w-end-35,13,t.damaged?RED:WHITE,2);
+                    text(t.resources,end+5,mid+9,w-end-35,13,SOFT,2);
+                }
+                if(separate) text(t.potions,104,y+rh-15,w-136,13,POTION,2);
                 for(Pill p:t.pills) {
                     boolean next=p.step==s.current && current;
                     boolean past=p.step>=0 && p.step<s.current;
                     int py=y+p.y;
                     box(p.x,py,p.w,28,4,next?0x343133:RAISED,next?GOLD:current?BORDER:LINE);
                     box(p.x+8,py+7,3,14,0,past?MUTED:p.color,past?MUTED:p.color);
-                    text(p.text,p.x+16,py+14,p.w-21,14,next?0xffdf7a:past?MUTED:WHITE,0);
+                    int loss=p.text.lastIndexOf("预计 -");
+                    text(p.text,p.x+16,py+14,p.w-21,14,next?0xffdf7a:past?MUTED:WHITE,0,
+                            loss<0?"":p.text.substring(loss));
                 }
                 g.setComposite(AlphaComposite.SrcOver);
             }
@@ -227,7 +293,7 @@ final class BattleView {
             button("battle","执行本场战斗",256,y+42,132,s.ready && !s.settling);
         }
         if(s.collapsed) {
-            text(s.status,396,y+16,w-412,13,s.won?GREEN:BLUE,2);
+            text(s.status,396,y+16,w-412,13,s.noWin?RED:s.won?GREEN:BLUE,2);
             return;
         }
         int used=Math.min(w-254,(int)((long)(w-254)*s.memory/Math.max(1,s.limit)));
@@ -235,40 +301,124 @@ final class BattleView {
         box(230,h-20,w-254,8,4,RAISED,RAISED);
         if(used>0) box(230,h-20,used,8,4,BLUE,BLUE);
     }
-    private void settings(int w,int h) {
-        String[] titles={"搜索时限","出牌间隔","面板不透明度","面板位置及尺寸","当前路线","游戏内出牌指引"};
-        String[] labels={s.seconds,s.pace,s.opacity+"%","恢复默认",s.copied?"已复制":"复制路线",s.guide?"已开启":"已关闭"};
-        String[] ids={"seconds","pace","opacity","reset","copy","guide"};
-        int stride=Math.min(50,(h-102)/ids.length);
-        for(int i=0;i<ids.length;i++) {
-            int y=62+i*stride;
-            box(12,y,w-24,40,6,SURFACE,LINE);
-            text(titles[i],20,y+20,w-150,14,WHITE,0);
-            button(ids[i],labels[i],w-126,y+3,110,i!=4 || s.canCopy && !s.search);
+    private static final int[] SECONDS=Budget.secondsOptions(), OPACITY={65,80,96,100};
+    private static final int[] ALLOWED={1,0}, MODES={0,1,2}, HP=new int[100];
+    static { for(int i=0;i<HP.length;i++) HP[i]=i; }
+    private String menu;
+    private int[] choices;
+    private int selected, anchorX, anchorY, menuWidth;
+    static boolean selector(String id) {
+        return id.equals("seconds") || id.equals("pace") || id.equals("opacity")
+                || id.startsWith("slot") || id.startsWith("hp");
+    }
+    static String choiceLabel(String id,int value) {
+        if(id.equals("seconds")) return value==0?"不限":value+" 秒";
+        if(id.equals("pace")) return value+" ms";
+        if(id.equals("opacity")) return value+"%";
+        if(id.equals("slot0")) return value==1?"允许":"禁用";
+        if(id.startsWith("slot")) return PotionPolicy.label(PotionPolicy.Mode.values()[value]);
+        return value+" HP";
+    }
+    private void select(String id,int value,int[] options,int x,int y,int w,boolean enabled) {
+        boolean active=enabled && id.equals(s.dropdown);
+        int ink=enabled?WHITE:MUTED;
+        box(x,y,w,34,6,!enabled?SURFACE:active?0x233949:id.equals(s.hover)?HOVER:RAISED,
+                !enabled?LINE:active||id.equals(s.hover)?BLUE:BORDER);
+        text(choiceLabel(id,value),x+6,y+17,w-26,14,ink,1);
+        int right=x+w-12;
+        g.setColor(color(active?BLUE:ink));
+        int d=active?-2:2;
+        g.drawLine(right-4,y+17-d,right,y+17+d);
+        g.drawLine(right,y+17+d,right+4,y+17-d);
+        if(enabled) hit(id,x,y,w,34);
+        if(active) {
+            menu=id; choices=options; selected=value;
+            anchorX=x; anchorY=y; menuWidth=w;
         }
-        text("点击数值切换档位。",14,h-30,w-28,13,SOFT,0);
-        text("时限从下次搜索生效，首领战翻倍。",14,h-13,w-28,13,SOFT,0);
+    }
+    // Draw last so the option list owns all covered hits, including the padding.
+    private void dropdown(int h) {
+        int n=Math.min(8,choices.length), stride=28;
+        int height=n*stride+8, top=anchorY+36;
+        if(top+height>h-8) top=anchorY-height-2;
+        if(top<8) {
+            // Compact panels can fit all presets when the list opens beside the control.
+            top=Math.max(8,Math.min(h-height-8,anchorY-height/2));
+            anchorX=anchorX>=menuWidth+16?anchorX-menuWidth-5:anchorX+menuWidth+5;
+        }
+        int index=0;
+        for(int i=0;i<choices.length;i++) if(choices[i]==selected) index=i;
+        maxMenu=choices.length-n;
+        menuStart=Math.max(0,Math.min(maxMenu,s.menuScroll<0?index-n/2:s.menuScroll));
+        box(anchorX,top,menuWidth,height,6,RAISED,BLUE);
+        hit("menu",anchorX,top,menuWidth,height);
+        for(int i=0;i<n;i++) {
+            int value=choices[i+menuStart], y=top+4+i*stride;
+            String id="pick:"+menu+":"+value;
+            boolean current=value==selected, hover=id.equals(s.hover);
+            if(current || hover)
+                box(anchorX+4,y,menuWidth-8,stride,4,hover?BORDER:0x233949,hover?BORDER:0x233949);
+            text(choiceLabel(menu,value),anchorX+4,y+stride/2,menuWidth-10,14,current?BLUE:WHITE,1);
+            hit(id,anchorX+3,y,menuWidth-6,stride);
+        }
+        if(maxMenu>0) {
+            int track=height-12, knob=Math.max(14,track*n/choices.length);
+            box(anchorX+menuWidth-5,top+6+(track-knob)*menuStart/maxMenu,3,knob,1,MUTED,MUTED);
+        }
+    }
+    private void settings(int w,int h) {
+        String[] titles={"搜索时限","出牌间隔","面板不透明度","面板位置及尺寸","当前路线","游戏内出牌指引","诊断日志"};
+        int stride=Math.min(48,(h-88)/titles.length);
+        for(int i=0;i<titles.length;i++) {
+            int y=60+i*stride, x=w-126;
+            text(titles[i],16,y+17,w-148,14,WHITE,0);
+            switch(i) {
+                case 0: select("seconds",s.seconds,SECONDS,x,y,110,true); break;
+                case 1: select("pace",s.pace,AutoPace.PROFILE_MS,x,y,110,true); break;
+                case 2: select("opacity",s.opacity,OPACITY,x,y,110,true); break;
+                case 3: button("reset","恢复默认",x,y,110,true); break;
+                case 4: button("copy",s.copied?"已复制":"复制路线",x,y,110,s.canCopy && !s.search); break;
+                case 5: button("guide",s.guide?"已开启":"已关闭",x,y,110,true); break;
+                case 6: button("export",s.export,x,y,110,!s.export.equals("导出中…")); break;
+            }
+        }
+        text("时限下次搜索生效，首领战翻倍。",14,h-17,w-28,13,SOFT,0);
+    }
+    private void potions(int w,int h) {
+        boolean editable=!s.play && !s.settling;
+        text("全部药水",16,80,114,14,WHITE,0);
+        select("slot0",s.potionsAllowed?1:0,ALLOWED,w-126,63,110,editable);
+        int rows=Math.max(1,(h-153)/65);
+        maxSide=Math.max(0,s.bottles.size()-rows);
+        int start=Math.min(s.sideScroll,maxSide);
+        for(int i=start;i<Math.min(s.bottles.size(),start+rows);i++) {
+            int y=104+(i-start)*65;
+            Bottle bottle=s.bottles.get(i);
+            box(12,y,w-24,61,6,SURFACE,LINE);
+            text("槽 "+(i+1)+"   "+(bottle==null?"空":bottle.name),20,y+(bottle==null?30:13),
+                    w-40,14,bottle==null?MUTED:WHITE,0);
+            if(bottle==null) continue;
+            boolean active=editable && s.potionsAllowed;
+            boolean smart=bottle.mode==PotionPolicy.Mode.SMART;
+            select("slot"+(i+1),bottle.mode.ordinal(),MODES,18,y+23,80,active);
+            text("预期省血",104,y+40,60,13,smart?SOFT:MUTED,0);
+            select("hp"+(i+1),bottle.hp,HP,168,y+23,86,active && smart);
+        }
+        text("智能仅在省血超过预期时用药，胜利优先。",14,h-33,w-28,12,SOFT,0);
+        text(s.dropdown.startsWith("hp")?"滚轮选择 0 至 99 HP":maxSide>0?
+                "滚轮查看更多药水    "+(start+1)+" / "+s.bottles.size():"修改后请重新搜索。",14,h-15,w-28,13,MUTED,0);
     }
     private void sidebar(int w,int h) {
         panel(w,h);
         hit("sidebar",0,0,w,h);
         boolean pot=s.side.equals("potion");
         boolean config=s.side.equals("settings");
-        text(config?"设置":pot?"药水策略":s.side.equals("relic")?"当前遗物":"成长收益",14,29,172,16,WHITE,0);
+        text(config?"设置":pot?"药水策略":"成长收益",14,29,172,16,WHITE,0);
         button("close","关闭",w-66,12,54,true);
         box(12,55,w-24,1,0,BORDER,BORDER);
-        if(config) {
-            settings(w,h);
-            return;
-        }
-        int rows=(h-100)/42;
-        maxSide=Math.max(0,s.items.size()-rows);
-        int start=Math.min(s.sideScroll,maxSide);
-        for(int i=start;i<Math.min(s.items.size(),start+rows);i++) {
-            int y=66+(i-start)*42;
-            if(pot) button("slot"+i,s.items.get(i),12,y,w-24,!s.play && !s.settling);
-            else text(s.items.get(i),16,y+17,w-32,14,SOFT,0);
-        }
-        text(maxSide>0?"滚轮查看更多  "+(start+1)+" / "+s.items.size():pot?"点击切换策略，重新搜索后生效":"",14,h-20,w-28,13,MUTED,0);
+        if(config) settings(w,h);
+        else if(pot) potions(w,h);
+        else for(int i=0;i<s.items.size();i++)
+            text(s.items.get(i),16,83+i*42,w-32,14,SOFT,0);
     }
 }

@@ -61,6 +61,10 @@ foreach ($f in @($java,$SolverJar)+$deps) {
     if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f" }
 }
 $Mode = $Mode.ToLowerInvariant()
+# Paired protocols and their archived CSV/JSON comparison jobs rank raw HP.
+# An unpaired audit with no reference still exercises the installed defaults.
+$referenceFire = $Mode -in @('complex','battle-bench') -and
+    (!$Audit -or $TimedResume -or $Against -or $AuditGroups)
 if ($ExactAttrition -and $Mode -ne 'execution-check') { throw 'ExactAttrition requires execution-check' }
 if ($Mode -eq 'execution-check' -and ($Audit -or $AuditGroups -or $Only)) {
     throw 'execution-check runs fixed integration checks, without benchmark or audit options'
@@ -100,6 +104,7 @@ Write-Host "Harness directory $work"
     pauseAt = $PauseCandidate
     pauseMs = $PauseMillis
     audit = $Audit.IsPresent
+    referenceFire = $referenceFire
     groups = $AuditGroups
     against = $Against
     checkResume = $CheckResume.IsPresent
@@ -142,7 +147,7 @@ if ($TimedResume) {
     # and scenario definitions still come from the selected binary.
     $entry += Join-Path $PSScriptRoot 'src\main\java\sts1solver\probe\BattleBench.java'
 }
-if ($Mode -eq 'belt') {
+if ($Mode -eq 'belt' -or $referenceFire) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\BeltBenchmark.java'
 }
 if ($Mode -eq 'execution-check') {
@@ -174,6 +179,7 @@ if ($PauseCandidate) {
 if ($EdgeAudit) { $argv = @('-Dsts1solver.edgeAudit=true') + $argv }
 if ($Flight) { $argv = @("-XX:FlightRecorderOptions=repository=$env:TEMP","-XX:StartFlightRecording=settings=$PSScriptRoot\tools\bench\solver.jfc,dumponexit=true,filename=$work\solver.jfr") + $argv }
 if ($ExactAttrition) { $argv = @('-Dsts1bench.exactAttrition=true') + $argv }
+if ($referenceFire) { $argv = @('-Dsts1bench.referenceFire=true') + $argv }
 if ($Allocations) { $argv = @('-Dsts1bench.allocations=true') + $argv }
 if ($TimedResume) { $argv = @('-Dsts1bench.timedResume=true') + $argv }
 if ($AuditGroups) { $argv = @("-Dsts1bench.groups=$AuditGroups") + $argv }

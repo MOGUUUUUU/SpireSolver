@@ -6,13 +6,13 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.core.Settings;
-import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.helpers.CardLibrary;
 import com.megacrit.cardcrawl.helpers.input.InputHelper;
-import com.megacrit.cardcrawl.relics.AbstractRelic;
 import sts1solver.Gameplay;
 import sts1solver.SolverMod;
+import sts1solver.diag.BugReport;
 import sts1solver.search.Action;
+import sts1solver.search.Limits;
 import sts1solver.search.Solver;
 import sts1solver.util.Log;
 
@@ -30,7 +30,7 @@ public final class BattlePanel {
     private static Pixmap pixels;
     private static final BattleBounds geometry=new BattleBounds();
     private static int mouseX, mouseY;
-    private static String drag="", queued="", notice="";
+    private static String drag="", queued="";
     private static long noticeUntil, nextRefresh;
     private static boolean loaded, failed, changed=true, captured;
     private static Solver.Result lastPlan;
@@ -77,7 +77,7 @@ public final class BattlePanel {
     private static void bounds() {
         scale=BattleBounds.scale(Settings.WIDTH,Settings.HEIGHT,Settings.scale);
         s.collapsed=Panel.collapsed();
-        if(s.collapsed) s.side="";
+        if(s.collapsed) { s.side=""; s.closeMenu(); }
         geometry.fit((int)(Settings.WIDTH/scale),(int)(Settings.HEIGHT/scale),s.collapsed,!s.side.isEmpty());
         changed|=geometry.width!=s.width || geometry.height!=s.height;
         s.width=geometry.width;
@@ -98,6 +98,7 @@ public final class BattlePanel {
         if(!enabled() || view==null || !Hud.visible() || !PhaseGate.hot() ||
                 !Gameplay.showBattlePanel() || System.currentTimeMillis()<Hud.demoUntil) return;
         String id=hit();
+        if(!s.dropdown.isEmpty() && id.isEmpty()) id="dismiss";
         if(!id.isEmpty() && InputHelper.justClickedLeft) {
             queued=id;
             captured=true;
@@ -115,6 +116,8 @@ public final class BattlePanel {
             if(!loaded) load();
             if(!Gameplay.showBattlePanel()) {
                 drag=queued="";
+                noticeUntil=0;
+                s.closeMenu();
                 if(view!=null) { dispose(); view=null; lastPlan=null; changed=true; }
                 return;
             }
@@ -126,10 +129,11 @@ public final class BattlePanel {
                 bounds();
                 if(!InputHelper.isMouseDown) { drag=""; save(); }
             }
-            if(id.equals("routes") || id.equals("sidebar") || id.startsWith("slot")) {
+            if(id.equals("routes") || id.equals("sidebar") || BattleView.selector(id) || !s.dropdown.isEmpty()) {
                 int delta=InputHelper.scrolledDown?1:InputHelper.scrolledUp?-1:0;
                 if(delta!=0) {
-                    if(id.equals("routes")) scroll(delta);
+                    if(!s.dropdown.isEmpty()) s.menuScroll=clamp(view.menuStart+delta*3,0,view.maxMenu);
+                    else if(id.equals("routes")) scroll(delta);
                     else s.sideScroll=clamp(s.sideScroll+delta,0,view.maxSide);
                     InputHelper.scrolledDown=InputHelper.scrolledUp=false;
                     changed=true;
@@ -145,20 +149,51 @@ public final class BattlePanel {
             }
         } catch(Throwable t) { fail(t); }
     }
+    private static String bottleId(String id) {
+        if(!id.startsWith("slot") && !id.startsWith("hp")) return "";
+        int i=Integer.parseInt(id.substring(id.startsWith("hp")?2:4))-1;
+        if(i<0 || i>=s.bottles.size() || s.bottles.get(i)==null) return "";
+        return s.bottles.get(i).id;
+    }
+    private static void choose(String id,String expectedId,int value) {
+        switch(id) {
+            case "opacity": s.opacity=value; save(); break;
+            case "seconds": Budget.write(value,Budget.nodes()); break;
+            case "pace": AutoPace.write(value); break;
+            default:
+                boolean hp=id.startsWith("hp");
+                int row=Integer.parseInt(id.substring(hp?2:4));
+                if(Gameplay.selectPotion(row,expectedId,hp,value)) {
+                    noticeUntil=System.currentTimeMillis()+3500;
+                }
+        }
+    }
     private static void activate(String id) {
+        String open=s.dropdown, expectedId=s.menuBottle;
+        s.closeMenu();
+        if(BattleView.selector(id)) {
+            if(!id.equals(open)) {
+                s.dropdown=id;
+                s.menuBottle=bottleId(id);
+            }
+            return;
+        }
+        if(id.startsWith("pick:")) {
+            String[] parts=id.split(":");
+            if(parts.length==3 && parts[1].equals(open)) choose(open,expectedId,Integer.parseInt(parts[2]));
+            return;
+        }
         switch(id) {
             case "drag": case "right": case "bottom": case "size":
                 drag=id; mouseX=mx(); mouseY=my(); geometry.beginDrag();
                 break;
-            case "potion": case "growth": case "relic": case "settings": case "close":
+            case "potion": case "growth": case "settings": case "close":
                 s.side=id.equals("close") || id.equals(s.side)?"":id;
                 s.sideScroll=0;
                 Panel.setCollapsed(false); break;
             case "fold": Panel.setCollapsed(!Panel.collapsed()); s.side=""; save(); break;
             case "reset": geometry.reset(); save(); break;
-            case "opacity": s.opacity=s.opacity==96?80:s.opacity==80?65:s.opacity==65?100:96; save(); break;
-            case "seconds": Budget.cycleSeconds(); break;
-            case "pace": AutoPace.cycle(); break;
+            case "export": BugReport.export(); break;
             case "guide": s.guide=!s.guide; save(); break;
             case "copy": Gameplay.copyPlan(); break;
             case "autoSearch": Gameplay.setAutoSearch(!Gameplay.autoSearch()); save(); break;
@@ -170,12 +205,6 @@ public final class BattlePanel {
             case "search": Gameplay.startQuickSolve(); follow(); break;
             case "restart": Gameplay.recompute(); follow(); break;
             case "refine": Gameplay.refinePlan(); follow(); break;
-            default:
-                if(id.startsWith("slot") && !Gameplay.executing() && !Gameplay.awaitingSettlement()) {
-                    Gameplay.potionRowClick(Integer.parseInt(id.substring(4)));
-                    notice="药水策略已更新，请重新搜索";
-                    noticeUntil=System.currentTimeMillis()+3500;
-                }
         }
     }
     private static int marker(Action a) {
@@ -194,7 +223,7 @@ public final class BattlePanel {
     private static void route(Solver.Result r) {
         s.turns.clear();
         for(RouteRow row:Gameplay.route()) {
-            BattleView.Turn t=new BattleView.Turn(row.label,row.stats);
+            BattleView.Turn t=new BattleView.Turn(row.label,row.health,row.resources,row.damaged,row.potionNames);
             for(int i=0;i<row.size();i++) {
                 int step=row.steps.get(i);
                 Action action=r!=null && step>=0 && step<r.plan.size()?r.plan.get(step).action:null;
@@ -213,30 +242,40 @@ public final class BattlePanel {
         s.hasPlan=r!=null || s.paused;
         s.canCopy=Gameplay.canCopyPlan();
         s.won=!s.search && r!=null && r.win && !r.escaped && r.planVerified && !r.forcedUnsatisfied;
-        s.current=Gameplay.currentStep();
+        s.current=s.search?0:Gameplay.currentStep();
         s.refine=s.won && s.current==0 && r.projected>0;
-        s.notice=now<noticeUntil?notice:"";
-        s.outcome=""; s.details="";
+        if(r!=null) noticeUntil=0;
+        s.notice=now>=noticeUntil?"":s.search?"药水策略已更新，正在重新搜索":"药水策略已更新，请重新搜索";
+        s.noWin=!s.search && r!=null && !s.won;
+        s.summary=null; s.outcome=""; s.details=""; s.speed="";
         if(s.search) {
             s.status="搜索中";
             s.message=Gameplay.searchProgress();
-            s.details="已用 "+Math.max(0,Gameplay.searchElapsed())/1000+" 秒    ·    搜索完成并校验后可执行";
-            s.outcome=Gameplay.refiningPlan()?"已保留胜局，仅采用通过回放的更优路线":
-                    Gameplay.previewActive()?"候选路线，尚未校验":"正在比较出牌与用药方案";
+            s.speed=Gameplay.searchSpeed();
+            boolean retained=Gameplay.refiningPlan() && r!=null && r.win;
+            s.summary=Gameplay.previewSummary();
+            s.details="已用 "+Math.max(0,Gameplay.searchElapsed())/1000+" 秒    ·    "+
+                    (Gameplay.previewReplay()!=null || retained && !Gameplay.previewActive()?"已保留校验通过的胜局，继续优化中":
+                    s.summary!=null?"当前最佳候选，尚未回放校验":"搜索完成并校验后可执行");
+            if(s.summary==null && retained) s.summary=RouteMetrics.replay(r);
+            s.outcome=s.summary!=null?s.summary.budget():"正在比较出牌与用药方案";
         } else if(r!=null) {
             s.status=s.play?"执行中":s.paused?"已暂停":s.ready?"当前最佳":s.won?"待确认":"未找到胜局";
-            s.outcome=s.won?"药水  "+r.potionsUsed+" 瓶      预计剩余  "+r.endHp()+" HP      "+
-                (r.endHp()>r.startHp?"净回复  "+(r.endHp()-r.startHp):"预计战损  "+r.hpLoss)+" HP":
+            if(s.won) s.summary=RouteMetrics.replay(r);
+            s.outcome=s.won?s.summary.budget():
                 r.escaped?"逃离战斗不计胜利":r.forcedUnsatisfied?"未满足用药策略":"未找到通过校验的获胜路线";
             s.message=s.won?"预计获胜     第 "+Math.min(s.current+1,r.plan.size())+" / "+r.plan.size()+" 步":
                 "可调整药水策略或延长搜索时间";
             if(s.paused && r.projected>0 && !s.won)
                 s.message="本轮未找到胜局，点「继续搜索」使用原生搜索";
-            String work=r.projected>0?r.projected+" 个候选 · 已回放":
+            double ms=r.searchMillis>=0?r.searchMillis:r.millis;
+            long nodes=r.searchWork>=0?r.searchWork:Math.max(r.totalNodes,r.nodes)+(long)r.projected;
+            s.speed=RouteMetrics.speed(nodes,ms);
+            String work=r.projected>0 && nodes==r.projected?r.projected+" 个候选 · 已回放":
                 "recovery".equals(r.reason)?"回复路线 · 已回放":
                 "kernel".equals(r.reason)?"快速路线 · 已回放":
-                ("bound".equals(r.reason)?"提前收束 · ":"")+Math.max(r.totalNodes,r.nodes)+" 节点";
-            s.details=work+"    ·    "+(r.millis==0?"< 1":r.millis)+" ms    ·    "+(s.won?"未证明全局最优":"未证明必败");
+                ("bound".equals(r.reason)?"提前收束 · ":"")+nodes+" 节点";
+            s.details=work+"    ·    "+(ms<1?"< 1":Math.round(ms))+" ms    ·    "+(s.won?"未证明全局最优":"未证明必败");
             if(!s.ready && !s.play && s.won) {
                 String status=Gameplay.battleStatus();
                 s.message=status.contains("偏离") || status.contains("已变化") ? status : "路线暂不可执行，请等待结算或重新搜索";
@@ -246,7 +285,7 @@ public final class BattlePanel {
             s.status=s.paused?"已暂停":"等待搜索";
             s.message=Gameplay.battleStatus().replace("计算","搜索");
             if(s.message.isEmpty()) s.message="从当前局面搜索整场战斗";
-            s.details="优先获胜，其次保留生命，再比较用药数量和回合数";
+            s.details="优先获胜，智能药水仅在省血超过预期时使用";
         }
         if(s.settling) {
             s.status="等待结算";
@@ -255,28 +294,28 @@ public final class BattlePanel {
         int preview=s.search && Gameplay.previewActive()?Gameplay.route().hashCode():0;
         if(r!=lastPlan || lastStep!=s.current || preview!=lastPreview || s.search!=wasSearching) {
             if(lastPlan!=r || lastStep!=s.current) s.scroll=-1;
-            if((!s.search && r!=null) || preview!=0) route(s.search?null:r);
+            if((!s.search && r!=null) || preview!=0) route(s.search?Gameplay.previewReplay():r);
             else s.turns.clear();
             lastPlan=r; lastStep=s.current; lastPreview=preview; wasSearching=s.search;
         }
         if(s.side.equals("settings")) {
-            s.seconds=Budget.secondsLabel(Budget.seconds());
-            s.pace=AutoPace.delayMs()+" ms"; s.copied=s.canCopy && Gameplay.copyFlashing();
+            s.seconds=Budget.seconds();
+            s.pace=AutoPace.delayMs(); s.copied=s.canCopy && Gameplay.copyFlashing();
+            s.export=BugReport.label();
         }
         s.items.clear();
+        s.bottles.clear();
         switch(s.side) {
             case "potion":
-                for(int i=0;i<Gameplay.potionMenuRows();i++) s.items.add(Gameplay.potionRowText(i));
+                s.potionsAllowed=Limits.potionsOffered();
+                for(int i=0;i<Gameplay.potionMenuRows()-1;i++) s.bottles.add(Gameplay.bottle(i));
+                if(s.play || s.settling || !s.menuBottle.equals(bottleId(s.dropdown))) s.closeMenu();
                 break;
             case "growth":
-                s.items.add("本场按终局生命值比较路线。");
+                s.items.add("获胜优先。比较胜局时会扣除");
+                s.items.add("智能药水的预期省血量。");
                 s.items.add("金币、永久升级等局外收益");
                 s.items.add("不折算为本场生命值。");
-                break;
-            case "relic":
-                for(AbstractRelic item:AbstractDungeon.player.relics) if(item!=null)
-                    s.items.add(item.name+(item.counter>=0?"    × "+item.counter:""));
-                if(s.items.isEmpty()) s.items.add("暂无遗物");
                 break;
         }
         Runtime rt=Runtime.getRuntime();
@@ -309,10 +348,10 @@ public final class BattlePanel {
             bounds();
             long now=System.currentTimeMillis();
             if(view==null || changed || now>=nextRefresh || Gameplay.currentPlan()!=lastPlan
-                    || Gameplay.currentStep()!=lastStep || Gameplay.searching()!=s.search || Gameplay.executing()!=s.play
+                    || !s.search && Gameplay.currentStep()!=lastStep || Gameplay.searching()!=s.search || Gameplay.executing()!=s.play
                     || Gameplay.awaitingSettlement()!=s.settling) {
                 refresh(now);
-                view=new BattleView(s);
+                view=new BattleView(s,view==null?null:view.image);
                 upload();
                 nextRefresh=now+(s.search || s.play?180:750);
                 changed=false;

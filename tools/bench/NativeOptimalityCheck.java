@@ -143,6 +143,15 @@ final class NativeOptimalityCheck {
         if(fire) {
             p.potions.set(0,new FirePotion());
             p.potions.get(0).setAsObtained(0);
+            // Keep the historical raw-HP oracle independent of the new default prices.
+            String saved=Limits.potionExpectation(0);
+            try {
+                PotionPolicy.setExpectedHp(0,p.potions.get(0).ID,0);
+                compare(p,0,0);
+            } finally {
+                Limits.setPotionExpectation(0,saved);
+            }
+            return;
         }
         compare(p,0,0);
     }

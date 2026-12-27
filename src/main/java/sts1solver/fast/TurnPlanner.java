@@ -77,11 +77,31 @@ public final class TurnPlanner {
         public int fire, statusToken, shivToken;
         // Single, non-targeted SMART potion in the ordered duel search only.
         public int blockPotion, strengthPotion;
+        /** Expected HP saved by the single modeled SMART bottle. Zero keeps raw-HP ordering. */
+        public int potionExpectedHp;
         public boolean utilityPotion() { return blockPotion>0 || strengthPotion>0; }
         public boolean forced;
         public int[] hand, draw, discard;
 
         public static int pack(int amount,int index) { return amount << (10*index); }
+    }
+
+    /** The compact planners model at most one drink, so its price is constant per fight. */
+    public static boolean prefer(int price,int loss,int used,int round,int priorLoss,int priorUsed,int priorRound) {
+        if(price!=0 && used!=priorUsed) {
+            long delta=(long)loss-priorLoss+(long)price*(used-priorUsed);
+            return delta<0 || delta==0 && used<priorUsed;
+        }
+        if(loss!=priorLoss) return loss<priorLoss;
+        return used<priorUsed || used==priorUsed && round<priorRound;
+    }
+
+    /** Display-only win seen between slices. Does not expose the mutable move buffer. */
+    public static final class Estimate {
+        public final int loss, potions, round;
+        public Estimate(int loss,int potions,int round) {
+            this.loss=loss; this.potions=potions; this.round=round;
+        }
     }
 
     public static final class Route {
@@ -287,7 +307,7 @@ public final class TurnPlanner {
                 original.potions!=0 || in.enemies!=1 || !in.attrition || in.branching ||
                 in.curl!=0 || in.fire!=0 || in.forced || in.blockPotion!=0 || in.strengthPotion!=0)
             return null;
-        if(original.loss==0) return original;
+        if(Math.min(original.loss,potency)<=in.potionExpectedHp) return original;
         if(original.loss<potency) return null;
         State[] path=checkpoints(in,original);
         for(int i=0;i+1<path.length;i++) {
@@ -348,6 +368,7 @@ public final class TurnPlanner {
             search.diverse=input.attrition;
             if(ordered) {
                 if(!perfect) search.labelLimit=120000;
+                if(perfect) search.potionPrice=0; // constrained to actual zero-loss wins
                 // Unmodeled items can only be skipped on a zero-loss win.
                 // With a complete belt model any surviving win is eligible.
                 search.bestLoss=perfect?0:input.hp-1;
@@ -358,6 +379,10 @@ public final class TurnPlanner {
         }
         public int generated() { return search.generated; }
         public int expanded() { return search.expanded; }
+        public Estimate estimate() {
+            // Ordered jobs start with a pruning bound even before the first win.
+            return search.best==null ? null : new Estimate(search.bestLoss,search.bestUsed,search.bestRound);
+        }
 
         /** One displaced win, only for a fresh native replay after rejection.
          * A failed leading recommendation invalidates any exact claim. */
@@ -386,7 +411,7 @@ public final class TurnPlanner {
                 if(!finished) return null;
                 if(orderedOnly || rescue || search.in.enemies!=1) return result=search.result();
                 boolean exactRetry=search.diverse && search.in.attrition
-                        && (search.best==null || search.attritionSearch && search.bestLoss>0);
+                        && (search.best==null || search.attritionSearch && search.lossCeiling()>0);
                 if(!exactRetry && (!search.stopped || search.diverse)) return result=search.result();
                 // The ordered frontier hit a cap. Preserve its incumbent, then
                 // try independent action beams with a separate bounded budget.
@@ -583,6 +608,7 @@ public final class TurnPlanner {
         // Numeric bounds alone never opt into a different strategy,
         // replay witness, turn catalog, rescue budget or beam schedule.
         private final boolean attritionSearch;
+        private final boolean explicitBlock;
         final boolean stanceDuel;
         private final int[] hits,statuses;
         private final int zeroCard;
@@ -609,6 +635,7 @@ public final class TurnPlanner {
         State origin,leader;
         int leaderScore;
         int bestLoss=Integer.MAX_VALUE,bestUsed=2,bestRound=Integer.MAX_VALUE;
+        int potionPrice;
         int omittedLoss=Integer.MAX_VALUE,omittedUsed=2,omittedRound=Integer.MAX_VALUE;
         int[] best;
         Route survival,displaced;
@@ -626,6 +653,10 @@ public final class TurnPlanner {
 
         Search(Input input,int limit,long deadline) {
             super(input);
+            potionPrice=input.forced?0:input.potionExpectedHp;
+            // Implicitly absorbing the largest hit would erase a winning line
+            // that keeps the potion when the saving is below its price.
+            explicitBlock=input.blockPotion>0 && potionPrice>0;
             horizon=limit==0 && !input.attrition?null:DrawHorizon.inspect(input);
             attritionSearch=input.attrition && horizon!=null;
             resources=new HandResources(input,horizon);
@@ -714,7 +745,7 @@ public final class TurnPlanner {
                     leader=null;
                     if(origin.stale || origin.visited) continue;
                     origin.visited=true;
-                    if(origin.floor>bestLoss) break;
+                    if(origin.floor>lossCeiling()) break;
                     if(!competitive(origin.floor,origin.boundUsed,origin.earliest)) continue;
                     // Another branch may have revealed more hands since
                     // insertion. Only a tied score needs a turn comparison.
@@ -722,16 +753,16 @@ public final class TurnPlanner {
                             origin.floor==bestLoss && origin.boundUsed==bestUsed &&
                             additiveBound.earliest(origin,origin.tiePeak)>=bestRound) continue;
                     expanded++;
-                    if(in.strengthPotion>0 && origin.round==0 && origin.used==0) {
-                        // No reactive enemy or on-attack effects. Permanent
-                        // strength can move to the very first hand. Still
-                        // compare saving it for the next combat.
+                    if((explicitBlock || in.strengthPotion>0 && origin.round==0) && origin.used==0) {
+                        // Block can be used at the start of any hand. Permanent
+                        // strength only needs to be considered at the first one.
                         visit(origin,0);
                         if(!stopped && competitive(origin.loss,1,origin.round)) {
                             // visit(s,d) writes its child into stack[d].
                             State buffed=stack[0];
                             buffed.copy(origin);
                             buffed.used=1;
+                            buffed.block+=in.blockPotion;
                             buffed.strength+=in.strengthPotion;
                             actions[0]=code(POTION,0,-1,-1,0);
                             visit(buffed,1);
@@ -743,11 +774,11 @@ public final class TurnPlanner {
                     // Keep the action search's incumbent. A whole-turn pass can retain
                     // setups that look poor before the draw or the last card is played.
                     if(!in.attrition) {
-                        if(duel==null || stage>=2 || layer==null && bestLoss==0 && stage>0) return true;
+                        if(duel==null || stage>=2 || layer==null && lossCeiling()==0 && stage>0) return true;
                     } else if(attritionSearch || stage>=(in.branching?6:2)) return true;
                     // Replay each wake timing once with the incumbent's HP
                     // budget. Finish the current layer even across a yield.
-                    if(wakeRetry() && layer==null && (best==null || bestLoss==0 || bestRound<4)) return true;
+                    if(wakeRetry() && layer==null && (best==null || lossCeiling()==0 || bestRound<4)) return true;
                     policy=offensivePass()?0:wakeRetry()?3:2;
                     wakeAt=in.branching?stage%3:-1;
                     if(roundLayer(sliceEnd)) {
@@ -777,18 +808,18 @@ public final class TurnPlanner {
                             // A Strength gain changes how many attackers can be
                             // stopped. Revisit the damage/block trade-off with
                             // post-power values without losing the first plan.
-                            if(scalingGroup() && bestLoss!=0)
+                            if(scalingGroup() && lossCeiling()!=0)
                                 for(int p=12;p<20;p++) schedule(start,14,p);
                             stage++;
                             break;
                         case 6:
-                            if(in.branching || in.enemies<2 || layer==null && bestLoss==0 && bestRound<=1) return true;
+                            if(in.branching || in.enemies<2 || layer==null && lossCeiling()==0 && bestRound<=1) return true;
                             if(in.statusToken!=0) {
                                 // Once Dazed enters the deck, target changes
                                 // also change which cards survive the shuffle.
                                 if(openingPath==null) {
                                     if(best==null) return true;
-                                    if(bestRound<3 || bestLoss==0) {stage=8;break;}
+                                    if(bestRound<3 || lossCeiling()==0) {stage=8;break;}
                                     openingPath=checkpoints(in,new Route(best,0,0,0,0,0,false));
                                 }
                                 if(layer==null) guide=nextOpening(roundSeeds==null?1:roundSeeds[0].round+1);
@@ -800,7 +831,7 @@ public final class TurnPlanner {
                             // cycles of status-heavy draws. Replay the lower pressure
                             // weight at the wider opening width, without a fixed guide.
                             // Keep the incumbent and charge the same job limits.
-                            if(openingPath==null || openingPath.length==0 || bestLoss==0 ||
+                            if(openingPath==null || openingPath.length==0 || lossCeiling()==0 ||
                                     openingPath[openingPath.length-1].shuffle<2) {stage++;break;}
                             schedule(start,24,16);
                             // The companion pass uses the original damage/block score
@@ -922,17 +953,19 @@ public final class TurnPlanner {
             endings.addFirst(next);
         }
         boolean competitive(int loss,int used,int round) {
-            if(loss!=bestLoss) return loss<bestLoss;
-            int need=in.forced?1:used;
-            return need<bestUsed || need==bestUsed && round<bestRound;
+            return prefer(potionPrice,loss,in.forced?1:used,round,bestLoss,bestUsed,bestRound);
+        }
+        // Damage bounds operate on actual HP. An incumbent which drank can
+        // still be beaten by a bottle-free win taking this much more damage.
+        private int lossCeiling() {
+            return best==null || bestUsed==0 ? bestLoss : bestLoss+potionPrice;
         }
         void omit(int loss,int used,int round) {
             // A forced potion is owed on every winning continuation, including
             // an omitted prefix that has not yet spent it. Use the same lower
             // bound as competitive(), so a later prefix cannot mask an earlier one.
             if(in.forced) used=1;
-            if(loss<omittedLoss || loss==omittedLoss &&
-                    (used<omittedUsed || used==omittedUsed && round<omittedRound)) {
+            if(prefer(potionPrice,loss,used,round,omittedLoss,omittedUsed,omittedRound)) {
                 omittedLoss=loss; omittedUsed=used; omittedRound=round;
             }
         }
@@ -978,7 +1011,7 @@ public final class TurnPlanner {
             return false;
         }
         private void openings(State start) {
-            if(stopped || bestLoss==0 && bestRound<3) return;
+            if(stopped || lossCeiling()==0 && bestRound<3) return;
             open=true;
             layer=new State[48]; filled=0;
             origin=start;
@@ -1487,12 +1520,14 @@ public final class TurnPlanner {
             if(layer!=null) { keep(s,depth,deal); return; }
             // Strength was decided at the root. Block cannot advance a
             // lethal turn, but it can avert this round's incoming damage.
-            int floor=duel==null || additiveBound!=null?resources.unavoidable(s,bestLoss):duel.floor(s,bestLoss);
+            int ceilingLoss=lossCeiling();
+            int floor=duel==null || additiveBound!=null?resources.unavoidable(s,ceilingLoss):duel.floor(s,ceilingLoss);
             // Any strictly positive unavoidable injury requires a Block
             // Potion to attain the adjusted floor. Keep this lexicographic
             // lower bound separate from the bottle actually spent.
-            int boundUsed=floor>0 && in.blockPotion>0?1:s.used;
-            if(floor>0 && in.blockPotion>0) floor-=Math.max(0,Math.min(in.blockPotion,floor)-s.absorbed);
+            int boundUsed=floor>0 && in.blockPotion>0 && potionPrice==0?1:s.used;
+            if(floor>0 && in.blockPotion>0 && (!explicitBlock || s.used==0))
+                floor-=Math.max(0,Math.min(in.blockPotion,floor)-s.absorbed);
             int loss=s.loss+Math.max(0,floor);
             int earliest=s.round+(floor<0?0:1);
             int hits=Integer.MAX_VALUE;
@@ -1519,8 +1554,8 @@ public final class TurnPlanner {
                 return;
             }
             if(!competitive(loss,boundUsed,earliest)) return;
-            boolean fixed=horizon!=null && (horizon.beforeShuffle(s,bestLoss,bestUsed,bestRound)
-                    || horizon.fixedDraw(s,bestLoss));
+            boolean fixed=horizon!=null && (horizon.beforeShuffle(s,ceilingLoss,bestUsed,bestRound)
+                    || horizon.fixedDraw(s,ceilingLoss));
             int bucket=s.bucket(fixed) & (seen.length-1);
             for(State e=seen[bucket];e!=null;e=e.next) {
                 if(e.stale || e.fixedDraw!=fixed || !e.sameFuture(s,fixed)) continue;
@@ -1531,7 +1566,7 @@ public final class TurnPlanner {
             // duplicate is already covered. If we discard this label next,
             // the same damage ceiling rules out every state it dominates.
             if(horizon!=null && floor>=0 && !fixed) {
-                int ceiling=bestLoss>=in.hp?in.hp:bestLoss+1;
+                int ceiling=ceilingLoss>=in.hp?in.hp:ceilingLoss+1;
                 hits=horizon.finalDraw(s,floor,this,ceiling,resources);
                 if(hits<s.hp-resources.peakDamage) return;
                 earliest=Math.max(earliest,horizon.futureEarliest);
@@ -1572,8 +1607,9 @@ public final class TurnPlanner {
         }
 
         private boolean lacksBudget(State s) {
-            int allowance=bestLoss-s.loss;
-            if(!competitive(bestLoss,s.used,s.round+1)) allowance--;
+            int ceiling=lossCeiling()-s.used*potionPrice;
+            int allowance=ceiling-s.loss;
+            if(!competitive(ceiling,s.used,s.round+1)) allowance--;
             return resources.lacksResources(s,allowance);
         }
 
@@ -1592,10 +1628,11 @@ public final class TurnPlanner {
             if(cycle==null && collecting==null && depth>0 && in.enemies==1 && s.energy>0 && (s.loss==bestLoss || boundHand || duel!=null && best!=null && !diverse)) {
                 // On a tied HP budget even one unavoidable hit is too much.
                 // A zero bound still rules out a tie on the current turn.
-                int injury=duel==null?resources.unavoidable(s,bestLoss):duel.floor(s,bestLoss);
+                int injury=duel==null?resources.unavoidable(s,lossCeiling()):duel.floor(s,lossCeiling());
                 if(injury>=0) {
-                    int boundUsed=injury>0 && in.blockPotion>0?1:s.used;
-                    if(in.blockPotion>0) injury-=Math.max(0,Math.min(in.blockPotion,injury)-s.absorbed);
+                    int boundUsed=injury>0 && in.blockPotion>0 && potionPrice==0?1:s.used;
+                    if(in.blockPotion>0 && (!explicitBlock || s.used==0))
+                        injury-=Math.max(0,Math.min(in.blockPotion,injury)-s.absorbed);
                     int lower=s.loss+injury;
                     int earliest=s.round+1;
                     if(boundHand) {
@@ -1937,7 +1974,7 @@ public final class TurnPlanner {
             if(s.hp==0) { accept(s,depth+1); return; }
             int damage=Math.max(0,incoming-s.block);
             s.loss+=damage;
-            if(in.blockPotion>0 && !checking && damage>s.absorbed) {
+            if(in.blockPotion>0 && !explicitBlock && !checking && damage>s.absorbed) {
                 // For fixed actions, net loss = sum(d) - min(B,max(d)).
                 // Nonnegative injuries make each prefix a valid survival
                 // bound, even when the best drink moves to a later turn.

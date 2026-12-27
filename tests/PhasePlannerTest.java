@@ -576,6 +576,12 @@ public final class PhasePlannerTest {
         in.hp=24; in.fire=35; in.forced=true;
         Proposal pot=planner(in,forecast,w,100000).plan(128);
         assert pot.win && pot.moves.length==1 && index(pot.moves[0])==FIRE && pot.used==1;
+        in.forced=false; in.potionExpectedHp=1;
+        Proposal save=planner(in,forecast,w,100000).plan(128);
+        assert save.win && save.loss==1 && save.used==0 && save.round==3;
+        in.potionExpectedHp=0;
+        Proposal drink=planner(in,forecast,w,100000).plan(128);
+        assert drink.win && drink.loss==0 && drink.used==1 && drink.round==0;
         boolean error=false;
         try { planner(input(),forecast,w,100).plan(0); } catch(IllegalArgumentException e) { error=true; }
         assert error;

@@ -26,9 +26,8 @@ import sts1solver.util.Log;
  *       ({@link Solver.Session#deferPotionCost}), so a drink is no longer a cliff;</li>
  *   <li>every tier is a fresh {@link Solver.Session} over the same root, so the tiers do not share
  *       a frontier and a wide tier cannot inherit the narrow one's potion-free pruning;</li>
- *   <li>the tiers are merged with {@link Solver#better}, i.e. on the same net-HP ruler the panel
- *       prints, which does charge the potion price exactly once; ties go to the line that drank
- *       fewer potions;</li>
+ *   <li>{@link Solver#better} charges each SMART bottle's estimated HP only when comparing wins.
+ *       The displayed HP loss always comes from the combat itself;</li>
  *   <li>budget: tier 0 gets 40% of the job, the remaining 60% is split geometrically over the
  *       higher tiers (2^(K-i) normalised), so "one potion" gets more room than "all potions";</li>
  *   <li>a higher tier also runs a wider beam (default +25% per tier, {@code search.potionBeamStep})
@@ -86,6 +85,7 @@ public final class PotionTieredSession {
     private int nodesDone;
     private int expansionsDone;
     private boolean finished;
+    private boolean timedOutTier;
     /**
      * P9 (user m00711): why the ladder stopped for good -- "tiers" / "cells" / "proven" / "skipped",
      * "" while it still runs. Gameplay.finishQuick() reads it to tell a real answer from a job that a
@@ -156,6 +156,9 @@ public final class PotionTieredSession {
             for (int i = 0; i <= k; i++) {
                 this.limits[i] = i;
             }
+            // A short budget may only fit one pass. Search both drink and
+            // keep choices there instead of accidentally banning every bottle.
+            if (k == 0 && usable > 0) this.limits[0] = Integer.MAX_VALUE;
             this.shares = shares(k);
             this.tier = this.firstTier;
             for(int i=0;i<this.firstTier;i++) {
@@ -661,7 +664,7 @@ public final class PotionTieredSession {
                 + " ms=" + r.millis
                 + " reason=" + r.reason
                 + " proven=" + r.provenOptimal);
-        if (this.tier == 0) {
+        if (this.limits[this.tier] == 0) {
             Log.info("potion tier: baseline tier=0 loss=" + Solver.netOf(r)
                     + " potions=" + r.potionsUsed + " win=" + r.win);
         }
@@ -795,7 +798,7 @@ public final class PotionTieredSession {
             this.best.totalNodes = this.nodesDone;
             this.best.totalExpansions = this.expansionsDone;
             this.best.passes = Math.max(1, this.tiersRan);
-            this.best.terminal = !"skipped".equals(why);
+            this.best.terminal = !this.timedOutTier && !"skipped".equals(why);
         }
         if (this.cellMode) {
             Log.info("potion tiers: cells=" + totalCells() + " ran=" + this.tiersRan
@@ -818,7 +821,7 @@ public final class PotionTieredSession {
 
     private void tierDone(Solver.Result r) {
         Solver.Session done = this.current;
-        if (this.tier == 0) {
+        if (this.limits[this.tier] == 0) {
             this.baseline = r;
         }
         this.merge(r);
@@ -827,7 +830,7 @@ public final class PotionTieredSession {
         // ended with converged=true and no answer at all.
         this.mergeTier(this.tier, exactOf(done, this.limits[this.tier]));
         this.tierExplored[this.tier] += done == null ? 0 : done.nodes();
-        this.tierConverged[this.tier] = true;
+        this.tierConverged[this.tier] = done != null && done.finished();
         this.logTier(r);
         this.current = null;
         if (this.stopRequested) {
@@ -857,7 +860,7 @@ public final class PotionTieredSession {
         // B230: same rule as tierDone -- the cell's OWN exact-count line, not its global best.
         this.mergeTier(this.tier, exactOf(done, this.limits[this.tier]));
         this.tierExplored[this.tier] += done == null ? 0 : done.nodes();
-        this.tierConverged[this.tier] = true;
+        this.tierConverged[this.tier] = done != null && done.finished();
         this.logCell(r);
         this.current = null;
         if (this.stopRequested) {
@@ -867,6 +870,15 @@ public final class PotionTieredSession {
         if (!this.nextCell()) {
             this.finishAll("cells");
         }
+    }
+
+    /** Only a local time share may roll over. A user stop, node cap,
+     * final pass or exhausted job keeps its frontier for explicit resume. */
+    private boolean nextShareAvailable() {
+        if (stopRequested || !"time".equals(current.reason())) return false;
+        if (tier+1 >= limits.length && !(cellMode && rung+1 < ladder.length)) return false;
+        long remaining = budgetMs - (System.currentTimeMillis() - startedAt);
+        return remaining > (cellMode ? 300L : 250L);
     }
 
     public boolean advance(long sliceMs) {
@@ -904,12 +916,16 @@ public final class PotionTieredSession {
                 this.current.requestStop();
             }
             if (!this.current.advance(Math.max(4L, sliceMs))) {
-                // m00448: the running cell can be paused (stop / budget) -- the job pauses with it,
-                // keeping its frontier for the next 继续.
-                if (this.current != null && this.current.paused()) {
+                if (!this.current.paused()) return false;
+                if (!nextShareAvailable()) {
                     this.pause("cell");
+                    return false;
                 }
-                return false;
+                // The zero-bottle tier normally gets just 40% of the time.
+                // Merge its snapshot and bill its work once before advancing.
+                timedOutTier = true;
+                Log.info("potion share elapsed: tier=" + tier + " rung=" + rung
+                        + " ms=" + cellBudgetMs + " continuing with remaining budget");
             }
             Solver.Result r = this.current.result();
             this.nodesDone += this.current.nodes();

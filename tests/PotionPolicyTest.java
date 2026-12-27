@@ -35,6 +35,14 @@ public final class PotionPolicyTest {
         check(PotionPolicy.directive(FIRE + ":FORCE", null) == SMART, "Empty slot");
         check(PotionPolicy.directive(FIRE, FIRE) == SMART, "Missing suffix");
         check(PotionPolicy.directive(null, FIRE) == SMART, "Unset directive");
+        check(PotionPolicy.expectation(MOD + ":0", MOD) == 0, "Zero restores raw HP ordering");
+        check(PotionPolicy.expectation(MOD + ":13", MOD) == 13, "Namespaced expectation");
+        check(PotionPolicy.expectation(MOD + ":13", FIRE) == 9, "Refill resets expectation");
+        check(PotionPolicy.expectation(MOD + ":100", MOD) == 9, "Out-of-range setting");
+        check(PotionPolicy.expectation(MOD + ":-1", MOD) == 9, "Negative cost");
+        check(PotionPolicy.expectation(MOD + ":bad", MOD) == 9, "Corrupt setting");
+        check(PotionPolicy.expectation("", "AttackPotion") == 14, "Elevated default");
+        check(PotionPolicy.expectation(null, "Ambrosia") == 18, "High default");
     }
 
     private static void requirements() {

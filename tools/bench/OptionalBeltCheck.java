@@ -8,6 +8,8 @@ import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import com.megacrit.cardcrawl.potions.*;
 import com.megacrit.cardcrawl.relics.BurningBlood;
 import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -97,7 +99,8 @@ final class OptionalBeltCheck {
                     && r.lineFinished && !r.forcedUnsatisfied && !r.escaped
                     && r.plan!=null && !r.plan.isEmpty(),"missing verified win "+details);
             if(tactical) {
-                check("tactical".equals(q.searchPath()) && q.tacticalCounters().contains("tactics=settled")
+                String outcome=r.hpLoss>0 && !name.equals("disabled block control")?"belt":"settled";
+                check("tactical".equals(q.searchPath()) && q.tacticalCounters().contains("tactics="+outcome)
                         && r.projected>0 && r.potionsUsed==(usedSlot<0?0:1),"missing settled route "+details);
             } else check("beam".equals(q.searchPath()) && q.nodes()>0,"missing native fallback "+details);
             check(r.endHp()==hp && r.predictedTurns==turn && r.potionsUsed==(usedSlot<0?0:1),
@@ -182,12 +185,64 @@ final class OptionalBeltCheck {
         Log.info("BELT executed slot=2 strikes=3 enemyHp=0 drift=0");
     }
 
+    // Simulate elapsed time without sleeping or depending on native transition speed.
+    private static void tierBudget() throws Exception {
+        AbstractPlayer p=room(true);
+        equip(p,0,new ExplosivePotion(),PotionPolicy.Mode.SMART);
+        World root=World.captureLive();
+        PotionTieredSession shortJob=new PotionTieredSession(root,new int[]{10,20,30,40},24,1000L,0);
+        check(shortJob.tiers()==1 && shortJob.curLimit()>0,"short budget disabled every drink");
+        Method start=PotionTieredSession.class.getDeclaredMethod("startTier");
+        start.setAccessible(true);
+        Field live=PotionTieredSession.class.getDeclaredField("current");
+        live.setAccessible(true);
+        Field childStart=Solver.Session.class.getDeclaredField("startedAt");
+        childStart.setAccessible(true);
+        Field jobStart=PotionTieredSession.class.getDeclaredField("startedAt");
+        jobStart.setAccessible(true);
+        for(String reason:new String[]{"share","stopped","total","nodes"}) {
+            PotionTieredSession job=new PotionTieredSession(root,new int[]{10},24,60000L,0);
+            check(job.tiers()>1 && job.curLimit()==0,"missing zero-bottle baseline");
+            start.invoke(job);
+            Solver.Session child=(Solver.Session)live.get(job);
+            long now=System.currentTimeMillis();
+            if("nodes".equals(reason)) {
+                Field cap=Solver.Session.class.getDeclaredField("maxNodes");
+                cap.setAccessible(true);
+                cap.setInt(child,1);
+            } else {
+                childStart.setLong(child,now-job.cellBudgetMs()-1L);
+                if("total".equals(reason)) jobStart.setLong(job,now-60001L);
+                if("stopped".equals(reason)) job.requestStop();
+            }
+            for(int slice=0;slice<50 && !job.paused() && job.tierIndex()==0;slice++)
+                job.advance(4L);
+            if("share".equals(reason)) {
+                check(!job.paused() && job.tierIndex()==1 && !job.tierConverged(0)
+                        && job.tierMergedResult(0)!=null && job.nodes()==child.nodes(),
+                        "local timeout paused the job or lost the baseline");
+                for(int slice=0;slice<500 && !job.finished() && !job.paused();slice++) job.advance(40L);
+                Solver.Result win=job.result();
+                check(job.finished() && win!=null && win.win && win.planVerified
+                        && win.potionsUsed==1 && win.hpLoss==0 && !win.terminal,
+                        "later tiers missed the win or cached a partial run");
+            } else {
+                check(job.paused() && job.tierPaused(0) && live.get(job)==child
+                        && job.resume(1000L) && !child.paused(),"lost resumable tier after "+reason);
+            }
+        }
+        check(!World.anyInstalled() && AbstractDungeon.player==p,"budget check leaked state");
+    }
+
     static void run() throws Exception {
         AbstractPlayer p=room(false);
         String[] saved=new String[p.potions.size()];
         for(int i=0;i<saved.length;i++) saved[i]=Limits.potionDirective(i);
+        String firstPrice=Limits.potionExpectation(0), secondPrice=Limits.potionExpectation(1);
         int count=0;
         try {
+            tierBudget();
+            p=room(false);
             for(int i=0;i<saved.length;i++) {
                 AbstractPotion empty=p.potions.get(i);
                 check(empty instanceof PotionSlot,"opening belt occupied");
@@ -221,7 +276,10 @@ final class OptionalBeltCheck {
             p=room(false);
             AbstractDungeon.getMonsters().monsters.get(0).currentHealth=42;
             equip(p,0,new BlockPotion(),PotionPolicy.Mode.SMART);
+            // This historical fixture saves only six HP. Keep its zero-threshold coverage.
+            PotionPolicy.setExpectedHp(0,p.potions.get(0).ID,0);
             runCase("delayed block",true,p.currentHealth,3,0,2);
+            Limits.setPotionExpectation(0,firstPrice);
 
             p=room(true);
             int attack=AbstractDungeon.getMonsters().monsters.get(0).getIntentDmg();
@@ -229,8 +287,21 @@ final class OptionalBeltCheck {
             runCase("disabled block control",true,p.currentHealth-attack,2,-1);
             equip(p,0,new BlockPotion(),PotionPolicy.Mode.SMART);
             runCase("prevent damage",true,p.currentHealth,2,0);
+            String original=PotionPolicy.cacheTag();
+            String block=p.potions.get(0).ID;
+            PotionPolicy.setExpectedHp(0,block,attack);
+            Limits.resetCache();
+            check(PotionPolicy.expectedHp(0,block)==attack && !original.equals(PotionPolicy.cacheTag()),
+                    "threshold was not persisted or cache key did not change");
+            runCase("exact block threshold",true,p.currentHealth-attack,2,-1);
+            PotionPolicy.setExpectedHp(0,block,attack-1);
+            Solver.Result savedHp=runCase("above block threshold",true,p.currentHealth,2,0);
+            check(savedHp.potionHpSpent==attack-1 && savedHp.hpLoss==0,"price mixed into actual HP");
             equip(p,0,new StrengthPotion(),PotionPolicy.Mode.SMART);
+            check(PotionPolicy.expectedHp(0,p.potions.get(0).ID)==9,"stale block threshold");
             runCase("kill before attack",true,p.currentHealth,1,0);
+            PotionPolicy.setExpectedHp(0,p.potions.get(0).ID,attack);
+            runCase("faster kill at exact threshold",true,p.currentHealth-attack,2,-1);
             equip(p,0,new StrengthPotion(),PotionPolicy.Mode.DISABLED);
             equip(p,1,new StrengthPotion(),PotionPolicy.Mode.SMART);
             runCase("kill with second copy",true,p.currentHealth,1,1);
@@ -238,6 +309,10 @@ final class OptionalBeltCheck {
             // It must miss here and return control to native search before the hit.
             equip(p,1,new ExplosivePotion(),PotionPolicy.Mode.SMART);
             runCase("explosive fallback",false,p.currentHealth,1,1);
+            PotionPolicy.setExpectedHp(1,p.potions.get(1).ID,attack);
+            runCase("native threshold tie",false,p.currentHealth-attack,2,-1);
+            PotionPolicy.setExpectedHp(1,p.potions.get(1).ID,attack-1);
+            runCase("native above threshold",false,p.currentHealth,1,1);
             equip(p,1,new SteroidPotion(),PotionPolicy.Mode.SMART);
             runCase("temporary strength fallback",false,p.currentHealth,1,1);
             equip(p,0,new BlockPotion(),PotionPolicy.Mode.SMART);
@@ -248,8 +323,10 @@ final class OptionalBeltCheck {
             liveStrength();
         } finally {
             for(int i=0;i<saved.length;i++) Limits.setPotionDirective(i,saved[i]);
+            Limits.setPotionExpectation(0,firstPrice);
+            Limits.setPotionExpectation(1,secondPrice);
         }
         NativeOptimalityCheck.runBelt();
-        Log.info("Optional belt checked SMART="+count+" physicalSlots="+saved.length+" fallback=6");
+        Log.info("Optional belt checked SMART="+count+" physicalSlots="+saved.length+" fallback=8");
     }
 }

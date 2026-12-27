@@ -233,6 +233,9 @@ public final class PhasePlanner {
 
     public int generated() { return result.generated; }
     public int expanded() { return result.expanded; }
+    public Estimate estimate() {
+        return result.win ? new Estimate(result.loss,result.used,result.round) : null;
+    }
     public Proposal plan(int width) { return advance(width,Long.MAX_VALUE); }
 
     /** Finish the current hand before yielding. No heap or parent links are
@@ -291,9 +294,7 @@ public final class PhasePlanner {
         return result;
     }
     private boolean better(int loss,int used,int round) {
-        if(loss!=bestLoss) return loss<bestLoss;
-        if(in.forced) used=1;
-        return used<bestUsed || used==bestUsed && round<bestRound;
+        return TurnPlanner.prefer(in.potionExpectedHp,loss,in.forced?1:used,round,bestLoss,bestUsed,bestRound);
     }
     private static int remaining(Position s) {
         int sum=0;

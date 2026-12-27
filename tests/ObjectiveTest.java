@@ -20,6 +20,8 @@ public final class ObjectiveTest {
     }
 
     public static void main(String[] args) {
+        // No settings file should influence a synthetic bottle.
+        System.setProperty("user.home", new java.io.File("build", java.util.UUID.randomUUID().toString()).getAbsolutePath());
         check(CombatObjective.compare(true, false, 70, 3, 20, false, false, 0, 0, 1) < 0,
                 "Victory beats a partial line");
         check(CombatObjective.compare(true, true, -1, 0, 1, true, false, 4, 2, 4) > 0,
@@ -39,8 +41,22 @@ public final class ObjectiveTest {
         Solver.Result escape = line(true, true, 35, 1, false);
         zero.postHeal = 20;
         check(!escape.win && !escape.completeVictory, "No escape may count as a victory");
-        check(Solver.bestOf(new Solver.Result[]{escape, zero, heal}) == heal,
-                "Portfolio must ignore post-combat HP and value actual in-combat healing");
+        check(heal.potionHpSpent == 9 && Solver.bestOf(new Solver.Result[]{escape, zero, heal}) == zero,
+                "A one-HP gain does not justify a standard bottle");
+        Solver.Result tie = line(true, false, 39, 1, true);
+        Solver.Result drink = line(true, false, 40, 5, true);
+        check(Solver.bestOf(new Solver.Result[]{tie, zero}) == zero,
+                "Keep a bottle when healing equals the expectation");
+        check(Solver.bestOf(new Solver.Result[]{escape, zero, drink}) == drink,
+                "Ignore post-combat HP, count in-combat healing above the expectation");
+        check(CombatObjective.compare(true, false, 0, 14, 2, 1, true, false, 5, 9, 1, 2) > 0,
+                "Two drinks saving exactly the extra cost lose to one drink");
+        check(CombatObjective.compare(true, false, 0, 14, 2, 1, true, false, 6, 9, 1, 2) < 0,
+                "Strictly exceeding the extra bottle cost is worthwhile");
+        check(CombatObjective.compare(true, false, 0, 18, 1, 1, true, false, 1, 9, 1, 2) > 0,
+                "Two bottles may have different expectations");
+        check(CombatObjective.compare(true, false, 5, 99, 1, 1, false, false, 0, 0, 0, 2) < 0,
+                "Winning has priority regardless of estimated price");
         check(heal.endHp() == 31 && heal.hpLoss == 0 && heal.potionsUsed == 1,
                 "Replay metrics must preserve healing");
         check(Solver.betterForTest(line(true, false, 31, 6, false), heal), "Potion tiebreak");

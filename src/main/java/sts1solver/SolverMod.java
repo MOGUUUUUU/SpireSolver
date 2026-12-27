@@ -173,9 +173,7 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
                 lastSlowLogAt = nowMs;
                 // B54: a slow hook is only actionable if the log says whether the machine was busy
                 // collecting garbage at that moment, and where the game was.
-                // B170: the hook is capped at ~40ms of search per frame, so a half-second frame is
-                // either a phase that ignores the cap or work outside the search entirely. The split
-                // says which one, every time, without a second reproduced round.
+                // Separate an over-budget search action from other work on the render thread.
                 Log.warn("slow frame: our hook took " + (hookMicros / 1000L) + "ms (panel="
                         + (panelMicros / 1000L) + " tick=" + (tickMicros / 1000L)
                         + " [search=" + (sts1solver.Gameplay.lastAdvanceUs / 1000L)
@@ -187,10 +185,10 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
                         + " | " + sts1solver.util.Watchdog.gcLine());
             }
         }
-        if (frames % CHECK_FRAMES != 0) {
+        if (frames % CHECK_FRAMES != 0 || !new File(requestPath()).exists()) {
             return;
         }
-        if (!debugSurface && new File(requestPath()).exists()) {
+        if (!debugSurface) {
             // A player never has a request; one can only appear here if a probe was left behind on a
             // machine that is no longer the author's. Ignore it AND remove it, so it cannot sit in the
             // log for every later launch.
@@ -198,7 +196,7 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
             deleteRequest();
             return;
         }
-        if (!autoTestDisabled && !autoTestStarted && new File(requestPath()).exists()) {
+        if (!autoTestDisabled && !autoTestStarted) {
             autoTestStarted = true;
             // A probe blocks the render thread for minutes by design; that is not a hang.
             sts1solver.util.Watchdog.setArmed(false);

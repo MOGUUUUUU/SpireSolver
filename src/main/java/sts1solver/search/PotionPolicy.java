@@ -19,7 +19,7 @@ import sts1solver.util.Log;
  * the same thing here, on the panel, per bottle.
  *
  * <ul>
- *   <li>{@link Mode#SMART}: the default -- a potion is an optional branch, priced by {@link PotionBook}.
+ *   <li>{@link Mode#SMART}: a bottle must save more HP than its expectation to improve a win.
  *   <li>{@link Mode#FORCE}: the line must drink this potion at least once. A winning line that never
  *       drinks it is not an answer; when no line satisfies every forced slot the result is reported as
  *       "no solution under the current forced settings" instead of being silently downgraded.
@@ -79,6 +79,44 @@ public final class PotionPolicy {
         return modeFor(slot, id) != Mode.DISABLED;
     }
 
+    public static void setMode(int slot, String id, Mode mode) {
+        if (slot < 0 || id == null || id.isEmpty() || mode == null) return;
+        Limits.setPotionDirective(slot, id + ":" + mode.name());
+        Log.info("potion policy: slot=" + slot + " id=" + id + " mode=" + mode);
+    }
+
+    /** Keep the estimate across mode changes. A replacement bottle gets its own default. */
+    public static int expectedHp(int slot, String id) {
+        return expectation(Limits.potionExpectation(slot), id);
+    }
+
+    static int expectation(String raw, String id) {
+        int separator = raw == null ? -1 : raw.lastIndexOf(':');
+        if (separator > 0 && raw.substring(0, separator).trim().equals(id)) {
+            try {
+                int hp = Integer.parseInt(raw.substring(separator + 1).trim());
+                if (hp >= 0 && hp <= 99) return hp;
+            } catch (NumberFormatException ignored) {
+                // Keep malformed or old settings from disabling the default.
+            }
+        }
+        return PotionBook.valueForId(id);
+    }
+
+    public static void setExpectedHp(int slot, String id, int hp) {
+        if (slot < 0 || id == null || id.isEmpty() || hp < 0 || hp > 99) return;
+        Limits.setPotionExpectation(slot, id + ":" + hp);
+        Log.info("potion policy: slot=" + slot + " id=" + id + " expectedHp=" + hp);
+    }
+
+    /** Charge active SMART drinks only. Forced drinks are mandatory in every feasible win. */
+    public static int cost(Action action) {
+        if (action == null || !action.isPotion()) return 0;
+        String id = action.cardId;
+        if (id == null || id.isEmpty()) return PotionBook.valueForLabel(action.label);
+        return modeFor(action.potionSlot, id) == Mode.SMART ? expectedHp(action.potionSlot, id) : 0;
+    }
+
     /** Cycle one slot SMART -> FORCE -> DISABLED -> SMART and save it. Returns the new mode. */
     public static Mode cycle(int slot, String id) {
         Mode now = modeFor(slot, id);
@@ -90,8 +128,7 @@ public final class PotionPolicy {
         } else {
             next = Mode.SMART;
         }
-        Limits.setPotionDirective(slot, (id == null ? "" : id) + ":" + next.name());
-        Log.info("potion policy (m00448): slot=" + slot + " id=" + id + " " + now + " -> " + next);
+        setMode(slot, id, next);
         return next;
     }
 
@@ -234,6 +271,8 @@ public final class PotionPolicy {
                 String id = s < n && belt.get(s) != null ? String.valueOf(belt.get(s).ID) : "";
                 Mode m = modeFor(s, id);
                 b.append('|').append(s).append(':').append(id).append(':').append(m.name());
+                if (m == Mode.SMART && s < n && belt.get(s) != null && !(belt.get(s) instanceof PotionSlot))
+                    b.append(':').append(expectedHp(s, id));
             }
         } catch (Throwable t) {
             b.append("|err");

@@ -160,6 +160,13 @@ public final class BenchBoot extends ApplicationAdapter {
             Log.info("HARNESS ready " + mode);
             if ("guards".equals(mode)) System.setProperty("sts1bench.guards","true");
             if ("complex".equals(mode)) System.setProperty("sts1bench.complex","true");
+            // Paired runs and regression reports use the same zero price as
+            // the archived raw-HP scores. Forced/disabled directives still
+            // apply. Unpaired audits and execution checks use real defaults.
+            if (Boolean.getBoolean("sts1bench.referenceFire"))
+                Class.forName("sts1solver.probe.BeltBenchmark")
+                        .getMethod("useReferenceObjective",String.class)
+                        .invoke(null,com.megacrit.cardcrawl.potions.FirePotion.POTION_ID);
             if ("catalog".equals(mode)) System.setProperty("sts1bench.catalog","true");
             if ("field".equals(mode) || "belt".equals(mode)) System.setProperty("sts1bench.field","true");
             if ("midfight".equals(mode)) System.setProperty("sts1bench.midfight","true");

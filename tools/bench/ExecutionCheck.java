@@ -210,7 +210,8 @@ public final class ExecutionCheck {
                 && !a.targetName.isEmpty() && !b.targetName.isEmpty()
                 && route.contains("药水槽 1 · "+a.label+" → "+a.targetName)
                 && route.contains("▶ 药水槽 2 · "+b.label+" → "+b.targetName)
-                && !route.contains("×2"),"Copied potion slots or targets lost");
+                && route.substring(0,route.indexOf('\n')).contains("用药 "+a.label+" ×2")
+                && !route.substring(route.indexOf('\n')).contains("×2"),"Copied potion summary, slots or targets lost");
         require(Gameplay.executeStep(), "First drink refused");
         Gameplay.stopExecution();
         settle();

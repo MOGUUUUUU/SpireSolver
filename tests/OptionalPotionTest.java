@@ -262,7 +262,7 @@ public final class OptionalPotionTest {
         Route r=job.advance(Long.MAX_VALUE);
         require(r!=null && r.settled,"inconclusive belt search");
         require(job.terminalExample()==null,"belt search must not report a terminal defeat");
-        int used=best.loss[1]<best.loss[0]?1:0;
+        int used=(long)best.loss[1]+in.potionExpectedHp<best.loss[0]?1:0;
         int loss=best.loss[used], turn=best.earliest[used];
         if(expected.length!=0) {
             require(expected.length==3 && loss==expected[0] && used==expected[1] && turn==expected[2],
@@ -319,6 +319,9 @@ public final class OptionalPotionTest {
         in.hp=5;
         // Both routes win. Saving the potion would cost exactly one more HP.
         require(belt("one HP over bottle",in,3,1,1)==0,"strength needed on both hits");
+        in.potionExpectedHp=1;
+        require(belt("one HP tie",in,4,0,2)==-1,"must save even when drinking wins earlier");
+        in.potionExpectedHp=0;
         in.frames[1].attacks[0]=0;
         require(belt("same damage save strength",in,3,0,2)==-1,"spent for speed");
         in.hp=3;
@@ -332,6 +335,24 @@ public final class OptionalPotionTest {
         in=duel(6,12,0,pile(HIT),pile());
         in.hp=1;
         require(belt("one HP immediate win",in,0,0,0)==-1,"potion unnecessary");
+
+        in=duel(12,12,0,pile(HIT),pile(HIT),9);
+        in.potionExpectedHp=9;
+        require(belt("exact threshold",in,9,0,1)==-1,"must be strictly greater");
+        in.frames[0].attacks[0]=10;
+        require(belt("above threshold",in,0,1,1)==0,"saves more than expected");
+        in.hp=10; in.potionExpectedHp=99;
+        require(belt("only winning line",in,0,1,1)==0,"survival beats high price");
+
+        in=duel(12,0,0,pile(HIT),pile(HIT),9);
+        in.fire=20;
+        for(int price:new int[]{0,8,9,10,99}) {
+            in.potionExpectedHp=price;
+            Route fire=TurnPlanner.solve(in,1000000,Long.MAX_VALUE);
+            boolean use=price<9;
+            require(fire.settled && fire.moves!=null && fire.loss==(use?0:9)
+                    && fire.potions==(use?1:0) && fire.round==(use?0:1),"fire price "+price);
+        }
 
         trial="belt limits";
         in=duel(8,0,2,pile(HIT),pile(HIT),0);
@@ -368,6 +389,8 @@ public final class OptionalPotionTest {
             for(int j=0;j<attacks.length;j++) in.seeds[j]=random.nextLong();
             in.frames[attacks.length].attacks[0]=300;
             belt("belt random "+i,in);
+            in.potionExpectedHp=1+i%18;
+            belt("priced belt random "+i,in);
         }
     }
     public static void main(String[] args) {

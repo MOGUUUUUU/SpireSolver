@@ -81,6 +81,21 @@ public final class BeltBenchmark {
             throw new IllegalStateException("Expected an unchanged, usable SMART potion in slot 0");
     }
 
+    /** The historical reports compare raw HP first. Pin that same objective in the
+     * private benchmark home, outside the timed work. Older JARs already use it. */
+    public static void useReferenceObjective(String id) throws ReflectiveOperationException {
+        Method set;
+        try {
+            set = PotionPolicy.class.getMethod("setExpectedHp", int.class, String.class, int.class);
+        } catch (NoSuchMethodException legacy) {
+            return;
+        }
+        set.invoke(null, 0, id, 0);
+        Method read = PotionPolicy.class.getMethod("expectedHp", int.class, String.class);
+        if (!Integer.valueOf(0).equals(read.invoke(null, 0, id)))
+            throw new IllegalStateException("Could not apply the zero-HP reference policy");
+    }
+
     private void pair(Fixture fixture, int rep, int budget, boolean optFirst) throws ReflectiveOperationException {
         long seed = (Long) seedOf.invoke(bench, fixture.name, rep);
         long expectedSeed = fixture.baseSeed + (long) Integer.getInteger("sts1bench.seedOffset", 0)
@@ -95,11 +110,10 @@ public final class BeltBenchmark {
         for (AbstractPotion item : player.potions)
             if (!(item instanceof PotionSlot)) throw new IllegalStateException("Opening belt already occupied");
 
-        // SMART is the default in this fresh private home. Do not write settings
-        // or change health, intent, cards, relics or the outcome of a search.
         AbstractPotion bottle = fixture.bottle.get();
         player.potions.set(0, bottle);
         bottle.setAsObtained(0);
+        useReferenceObjective(bottle.ID);
         checkBelt(player, queue, bottle);
         String root = (String) signature.invoke(null);
         Log.info("BELT case=" + fixture.name + " rep=" + rep + " seed=" + seed

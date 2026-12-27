@@ -834,19 +834,18 @@ public final class Solver {
         }
         if (result.forcedUnsatisfied != result2.forcedUnsatisfied) return !result.forcedUnsatisfied;
         if (result.planVerified != result2.planVerified) return result.planVerified;
-        return CombatObjective.compare(result.win, result.escaped, netValueOf(result),
+        return CombatObjective.compare(result.win, result.escaped, netValueOf(result), result.potionHpSpent,
                 result.potionsUsed, result.predictedTurns, result2.win, result2.escaped,
-                netValueOf(result2), result2.potionsUsed, result2.predictedTurns) < 0;
+                netValueOf(result2), result2.potionHpSpent, result2.potionsUsed, result2.predictedTurns) < 0;
     }
 
-    // Heuristics only order unfinished routes. A victory is compared as a tuple,
-    // never by a weighted sum of damage, consumables and out-of-combat rewards.
+    // A victory uses the same SMART potion estimates here and in the portfolio merge.
     private static boolean preferNode(Node a, Node b) {
         if (b == null) return true;
         if (!a.win && !b.win) return a.score > b.score;
         if (a.win != b.win) return a.win;
-        return CombatObjective.compare(true, false, a.hpLoss, usedBy(a), a.turn,
-                true, false, b.hpLoss, usedBy(b), b.turn) < 0;
+        return CombatObjective.compare(true, false, a.hpLoss, a.potionCost(), usedBy(a), a.turn,
+                true, false, b.hpLoss, b.potionCost(), usedBy(b), b.turn) < 0;
     }
 
     private static int usedBy(Node n) {
@@ -1031,6 +1030,8 @@ public final class Solver {
         a.screenKinds = choice.screenKinds;
         // B203: the same for what those screens offered -- the states every branch's screens held.
         a.screenOffered = choice.screenOffered;
+        a.previewHp = choice.hp;
+        a.previewEnergy = choice.energy;
         return a;
     }
 
@@ -2449,6 +2450,7 @@ public final class Solver {
                     // (AutoWatcher src/WatcherVerbs.cs:272-282 and
                     // docs/VERIFICATION.md:72-74).
                     int turnBefore = GameActionManager.turn;
+                    int energyBefore = EnergyPanel.totalCount;
                     // B126: remember both ends on the action too, so the Step this replay builds
                     // reports how many turns the action moved the fight through.
                     action.turnBefore = turnBefore;
@@ -2493,6 +2495,7 @@ public final class Solver {
                         replayStep.victory = replayStep.hp > 0 && !Driver.playerDead() && Solver.monstersDead();
                     }
                     replayStep.handPosition = handPosition;
+                    replayStep.energyBefore = energyBefore;
                     arrayList.add(replayStep);
                     if(timed) Log.info("REPLAY-PROFILE index="+i+" action="+action.kind+
                             " ticks="+(Driver.updates-ticks)+" bind="+(stepStart-bindStart)/1000+
@@ -3442,7 +3445,7 @@ public final class Solver {
         public final boolean win;
         public final int hpLoss;
         public final int potionsUsed;
-        /** HP value of the potions this line drinks (PotionBook tiers), the route-ordering cost. */
+        /** Sum of the SMART expectations, kept separate from actual HP loss. */
         public final int potionHpSpent;
         public final int predictedTurns;
         public final int nodes;
@@ -3477,6 +3480,10 @@ public final class Solver {
         public boolean pausedSnapshot;
         /** Compact proposals are distinct from full native beam expansions. */
         public int projected;
+        /** Wall time and work for the entire UI search, excluding pauses.
+         * Keep the native counters untouched for node limits and benchmarks. */
+        public long searchWork = -1;
+        public double searchMillis = -1;
 
         /**
          * P9 (user m00711): the ladder itself finished -- all potion tiers/cells ran (or the win was
@@ -3632,15 +3639,7 @@ public final class Solver {
                     Step step = list.get(i);
                     if (step == null || step.action == null || !"potion".equals(step.action.kind)) continue;
                     ++used;
-                    // The id travels in the action's id field since m16202-4 (the label is only
-                    // the readable name). Old plans that still carry "name[ID]" fall back to the
-                    // label parse.
-                    int hp = PotionBook.valueForId(step.action.cardId);
-                    if ((step.action.cardId == null || step.action.cardId.isEmpty())
-                            && step.action.label != null && step.action.label.indexOf('[') >= 0) {
-                        hp = PotionBook.valueForLabel(step.action.label);
-                    }
-                    potionHp += hp;
+                    potionHp += PotionPolicy.cost(step.action);
                 }
             }
             this.potionsUsed = used;
@@ -3862,6 +3861,18 @@ public final class Solver {
          * that never set it (the blocking solve, the rollout) fall back to {@link Solver#potionUses}.
          */
         int potionsUsed = -1;
+
+        // Only competing victories need pricing. Cache the incumbent's cost and
+        // reconstruct promoted paths from their own actions, including refills.
+        private int expectedHp = -1;
+        int potionCost() {
+            if (potionsUsed == 0) return 0;
+            if (expectedHp < 0) {
+                expectedHp = 0;
+                for (Action action : path) expectedHp += PotionPolicy.cost(action);
+            }
+            return expectedHp;
+        }
 
         Node(World world, List<Action> list, int n, int n2, int n3, int n4, boolean bl, boolean bl2, int n5, int n6, String string) {
             this.world = world;
@@ -4503,6 +4514,8 @@ public final class Solver {
          */
         public final int turnBefore;
         public final int turnAfter;
+        /** Energy immediately before the replayed decision, including a bare end turn. */
+        public int energyBefore = -1;
         private boolean victory;
         public boolean endsInVictory() { return victory; }
         private int handPosition;
@@ -5691,7 +5704,9 @@ public final class Solver {
                     ++this.skipEarlier;
                     continue;
                 }
-                String key = entry.layer + "|" + entry.digest;
+                // Identical visible boards can retain different bottle slots and
+                // RNG states. Reuse the frontier's full identity for promotion.
+                String key = entry.layer + "|" + (entry.positionKey == null ? entry.digest : entry.positionKey);
                 if (!this.promotedKeys.add(key)) {
                     ++this.skipDup;
                     continue;

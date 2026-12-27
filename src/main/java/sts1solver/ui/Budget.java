@@ -18,6 +18,7 @@ public final class Budget {
     // the worldline counter keeps moving", and for the panel to still offer a concrete number. The
     // profiles below are only what the 秒数 / 节点 buttons step through; the file keeps the truth.
     private static final int[] SECONDS = {0, 10, 20, 30, 60, 120, 300, 600};
+    static int[] secondsOptions() { return SECONDS.clone(); }
     private static final int[] NODES = {0, 100000, 200000, 400000, 1000000};
     /** Unlimited by default (P2-12). Boss rooms double a concrete number, never "no limit". */
     private static final int DEFAULT_SECONDS = 0;

@@ -12461,7 +12461,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
         // rung used to be built from the same root, so the layers the narrow rung had already run were
         // expanded again -- the wasted work the user reported. Widening now keeps the frontier/layer
         // and brings the parked lines back instead of re-deriving them.
-        // 1.0.0 feedback: the panel's 导出报告 button has to produce a bundle that is small, complete
+        // The panel's 导出日志 button has to produce a bundle that is small, complete
         // and free of the player's Windows account name -- a bundle that leaks a home path cannot be
         // attached to a public issue, which is the only reason the button exists.
         Probe.core("S254 the report bundle packs what an issue needs and names no user", new Runnable() {
@@ -12505,6 +12505,8 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                                     && entries.containsKey("README.txt")
                                     && entries.containsKey("settings.txt")
                                     && entries.containsKey("panel.txt")
+                                    && entries.containsKey("panel.properties")
+                                    && entries.containsKey("errors.log")
                                     && entries.containsKey("solver.log"),
                             "S254 the bundle carries info, state, settings, panel and the log",
                             String.valueOf(entries.keySet()));
@@ -12525,9 +12527,13 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     Probe.check(entries.get("settings.txt").contains("autoplayDelayMs"),
                             "S254 the settings file is copied, not stubbed",
                             entries.get("settings.txt"));
-                    Probe.check(entries.get("info.txt").contains("mod version: 1."),
-                            "S254 the bundle names OUR version, not another mod's manifest",
-                            entries.get("info.txt"));
+                    try (java.io.InputStream version = Probe.class.getResourceAsStream("/sts1-engine-solver.version")) {
+                        String expected = version == null ? null
+                                : new java.io.BufferedReader(new java.io.InputStreamReader(version, "UTF-8")).readLine();
+                        Probe.check(expected != null && !expected.trim().isEmpty()
+                                        && entries.get("info.txt").contains("\nmod version: " + expected.trim() + "\n"),
+                                "S254 the bundle matches the solver build metadata", entries.get("info.txt"));
+                    }
                 } catch (Throwable t) {
                     Probe.check(false, "S254 ran without throwing", String.valueOf(t));
                 } finally {

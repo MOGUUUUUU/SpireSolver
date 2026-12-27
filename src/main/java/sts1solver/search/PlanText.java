@@ -29,6 +29,7 @@ public final class PlanText {
             StringBuilder w = new StringBuilder("可赢（");
             w.append(winBest(r.frontierExhausted, r.promoted, r.deferred));
             w.append(PlanText.costText(r.hpLoss, r.potionsUsed, r.potionHpSpent));
+            if (r.potionsUsed > 0) w.append(" · ").append(PotionNames.replay(r.plan));
             w.append("）");
             // The "N candidates are still open" tail only belongs on a search that stopped on a
             // LIMIT. A search that converged has nothing waiting: the beam frontier ran dry, and
@@ -52,7 +53,7 @@ public final class PlanText {
                 r.deepestRoute, r.layersRun, r.maxLayers, r.expansions, r.totalExpansions);
     }
 
-    /** Only HP and the actual number of bottles enter the comparison. */
+    /** Show the actual loss and number of bottles, without the SMART price. */
     public static String costText(int hpLoss, int potionsUsed, int potionHpSpent) {
         StringBuilder w = new StringBuilder(hpLoss > 0 ? "净掉血 " + hpLoss : "净掉血 0");
         if (potionsUsed > 0) w.append("，用药 ").append(potionsUsed).append(" 瓶");

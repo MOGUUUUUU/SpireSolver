@@ -118,6 +118,11 @@ public final class FullBlockTest {
         in.block=3; in.hand[0]=WAVE_CARD; in.enemyHp--;
         raw=win(in,12,1); // 20 minus 3 existing block and 5 from Iron Wave.
         Route protectedWin=insert(in,raw,12,0);
+        in.potionExpectedHp=12;
+        require(apply(in,raw,12)==raw,"keep block at exact threshold");
+        in.potionExpectedHp=11;
+        insert(in,raw,12,0);
+        in.potionExpectedHp=0;
         reject(in,protectedWin,12,"second bottle");
         reject(in,raw,13,"partial absorption");
         reject(in,raw,-1,"negative potency");

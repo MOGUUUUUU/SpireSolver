@@ -26,6 +26,7 @@ import sts1solver.search.Action;
 import sts1solver.search.BossSplit;
 import sts1solver.search.EscapePolicy;
 import sts1solver.search.GrowthCredit;
+import sts1solver.search.Limits;
 import sts1solver.search.PlanCache;
 import sts1solver.search.PotionPolicy;
 import sts1solver.search.PostCombatHealing;
@@ -33,6 +34,8 @@ import sts1solver.search.Solver;
 import sts1solver.search.ReplayEquivalence;
 import sts1solver.ui.AutoPace;
 import sts1solver.ui.Hud;
+import sts1solver.ui.RouteMetrics;
+import sts1solver.ui.RouteRow;
 import sts1solver.ui.ViewState;
 import sts1solver.util.Log;
 
@@ -52,8 +55,14 @@ public final class Gameplay {
     public static boolean canResumeSearch() { return parked != null; }
     public static boolean showBattlePanel() { return inRoomCombat() && !pauseMenuUp(); }
     public static String battleStatus() { return status == null || "idle".equals(status) ? "" : status; }
-    public static long searchElapsed() { return quickElapsedForTest(); }
-    public static int searchNodes() { return quickNodesForTest(); }
+    public static long searchElapsed() {
+        return quick != null ? quick.elapsedMs() : deep != null ? now() - deepStartedAt : 0;
+    }
+    public static int searchNodes() { return deep != null ? deep.nodes() : quickNodesForTest(); }
+    public static String searchSpeed() {
+        return quick != null ? RouteMetrics.speed(quick.workNodes(), quick.measuredMs())
+                : RouteMetrics.speed(Math.max(0,searchNodes()), searchElapsed());
+    }
     public static String searchProgress() {
         return quick!=null && quick.planning()?quick.phase():"已展开 "+Math.max(0,searchNodes())+" 个节点";
     }
@@ -372,17 +381,16 @@ public final class Gameplay {
     private static String worldMode;
     private static int worldSwitches;
 
-    // ---- deep search (P1-4a): a slice-able portfolio, one ~40ms chunk per frame ----
+    // ---- deep search (P1-4a): a slice-able portfolio, one adaptive slice per frame ----
     private static Solver.PortfolioSession deep;
     private static String deepBefore;
     private static RenderState.Snap deepRenderBefore;
     private static ViewState deepView;
     private static long deepStartedAt;
     private static long deepBudgetMs;
-    private static final int DEEP_SLICE_MS = 40;
     private static final int DEEP_MAX_NODES = 120000;
 
-    // ---- quick solve (P2-9): 计算 is the same search, also advanced in ~40ms slices ----------------
+    // ---- quick solve (P2-9): 计算 shares the same per-frame budget ----------------
     // The blocking call froze the game for the whole 3-12s budget. Slicing does not change the
     // algorithm, the budget or the stop rules; it only lets the render thread breathe and lets the
     // panel show how many worlds have been reviewed.
@@ -398,7 +406,6 @@ public final class Gameplay {
     private static ViewState quickView;
     private static String quickCacheKey;
     private static long quickStartedAt;
-    private static final int QUICK_SLICE_MS = 40;
     /**
      * m00448 (user m00448 #1): the stopped job, kept alive instead of thrown away.
      *
@@ -442,42 +449,27 @@ public final class Gameplay {
     // ---- B115 (m00748): show the line the search is holding before it is done --------------------
     // The panel used to publish a route only after finishQuick() had replayed and verified the line,
     // so a long budget showed only a progress bar for its whole duration -- the player had no way to
-    // judge whether the best line was still changing. After previewAfterMs (3s) the row below shows
-    // the line the search holds right now, spelled out as actions, clearly marked as unverified.
-    // It costs one small copy per slice and NO replay: buildRoute() needs Step.turn/hp, which only a
-    // replay produces, and replaying every 3 seconds on the render thread would stutter.
+    // judge whether the best line was still changing. Sample at panel cadence,
+    // using only existing replay steps or the measurements on the search path.
     private static String previewLine;
-    /** Labels of the previewed path, so the string is rebuilt only when the line really moved. */
-    private static String previewSig;
-    private static int previewAfterMs = 3000;
-    /**
-     * B117 (m01814): the preview is a real route strip, not a text row.
-     *
-     * <p>The player asked for the same panel shape the finished plan gets ("可以像计算完毕那样给出
-     * 一个正常的面板"). Those rows carry Step.turn/hp, which only a replay produces, so this strip is
-     * built from the action labels alone and grouped by the end-turn actions in the path: no HP, no
-     * energy, and the turn numbers are counted forward from the turn the fight is in (a card that
-     * presses End Turn itself is not visible in the labels, so such a line can merge two turns into
-     * one row -- the header says 未回放校验 for exactly this reason).
-     */
+    private static RouteMetrics previewMetrics;
+    private static Solver.Result previewReplay;
+    private static int previewAfterMs = 0;
+    private static long nextPreviewMs;
+    private static int openingHp = -1, openingEnergy = -1;
+    public static RouteMetrics previewSummary() {
+        if (previewMetrics != null) return previewMetrics;
+        return quick == null ? null : RouteMetrics.projected(quick.estimate(), openingHp, quick.estimatePotionName());
+    }
+    public static String previewBudget() {
+        RouteMetrics summary = previewSummary();
+        return summary == null ? "" : summary.budget();
+    }
+    public static Solver.Result previewReplay() { return previewReplay; }
     private static final List<sts1solver.ui.RouteRow> previewRoute =
             new ArrayList<sts1solver.ui.RouteRow>();
     /** How many turn rows a preview strip shows before it stops (the search line can be long). */
     private static final int PREVIEW_ROWS = 8;
-    /**
-     * B118 (m01978): expected HP cost of the previewed line, straight from the held search node.
-     *
-     * <p>{@code hpLoss} is cumulative from the search root (= the board when the search started), so
-     * "预计 -N HP" is the search's own number, not a replay: the preview stays replay-free on the
-     * render thread. -1 while nothing is held.
-     */
-    private static int previewHpLoss = -1;
-    /**
-     * B173 (user m21300): the same line's cost on the shared ruler (growth, post-combat heal and the
-     * win's loot credited). The preview prints this one; {@link #previewHpLoss} is only the raw
-     * figure next to it, and only when the two differ.
-     */
-    private static int previewNetHpLoss = -1;
 
     // ---- B119 (m02060): the search pauses with the game -------------------------------------------
     // The in-game pause menu IS the settings screen (CurrentScreen has no PAUSE; ESC and the gear
@@ -563,7 +555,7 @@ public final class Gameplay {
     }
 
     /**
-     * Start a LONG search that advances in ~40ms slices.
+     * Start a long search that yields after each frame's search budget.
      *
      * <p>Every node installs a copy of the live game into the global statics, which can only happen
      * on the game thread. A 60-300 second search in one call froze the game and looked like a hang.
@@ -602,7 +594,7 @@ public final class Gameplay {
             deepSkelBefore = sts1solver.mirror.SkeletonFingerprint.capture();
             deepView = ViewState.capture();
             sts1solver.search.Solver.resetGuards();
-            sts1solver.ui.FrameStats.startSearch();
+            sts1solver.ui.FrameStats.startSearch(com.megacrit.cardcrawl.core.Settings.MAX_FPS);
             deepStartedAt = now();
             deepBudgetMs = deepened(deepBudgetMs());
             sts1solver.search.Solver.resetSlowSteps(); // B170
@@ -618,6 +610,7 @@ public final class Gameplay {
         } catch (Throwable t) {
             World.forceRestore();
             deep = null;
+            sts1solver.ui.FrameStats.finishSearch();
             status = "深度搜索无法启动: " + t;
             Log.error("deep search start failed", t);
         }
@@ -636,15 +629,19 @@ public final class Gameplay {
 
     private static void tickDeep() {
         boolean done;
+        long start = System.nanoTime();
         try {
-            done = deep.advance(DEEP_SLICE_MS);
+            done = deep.advance(sts1solver.ui.FrameStats.searchSliceMs());
         } catch (Throwable t) {
             World.forceRestore();
             deep = null;
+            sts1solver.ui.FrameStats.finishSearch();
             status = "深度搜索失败: " + t;
             Log.error("deep search failed", t);
             Hud.set(lines());
             return;
+        } finally {
+            lastAdvanceUs = (System.nanoTime() - start) / 1000L;
         }
         if (!done) {
             // m00448: a stopped deep search is PAUSED (the tree is kept by the session) -- adopt its
@@ -665,6 +662,10 @@ public final class Gameplay {
     private static void finishDeep() {
         Solver.Result r = deep.result();
         long elapsed = now() - deepStartedAt;
+        if (r != null) {
+            r.searchMillis = elapsed;
+            r.searchWork = deep.nodes();
+        }
         String before = deepBefore;
         RenderState.Snap renderBefore = deepRenderBefore;
         ViewState viewBefore = deepView;
@@ -1339,7 +1340,7 @@ public final class Gameplay {
      *
      * <p>This is the same preparation, budget and algorithm as {@link #solveLive()}; the only
      * difference is pacing: the search is a {@link sts1solver.search.QuickSession} advanced by
-     * {@link #QUICK_SLICE_MS} per frame. {@code solveLive} stays blocking because the gate suite and
+     * {@link sts1solver.ui.FrameStats#searchSliceMs()} per frame. {@code solveLive} stays blocking because the gate suite and
      * the autopilot start path need an answer in the same call; gate S62 keeps the two verdicts equal.
      */
     public static void startQuickSolve() {
@@ -1522,11 +1523,64 @@ public final class Gameplay {
      */
     private static void afterPotionPolicyChange() {
         executablePlan = null;
+        plan = null;
+        step = 0;
+        stepTarget = -1;
+        clearPreview();
+        clearTierViews();
+        Hud.markStep(-1, -1, false);
         Gameplay.releaseParked("the potion policy changed");
         if (quick != null) {
             quickRestartRequested = true;
             Gameplay.stopQuickSolve();
+        } else {
+            status = "药水策略已更新，请重新搜索";
+            Hud.set(lines());
         }
+    }
+
+    /** Only copy display data. The menu must never retain a live bottle.
+     * Recheck its ID at selection time in case the belt changed meanwhile. */
+    public static final class Bottle {
+        public final String name, id;
+        public final PotionPolicy.Mode mode;
+        public final int hp;
+        public Bottle(String name, String id, PotionPolicy.Mode mode, int hp) {
+            this.name = name;
+            this.id = id;
+            this.mode = mode;
+            this.hp = hp;
+        }
+    }
+
+    public static Bottle bottle(int slot) {
+        if (slot < 0 || slot >= potionMenuRows() - 1) return null;
+        AbstractPotion p = AbstractDungeon.player.potions.get(slot);
+        if (p == null || p instanceof com.megacrit.cardcrawl.potions.PotionSlot || p.ID == null) return null;
+        return new Bottle(p.name, p.ID, PotionPolicy.modeFor(slot, p.ID), PotionPolicy.expectedHp(slot, p.ID));
+    }
+
+    public static boolean selectPotion(int row, String id, boolean estimate, int value) {
+        if (pending != null || executing() || deep != null) return false;
+        if (row == 0) {
+            if (estimate || (value != 0 && value != 1) || Limits.potionsOffered() == (value == 1)) return false;
+            Limits.setPotionsBanned(value == 0);
+        } else {
+            int slot = row - 1;
+            Bottle current = bottle(slot);
+            if (current == null || !current.id.equals(id) || !Limits.potionsOffered()) return false;
+            if (estimate) {
+                if (current.mode != PotionPolicy.Mode.SMART || value == current.hp || value < 0 || value > 99)
+                    return false;
+                PotionPolicy.setExpectedHp(slot, current.id, value);
+            } else {
+                PotionPolicy.Mode[] modes = PotionPolicy.Mode.values();
+                if (value < 0 || value >= modes.length || modes[value] == current.mode) return false;
+                PotionPolicy.setMode(slot, current.id, modes[value]);
+            }
+        }
+        afterPotionPolicyChange();
+        return true;
     }
 
     /** One press on a popup row: row 0 flips the whole belt, row N cycles slot N-1. */
@@ -1765,6 +1819,7 @@ public final class Gameplay {
         catch (Throwable error) {
             World.forceRestore();
             quick = null;
+            sts1solver.ui.FrameStats.finishSearch();
             autoplayArmed = false;
             status = "solve failed: " + error;
             Hud.set(lines());
@@ -1838,17 +1893,12 @@ public final class Gameplay {
         return bossRoom || bossHp >= 200;
     }
 
-    // B170: where the hook's time goes. The search slice is capped at QUICK_SLICE_MS, so anything
-    // the player notices beyond that cap is in one of these phases (or in the panel beside them).
+    // B170: split time spent in the game hook by phase, including any slice overruns.
     static long lastAdvanceUs;
     static long lastRepairUs;
     static long lastPreviewUs;
     static long lastHudUs;
     static long lastTickUs;
-
-    private static void tickQuick() {
-        tickQuick(QUICK_SLICE_MS);
-    }
 
     private static void tickQuick(long sliceMs) {
         if (quick == null) {
@@ -1858,6 +1908,7 @@ public final class Gameplay {
         if (!Gameplay.inFight()) {
             World.forceRestore();
             quick = null;
+            sts1solver.ui.FrameStats.finishSearch();
             Gameplay.releaseParked("the fight ended");
             Gameplay.clearPreview();
             Gameplay.clearTierViews();
@@ -1873,14 +1924,16 @@ public final class Gameplay {
         catch (Throwable t) {
             World.forceRestore();
             quick = null;
+            sts1solver.ui.FrameStats.finishSearch();
             Gameplay.clearPreview();
             Gameplay.clearTierViews();
             status = "计算失败: " + t;
             Log.error("quick search failed", t);
             Hud.set(lines());
             return;
+        } finally {
+            Gameplay.lastAdvanceUs = (System.nanoTime() - phaseStart) / 1000L;
         }
-        Gameplay.lastAdvanceUs = (System.nanoTime() - phaseStart) / 1000L;
         // m00448 (user m00448 #1): a paused job is NOT a finished one. Park it (its tree stays alive for
         // the next 计算) and hand out the snapshot now.
         if (!done && quick != null && quick.paused()) {
@@ -1925,51 +1978,33 @@ public final class Gameplay {
         finishQuick();
     }
 
-    /**
-     * B115 (m00748): keep the "line the search is holding right now" row up to date.
-     *
-     * <p>Only runs while a search is in flight and only after {@link #previewAfterMs}; the row is
-     * rebuilt only when the line actually changed, so a steady search costs no string work per slice.
-     * The copy comes from the search tree, never from a replay: replaying every three seconds on the
-     * render thread would stutter, and B114 showed a forced end turn is exactly where a replay is
-     * expensive.
-     */
+    /** Keep the best complete route across tier changes, including the
+     * verified incumbent when continuing optimization. No extra simulation. */
     private static void refreshPreview(long elapsed) {
-        if (quick == null || elapsed < previewAfterMs) {
-            return;
-        }
-        List<Action> path = quick.previewPath();
-        if (path == null || path.isEmpty()) {
-            return;
-        }
-        // B121 (m02524): the preview is only ever a COMPLETE line. The player has said more than once
-        // that a route stopping mid-fight is not a route ("我一直都强调要走完不要给我打一半的线"), so a
-        // held node that has not won yet is a half line: show progress only and take down any preview
-        // that was up (a cheaper branch can replace a winning line with a losing one).
-        if (!quick.previewWin()) {
-            if (previewLine != null || !previewRoute.isEmpty()) {
-                Gameplay.clearPreview();
+        if (quick == null || elapsed < previewAfterMs || elapsed < nextPreviewMs) return;
+        nextPreviewMs = elapsed + 180;
+        Solver.Result verified = quick.verifiedWinner();
+        if (verified != null && verified != previewReplay) {
+            RouteMetrics metrics = RouteMetrics.replay(verified);
+            if (metrics.improves(previewMetrics) || (previewReplay == null && !previewMetrics.improves(metrics))) {
+                previewMetrics = metrics;
+                previewReplay = verified;
+                buildRoute(verified, previewRoute);
+                previewLine = "已校验胜局 · " + metrics.budget();
             }
-            return;
         }
-        StringBuilder sig = new StringBuilder();
-        for (int i = 0; i < path.size(); ++i) {
-            sig.append(path.get(i).label).append('\u0001');
-        }
-        String signature = sig.toString();
-        if (signature.equals(previewSig)) {
-            return;
-        }
-        previewSig = signature;
-        previewHpLoss = quick.previewHpLoss();
-        previewNetHpLoss = quick.previewNetHpLoss();
+        if (!quick.previewWin()) return;
+        List<Action> path = quick.previewPath();
+        if (path == null || path.isEmpty()) return;
+        int hpLoss = quick.previewHpLoss();
+        RouteMetrics metrics = RouteMetrics.preview(path, openingHp, hpLoss);
+        if (!metrics.improves(previewMetrics)) return;
+        previewReplay = null;
+        previewMetrics = metrics;
         buildPreviewRoute(path);
-        // The strip below carries the actions; this row says what it is, how long the line is, and
-        // (B118) what it is expected to cost -- the finished panel's "预计 -N HP" number.
         previewLine = "暂定路线（仍在计算，未回放校验）· " + path.size() + " 步"
-                + hpPreviewText(previewNetHpLoss, previewHpLoss)
-                + (previewRoute.size() < countPreviewRows(path)
-                        ? " · 只显示前 " + previewRoute.size() + " 回合" : "");
+                + hpPreviewText(quick.previewNetHpLoss(), hpLoss)
+                + (previewRoute.size() < metrics.turns ? " · 只显示前 " + previewRoute.size() + " 回合" : "");
     }
 
     /**
@@ -2021,17 +2056,6 @@ public final class Gameplay {
         return hpPreviewText(netHp, rawHp);
     }
 
-    /** How many turn rows the whole path would need; used only for the "only the first N" note. */
-    private static int countPreviewRows(List<Action> path) {
-        int rows = 1;
-        for (int i = 0; i < path.size(); ++i) {
-            if (path.get(i).isEndTurn()) {
-                ++rows;
-            }
-        }
-        return rows;
-    }
-
     /**
      * B117: turns the search's held line into the same turn-row strip the finished plan uses.
      *
@@ -2071,7 +2095,7 @@ public final class Gameplay {
                 if (previewRoute.size() >= PREVIEW_ROWS) {
                     break;
                 }
-                row = new sts1solver.ui.RouteRow("第 " + current + " 回合", "");
+                row = RouteMetrics.previewTurn(path, i, current, openingHp, openingEnergy);
                 previewRoute.add(row);
             }
             row.add(a.routeLabel() + autoPlaySuffix(a), i);
@@ -2117,7 +2141,7 @@ public final class Gameplay {
         }
     }
 
-    /** B117: true while the panel is showing an unverified preview strip. */
+    /** True while the panel is showing a route during search. */
     public static boolean previewActive() {
         return !previewRoute.isEmpty();
     }
@@ -2145,9 +2169,9 @@ public final class Gameplay {
     /** B115/B117: drop the preview row and strip (a new search, the search ended, board changed). */
     private static void clearPreview() {
         previewLine = null;
-        previewSig = null;
-        previewHpLoss = -1;
-        previewNetHpLoss = -1;
+        previewMetrics = null;
+        previewReplay = null;
+        nextPreviewMs = 0L;
         previewRoute.clear();
         route.clear();
         rowSteps.clear();
@@ -2169,12 +2193,12 @@ public final class Gameplay {
             b.append("（本档 ").append(pass).append("）");
         }
         if (job.nodesPerSecond() > 0) {
-            b.append("（").append(job.nodesPerSecond()).append(" 条/s）");
+            b.append("（").append(job.nodesPerSecond()).append(" 节点/秒）");
         }
         return b.toString();
     }
 
-    /** B115: gate hook -- how long a search runs before the preview row appears (default 3s). */
+    /** Test hook to delay the first preview. By default show the first available win. */
     public static void setPreviewAfterMsForTest(int ms) {
         previewAfterMs = ms;
     }
@@ -2214,13 +2238,15 @@ public final class Gameplay {
 
     /** B59: everything a search has to be audited against, captured in one place. */
     private static void beginSearchAudit(RenderState.Snap render) {
+        openingHp = AbstractDungeon.player.currentHealth;
+        openingEnergy = com.megacrit.cardcrawl.ui.panels.EnergyPanel.totalCount;
         quickRenderBefore = render;
         quickStatics = RenderState.captureStaticColorsOnly();
         quickSkelBefore = sts1solver.mirror.SkeletonFingerprint.capture();
         staticsRepaired = 0;
         staticsRepairReports = 0;
         sts1solver.search.Solver.resetGuards();
-        sts1solver.ui.FrameStats.startSearch();
+        sts1solver.ui.FrameStats.startSearch(com.megacrit.cardcrawl.core.Settings.MAX_FPS);
     }
 
     /** B59: put back any static colour the sandbox wrote, without waiting for the search to end. */
@@ -2311,6 +2337,10 @@ public final class Gameplay {
         String endWhy = job == null ? "" : job.endWhy();
         long grantedMs = job == null ? 0L : job.extraGrantedMs();
         long elapsed = now() - quickStartedAt;
+        if (r != null) {
+            r.searchMillis = job.measuredMs();
+            r.searchWork = job.workNodes();
+        }
         String before = quickBefore;
         RenderState.Snap renderBefore = quickRenderBefore;
         String skelBefore = quickSkelBefore;
@@ -2624,6 +2654,8 @@ public final class Gameplay {
     }
 
     public static void tick() {
+        // A slow idle or paused frame must not inherit the previous search's timings.
+        lastAdvanceUs = lastRepairUs = lastPreviewUs = lastHudUs = lastTickUs = 0L;
         sts1solver.ui.FrameStats.tick();
         // A frame that starts inside someone else's sandbox window (the probe harness installs a
         // world, then drives a frame) cannot be blamed for what that window still holds.
@@ -2646,7 +2678,7 @@ public final class Gameplay {
             }
             // P2-9: the 计算 solve advances here instead of freezing the frame.
             if (quick != null) {
-                tickQuick();
+                tickQuick(sts1solver.ui.FrameStats.searchSliceMs());
                 return;
             }
             if (World.anyInstalled()) {
@@ -3355,8 +3387,7 @@ public final class Gameplay {
             }
             progress.add(worldlineText(quick)
                     + "   最优 " + quick.bestActions() + " 步（未证明）   " + quick.phase());
-            // B115 (m00748): the line the search is holding right now. It is NOT the plan: it has not
-            // been replayed, so the row says so and the turn rows stay empty until finishQuick().
+            // Publish the candidate and its replay status together. It cannot be executed while searching.
             if (previewLine != null) {
                 progress.add(previewLine);
                 publishPreviewRoute();
@@ -3490,6 +3521,10 @@ public final class Gameplay {
      * exactly like the old rows: four Strikes are one decision, not four.
      */
     private static void buildRoute() {
+        buildRoute(plan, route);
+    }
+
+    private static void buildRoute(Solver.Result plan, List<RouteRow> route) {
         route.clear();
         if (plan == null || plan.plan == null || plan.plan.isEmpty()) {
             return;
@@ -3498,32 +3533,24 @@ public final class Gameplay {
         // closes turn N reports N and sits on the same row as that turn's cards (the player reads
         // 结束回合, and the damage taken after it, as the end of turn N). A card that presses End
         // Turn (Vault) reports N too, and the steps it unlocks report N+1 -- one rule, no guessing.
-        int[] shown = new int[plan.plan.size()];
-        for (int i = 0; i < plan.plan.size(); ++i) {
-            Solver.Step st = plan.plan.get(i);
-            shown[i] = st.turn;
-        }
         int currentTurn = Integer.MIN_VALUE;
         sts1solver.ui.RouteRow current = null;
-        int rowFirst = 0;
         for (int i = 0; i < plan.plan.size(); ++i) {
             Solver.Step st = plan.plan.get(i);
-            if (shown[i] != currentTurn) {
+            if (st.turn != currentTurn) {
                 // B122 (user m02740): a turn can end without the player ending it -- 昏睡
                 // (TrancePower) presses End Turn at the start of the turn it skips. That turn has no
                 // step of its own, so it gets a row of its own instead of the number jumping.
-                if (currentTurn != Integer.MIN_VALUE && shown[i] > currentTurn + 1) {
-                    for (int t = currentTurn + 1; t < shown[i]; ++t) {
+                if (currentTurn != Integer.MIN_VALUE && st.turn > currentTurn + 1) {
+                    for (int t = currentTurn + 1; t < st.turn; ++t) {
                         sts1solver.ui.RouteRow auto = new sts1solver.ui.RouteRow(
                                 "第 " + t + " 回合", "自动结束");
                         auto.add("结束回合（自动）", -1);
                         route.add(auto);
                     }
                 }
-                currentTurn = shown[i];
-                rowFirst = i;
-                current = new sts1solver.ui.RouteRow("第 " + currentTurn + " 回合",
-                        turnStats(rowFirst, currentTurn, shown));
+                currentTurn = st.turn;
+                current = RouteMetrics.turn(plan, i);
                 route.add(current);
             }
             int repeats = 1;
@@ -3558,36 +3585,6 @@ public final class Gameplay {
             current.add(label.toString(), i, repeats);
             i += repeats - 1;
         }
-    }
-
-    /**
-     * The numbers on one turn row: HP from before its first action to after its last one (which
-     * includes the enemy turn when the player closed the turn there), plus the energy and block as
-     * they stand when the player ends the turn.
-     */
-    private static String turnStats(int rowFirst, int turn, int[] shown) {
-        Solver.Step start = plan.plan.get(rowFirst);
-        // A step's hp is read AFTER the action, so the first row would otherwise start at the HP
-        // its own first card left behind. Result.startHp is the HP the plan started from (-1 when a
-        // caller built a Result by hand), so the row still shows a real number in that case.
-        int hpBefore = rowFirst > 0 ? plan.plan.get(rowFirst - 1).hp
-                : (plan.startHp >= 0 ? plan.startHp : start.hp);
-        Solver.Step last = null;
-        Solver.Step beforeEndTurn = null;
-        for (int i = rowFirst; i < plan.plan.size() && shown[i] == turn; ++i) {
-            Solver.Step step = plan.plan.get(i);
-            last = step;
-            if (!step.action.isEndTurn()) {
-                beforeEndTurn = step;
-            }
-        }
-        Solver.Step numbers = beforeEndTurn != null ? beforeEndTurn : last;
-        if (numbers == null) {
-            return "";
-        }
-        int hpEnd = last == null ? hpBefore : last.hp;
-        return "HP " + hpBefore + " → " + hpEnd + "   能量 " + numbers.energy
-                + (numbers.block > 0 ? "   格挡 " + numbers.block : "");
     }
 
     private static String join(List<String> items, int max) {
@@ -3732,9 +3729,10 @@ public final class Gameplay {
         catch (Throwable error) {
             World.forceRestore();
             quick = null;
+            sts1solver.ui.FrameStats.finishSearch();
             quickIsReplan = false;
             quickReason = null;
-            Log.warn("replan search failed: " + error);
+            Log.error("replan search failed", error);
             return false;
         }
     }
@@ -4338,6 +4336,7 @@ public final class Gameplay {
             return drank;
         }
         catch (Throwable error) {
+            Log.error("submit action failed", error);
             Gameplay.fail("\u63d0\u4ea4\u52a8\u4f5c\u5931\u8d25: " + error);
             return false;
         }
@@ -4387,6 +4386,7 @@ public final class Gameplay {
             return true;
         }
         catch (Throwable error) {
+            Log.error("drink potion failed", error);
             Gameplay.fail("\u559d\u836f\u6c34\u5931\u8d25: " + error);
             return false;
         }

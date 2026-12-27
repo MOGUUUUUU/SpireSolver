@@ -10,7 +10,7 @@ import sts1solver.util.Log;
  * B59: what the frames look like while a search is running.
  *
  * <p>The 2026-10-31 elite fight froze the screen for 15.2s and the player reported "everything sped
- * up and stuttered after the solve". One slow-frame line per second cannot tell "our 40ms slice",
+ * up and stuttered after the solve". One slow-frame line per second cannot tell a search slice,
  * "a garbage collection" and "the driver stopped presenting" apart, so this keeps a per-frame
  * histogram and the GC counters over the search window and 5s after it.
  *
@@ -22,6 +22,46 @@ public final class FrameStats {
     /** Frame-time histogram in whole milliseconds; the last bucket is "511ms or worse". */
     private static final int MAX_BUCKET = 511;
     private static final int[] HIST = new int[MAX_BUCKET + 1];
+
+    /**
+     * The sandbox borrows game statics, so search and drawing share the render thread.
+     * Start with at most 60% of one frame, downshift on late frames, and ramp back up
+     * slowly. Native search needs at least 4 ms per advance. Individual actions and
+     * replay can still overrun a target because they must restore the world before yielding.
+     */
+    static final class SliceBudget {
+        private static final int MIN_MS = 4;
+        private static final int MAX_MS = 9;
+        private final long lateNs;
+        private final int ceiling;
+        private int next;
+        private int smooth;
+
+        SliceBudget(int maxFps) {
+            int fps = maxFps <= 0 ? 60 : Math.max(30, Math.min(maxFps, 144));
+            lateNs = 1000000000L / fps + 2000000L; // tolerate normal frame limiter jitter
+            ceiling = Math.max(MIN_MS, Math.min(MAX_MS, 600 / fps));
+            next = ceiling;
+        }
+
+        void observe(long frameNs) {
+            if (frameNs > lateNs) {
+                next = Math.max(MIN_MS, next - 2);
+                smooth = 0;
+            } else if (next < ceiling && ++smooth >= 12) {
+                next++;
+                smooth = 0;
+            }
+        }
+
+        int millis() { return next; }
+    }
+
+    private static SliceBudget slices = new SliceBudget(60);
+
+    public static int searchSliceMs() {
+        return slices.millis();
+    }
 
     private static long lastFrameNano;
     private static long startNano;
@@ -42,15 +82,21 @@ public final class FrameStats {
 
     /** Called when a solve (quick, deep or a plan replay) starts. */
     public static void startSearch() {
+        startSearch(60);
+    }
+
+    public static void startSearch(int maxFps) {
+        slices = new SliceBudget(maxFps);
         active = true;
         stopNano = 0L;
         begin();
-        Log.info("frame stats: sampling started " + gcNow());
+        Log.info("frame stats: sampling started " + gcNow() + " fpsLimit=" + maxFps
+                + " sliceTarget=" + searchSliceMs() + "ms");
     }
 
     /** Called when the search is over: keep sampling for {@link #TAIL_MS}, then log the summary. */
     public static void finishSearch() {
-        if (!active) {
+        if (!active || stopNano != 0L) {
             return;
         }
         stopNano = System.nanoTime();
@@ -81,15 +127,7 @@ public final class FrameStats {
         }
         long now = System.nanoTime();
         if (lastFrameNano != 0L) {
-            int ms = (int) Math.min(MAX_BUCKET, (now - lastFrameNano) / 1000000L);
-            HIST[ms]++;
-            frames++;
-            if (ms > worstMs) {
-                worstMs = ms;
-            }
-            if (ms > 33) {
-                busyBucket++;
-            }
+            record(now - lastFrameNano);
         }
         lastFrameNano = now;
         if (now - lastReportNano >= 1000000000L) {
@@ -102,6 +140,15 @@ public final class FrameStats {
         }
     }
 
+    private static void record(long frameNs) {
+        if (stopNano == 0L) slices.observe(frameNs);
+        int ms = (int) Math.min(Integer.MAX_VALUE, frameNs / 1000000L);
+        HIST[Math.min(MAX_BUCKET, ms)]++;
+        frames++;
+        worstMs = Math.max(worstMs, ms);
+        if (ms > 33) busyBucket++;
+    }
+
     public static boolean active() {
         return active;
     }
@@ -112,7 +159,7 @@ public final class FrameStats {
         int p95 = percentile(95);
         long ms = lastFrameNano == 0L ? 0L : (lastFrameNano - startNano) / 1000000L;
         return "frames=" + frames + " over=" + ms + "ms p50=" + p50 + "ms p95=" + p95
-                + "ms max=" + worstMs + "ms slow33=" + busyBucket
+                + "ms max=" + worstMs + "ms slow33=" + busyBucket + " sliceTarget=" + searchSliceMs() + "ms"
                 + " gc=" + gcCount() + "/" + gcMs() + "ms (+" + (gcCount() - gcCountAtReport)
                 + "/" + (gcMs() - gcMsAtReport) + "ms since report)"
                 + " heap=" + heapNow() + "/" + Runtime.getRuntime().maxMemory() / (1024L * 1024L) + "MB";
@@ -206,14 +253,6 @@ public final class FrameStats {
         if (!active) {
             return;
         }
-        int b = Math.max(0, Math.min(MAX_BUCKET, ms));
-        HIST[b]++;
-        frames++;
-        if (b > worstMs) {
-            worstMs = b;
-        }
-        if (b > 33) {
-            busyBucket++;
-        }
+        record(Math.max(0, ms) * 1000000L);
     }
 }

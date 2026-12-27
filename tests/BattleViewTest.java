@@ -2,6 +2,8 @@ package sts1solver.ui;
 
 import javax.imageio.ImageIO;
 import java.io.File;
+import sts1solver.Gameplay.Bottle;
+import sts1solver.search.PotionPolicy.Mode;
 import static sts1solver.ui.BattleView.*;
 
 /** Render the same UI the game uploads and verify the input map, without launching Steam. */
@@ -12,6 +14,11 @@ public class BattleViewTest {
     private static void save(BattleView view,String name) throws Exception {
         new File("dist").mkdirs();
         ImageIO.write(view.image,"png",new File("dist/"+name+".png"));
+    }
+    private static boolean hasRed(BattleView view,int x,int y,int w,int h) {
+        for(int i=x;i<x+w;i++) for(int j=y;j<y+h;j++)
+            if((view.image.getRGB(i,j)&0xffffff)==RED) return true;
+        return false;
     }
     private static void checkFit() {
         BattleBounds b=new BattleBounds();
@@ -64,20 +71,27 @@ public class BattleViewTest {
         }
         State s=new State();
         s.autoSearch=s.won=s.ready=s.hasPlan=s.refine=s.canCopy=true;
-        s.outcome="药水  0 瓶      预计剩余  65 HP      预计战损  4 HP";
+        s.summary=new RouteMetrics(3,4,1,65,9,"火焰药水");
+        s.outcome=s.summary.budget();
+        s.speed=RouteMetrics.speed(12846,28);
         s.status="当前最佳";
-        s.message="预计获胜     第 1 / 9 步";
+        s.message="预计获胜     第 1 / 10 步";
         s.details="12846 个候选 · 已回放    ·    28 ms    ·    未证明全局最优";
         s.memory=846; s.limit=2048;
-        s.turns.add(new Turn("第 1 回合","HP 69 → 67   能量 0   格挡 5")
-            .add("痛击 → 大颚虫",ATTACK,0).add("防御",SKILL,1).add("结束回合",MUTED,2));
-        s.turns.add(new Turn("第 2 回合","HP 67 → 65   能量 0   格挡 5")
+        s.turns.add(new Turn("第 1 回合","HP 69 → 67","能量 3 → 0",true,"")
+            .add("痛击 → 大颚虫",ATTACK,0).add("防御",SKILL,1).add("结束回合  预计 -2 HP",MUTED,2));
+        s.turns.add(new Turn("第 2 回合","HP 67 → 65","能量 3 → 0",true,"")
             .add("打击 → 大颚虫  ×2",ATTACK,3).add("防御",SKILL,5).add("结束回合",MUTED,6));
-        s.turns.add(new Turn("第 3 回合","HP 65 → 65   能量 1")
-            .add("打击 → 大颚虫  ×2",ATTACK,7));
+        s.turns.add(new Turn("第 3 回合","HP 65 → 65","能量 3 → 1",false,"火焰药水")
+            .add("药水槽 1 · 火焰药水 → 大颚虫",POTION,7).add("打击 → 大颚虫  ×2",ATTACK,8));
         BattleView view=new BattleView(s);
+        check(hasRed(view,128,65,660,36),"Loss in the summary is red");
+        check(hasRed(view,620,110,171,44),"Lost HP is red");
+        check(hasRed(view,282,115,260,35),"End-turn damage warning is red");
+        check(!hasRed(view,620,214,171,44),"Unchanged HP is neutral");
         check(view.maxScroll==0,"Three normal turns must fit");
-        check("potion".equals(view.at(512,24)),"Header");
+        check("potion".equals(view.at(575,24)),"Header");
+        for(int x=0;x<s.width;x++) check(!"relic".equals(view.at(x,25)),"No relic menu");
         check("turn".equals(view.at(160,393)) && "battle".equals(view.at(285,393)),"Execution buttons");
         check("autoSearch".equals(view.at(86,350)) && "autoPlay".equals(view.at(86,393)),"Toggles");
         check("restart".equals(view.at(145,345)),"Restart");
@@ -91,23 +105,66 @@ public class BattleViewTest {
         s.ready=true;
         check("size".equals(view.at(812,432)),"Resize");
         save(view,"battle");
-        s.items.add("全部药水: 允许"); s.items.add("槽1 火焰药水: 智能"); s.items.add("槽2 空");
+        State failed=new State();
+        failed.noWin=failed.hasPlan=true;
+        failed.memory=s.memory; failed.limit=s.limit;
+        failed.speed=s.speed;
+        failed.outcome="未找到通过校验的获胜路线";
+        failed.status="未找到胜局";
+        failed.message="可调整药水策略或延长搜索时间";
+        failed.details="本轮搜索结束    ·    未证明必败";
+        BattleView loss=new BattleView(failed);
+        check(hasRed(loss,128,65,660,36) && hasRed(loss,22,272,82,25),"No win is red");
+        save(loss,"no-win");
+        State narrow=new State();
+        narrow.width=560; narrow.height=354; narrow.search=true;
+        narrow.summary=new RouteMetrics(1,0,3,69,27,"火焰药水 ×2、力量药水、测试长名称");
+        narrow.outcome=narrow.summary.budget();
+        narrow.turns.add(s.turns.get(0));
+        BattleView compact=new BattleView(narrow);
+        check(!hasRed(compact,128,65,410,48),"Zero damage stays neutral");
+        check(hasRed(compact,104,155,146,17),"Compact HP changes are red");
+        s.bottles.add(new Bottle("火焰药水","Fire Potion",Mode.SMART,9));
+        s.bottles.add(new Bottle("格挡药水","Block Potion",Mode.DISABLED,9));
+        s.bottles.add(null);
         s.side="potion";
         view=new BattleView(s);
-        check("slot0".equals(view.at(s.width+GAP+34,80)) && "potion".equals(view.at(512,24)),"Right sidebar offset");
+        int left=s.width+GAP;
+        check("slot0".equals(view.at(left+188,80)) && "potion".equals(view.at(575,24)),"Right sidebar offset");
+        check("slot1".equals(view.at(left+40,144)) && "hp1".equals(view.at(left+198,144)),"Mode and HP");
+        check(!"hp2".equals(view.at(left+198,209)),"Disabled potion cannot set estimate");
         save(view,"potions");
+        s.dropdown="hp1";
+        view=new BattleView(s);
+        check(view.maxMenu==92 && "pick:hp1:9".equals(view.at(left+198,293)),"Scroll to active HP");
+        s.menuScroll=92;
+        view=new BattleView(s);
+        check("pick:hp1:99".equals(view.at(left+198,377)),"Maximum expected HP reachable");
+        s.closeMenu();
+        s.dropdown="slot1";
+        view=new BattleView(s);
+        check("pick:slot1:1".equals(view.at(left+42,202)),"Dropdown captures covered controls");
+        s.closeMenu();
         s.settling=true;
         view=new BattleView(s);
-        check(!"slot0".equals(view.at(s.width+GAP+34,80)) && !"restart".equals(view.at(145,345)),
+        check(!"slot0".equals(view.at(left+188,80)) && !"restart".equals(view.at(145,345)),
               "Stopped actions must finish settling before policy changes or a replacement search");
         check(!"autoPlay".equals(view.at(86,393)) && !"turn".equals(view.at(160,393))
               && !"battle".equals(view.at(285,393)) && !"refine".equals(view.at(285,345)),
               "No action or auto-play toggle can bypass an outstanding settlement");
         check("close".equals(view.at(s.width+SIDE-42,28)),"A stopped execution does not lock the sidebar");
         s.settling=false;
-        s.side="settings"; s.seconds="10s"; s.pace="450 ms";
+        s.side="settings"; s.seconds=10; s.pace=450;
         view=new BattleView(s);
         save(view,"settings");
+        s.dropdown="seconds";
+        BattleView menu=new BattleView(s,view.image);
+        check(menu.image==view.image,"Refresh reuses the full panel bitmap");
+        check("pick:seconds:0".equals(menu.at(left+188,113)) &&
+                "pick:seconds:600".equals(menu.at(left+188,311)),"Time dropdown bounds");
+        check(s.seconds==10,"Opening the menu leaves the value unchanged");
+        save(menu,"dropdown");
+        s.closeMenu();
         s.search=true;
         check(!"copy".equals(new BattleView(s).at(s.width+SIDE-60,282)),"Preview cannot be copied");
         s.search=false;
@@ -116,7 +173,7 @@ public class BattleViewTest {
         check(!"copy".equals(new BattleView(s).at(s.width+SIDE-60,282)),"Paused with no result");
         s.canCopy=true;
         s.paused=false;
-        for(String kind:new String[]{"potion","growth","relic","settings"}) {
+        for(String kind:new String[]{"potion","growth","settings"}) {
             s.side=kind;
             for(int width:new int[]{560,820}) {
                 s.width=width;
@@ -127,10 +184,16 @@ public class BattleViewTest {
                 check("close".equals(view.at(width+SIDE-42,28)),"Close is always on the right");
                 check("turn".equals(view.at(162,s.height-46)),"Sidebar leaves combat actions accessible");
                 if(kind.equals("settings")) {
-                    String[] controls={"seconds","pace","opacity","reset","copy","guide"};
+                    String[] controls={"seconds","pace","opacity","reset","copy","guide","export"};
                     for(int i=0;i<controls.length;i++) {
-                        int y=82+i*(width==560?42:50);
+                        int y=77+i*(width==560?38:48);
                         check(controls[i].equals(view.at(width+SIDE-60,y)),"Settings control "+controls[i]);
+                    }
+                    for(String choice:new String[]{"pace","opacity","seconds"}) {
+                        s.dropdown=choice;
+                        BattleView opened=new BattleView(s);
+                        check("close".equals(opened.at(width+SIDE-42,28)),"Dropdown never covers close");
+                        s.closeMenu();
                     }
                 }
             }

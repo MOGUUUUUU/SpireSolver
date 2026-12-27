@@ -7,6 +7,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.Date;
 
 /**
@@ -14,7 +15,7 @@ import java.util.Date;
  * (the game rotates SlayTheSpire.log per launch, and grep-ing a 5 MB log for our lines is slower
  * than reading our own file).
  *
- * <p>The file lives in {@code %USERPROFILE%/sts1-engine-solver/solver.log}. A run of the automated
+ * <p>The file lives in {@code %USERPROFILE%/sts1-battle-solver/solver.log}. A run of the automated
  * harness is identified by its {@link #runId()} marker lines, so tools/run-selftest.ps1 can find the
  * end of THIS run in a file that accumulates across runs.
  *
@@ -44,6 +45,9 @@ public final class Log {
     /** Cached {@code <solver dir>/logs} so the write path does no path work per line (B52). */
     private static File archivesCache;
     private static final long CLEANUP_EVERY_MS = 5L * 60L * 1000L;
+    // A burst of solver output or log rotation can bury a stack trace before the player exports.
+    private static final ArrayDeque<String> errors = new ArrayDeque<String>();
+    private static final int ERROR_COUNT = 8, ERROR_CHARS = 8192;
 
     private Log() {
     }
@@ -182,6 +186,15 @@ public final class Log {
         write("ERROR", msg + (t == null ? "" : "\n" + sw));
     }
 
+    /** Session errors, in time order, even when the live log could not be opened. */
+    public static synchronized String recentErrors() {
+        StringBuilder b = new StringBuilder();
+        for (String error : errors) {
+            b.append(error).append('\n');
+        }
+        return b.toString();
+    }
+
     /**
      * B82: a hot path (per simulated install, per engine pump) must not write a line per hit.
      * Returns true at most once per {@code windowMs} per key; the caller only logs then.
@@ -224,6 +237,11 @@ public final class Log {
 
     private static synchronized void write(String level, String msg) {
         String line = STAMP.format(new Date()) + " " + level + " " + msg;
+        if ("ERROR".equals(level)) {
+            if (errors.size() == ERROR_COUNT) errors.removeFirst();
+            errors.addLast(line.length() > ERROR_CHARS
+                    ? line.substring(0, ERROR_CHARS) + " ... [truncated]" : line);
+        }
         // Deliberately NOT mirrored to System.out: ModTheSpire's console is a Swing JTextArea whose
         // insertString relayouts the whole text on the calling thread, so a console line costs orders
         // of magnitude more than appending to our own file (measured: a long fight spent over half its
