@@ -1,0 +1,76 @@
+A 484914A48015036C9A9917337577C7BEF432C01AB437DF7995B64D812D173EB5 B BDC8E3AA6CAC8B5B257B867488B1016203B4072D02373A84F24BB77813381311
+round 0 13810580 10181821
+round 1 11031207 9086976
+overall 580 wins 574.0 574.0 better/worse 0 0 resumes 6.0 6.0
+us 12420893.5 9634398.5 speed 1.28922 faster 387 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.5304, 0.7181, 1.1024, 1.5925, 2.7759] [1314.0, 1570.0, 3791.0, 34679.5, 890864.0] [1136.0, 1297.5, 3527.5, 38576.0, 478576.0]
+worst ratio ['belt', 'green-start', '644375514', 3302.5, 9184.5] worst delta ['midfight', 'purple-elite', '635271225', 35585, 56780.5]
+proposals -/=/+ 0 580 0
+totals {'nodes': [34987.5, 34990.0], 'resumes': [6.0, 6.0], 'firstPauseUs': [117093.5, 93354.5], 'captureUs': [183945.5, 177848.0], 'inspectUs': [557517.0, 457081.0], 'planUs': [2569471.5, 2726680.0], 'replayUs': [1171902.0, 1074365.5], 'forkUs': [2693303.5, 1527415.5], 'applyUs': [2068623.0, 1619322.0], 'digestUs': [81432.0, 77990.5], 'proposals': [18351899.0, 18351899.0]}
+always faster/slower 249 77
+field 170 wins 170.0 170.0 better/worse 0 0 resumes 0.0 0.0
+us 1545733.5 1560595.0 speed 0.99048 faster 102 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.5276, 0.7315, 1.0516, 1.4211, 2.1051] [1422.5, 1629.0, 4918.5, 31636.0, 44748.5] [1169.5, 1338.0, 4663.5, 27601.5, 52293.0]
+worst ratio ['field', 'red-start', '635472577', 2427, 6726] worst delta ['field', 'green-start', '635606825', 40097, 52293]
+proposals -/=/+ 0 170 0
+totals {'nodes': [0.0, 0.0], 'resumes': [0.0, 0.0], 'firstPauseUs': [0.0, 0.0], 'captureUs': [52634.0, 54552.0], 'inspectUs': [192086.0, 165471.5], 'planUs': [917571.5, 990217.5], 'replayUs': [333673.0, 317106.5], 'forkUs': [0.0, 0.0], 'applyUs': [0.0, 0.0], 'digestUs': [0.0, 0.0], 'proposals': [7739031.0, 7739031.0]}
+midfight 170 wins 169.0 169.0 better/worse 0 0 resumes 1.0 1.0
+us 2489500.0 2063096.0 speed 1.20668 faster 119 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.5649, 0.7146, 1.1187, 1.5925, 2.4326] [1205.5, 1463.5, 3230.5, 28452.5, 101434.5] [1059.0, 1188.5, 2870.5, 35362.0, 96892.5]
+worst ratio ['midfight', 'green-poison', '635808189', 2361, 4244] worst delta ['midfight', 'purple-elite', '635271225', 35585, 56780.5]
+proposals -/=/+ 0 170 0
+totals {'nodes': [5200.0, 5200.0], 'resumes': [1.0, 1.0], 'firstPauseUs': [15846.0, 14940.0], 'captureUs': [63528.0, 60467.5], 'inspectUs': [172586.0, 135461.0], 'planUs': [697381.0, 746560.0], 'replayUs': [306770.5, 288429.0], 'forkUs': [539078.0, 248888.0], 'applyUs': [250893.5, 214667.5], 'digestUs': [11386.0, 13067.0], 'proposals': [5212813.0, 5212813.0]}
+catalog 100 wins 100.0 100.0 better/worse 0 0 resumes 0.0 0.0
+us 981666.0 963567.0 speed 1.01878 faster 60 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.4656, 0.6499, 1.0477, 1.5537, 3.7296] [1468.0, 1810.0, 5372.5, 32470.5, 43784.5] [1163.0, 1674.0, 4734.0, 33684.0, 45717.5]
+worst ratio ['catalog', 'red-heavy', '640908305', 3009, 6462.5] worst delta ['catalog', 'green-nob', '640438467', 27331.5, 45717.5]
+proposals -/=/+ 0 100 0
+totals {'nodes': [0.0, 0.0], 'resumes': [0.0, 0.0], 'firstPauseUs': [0.0, 0.0], 'captureUs': [37905.5, 37993.5], 'inspectUs': [100139.5, 83869.5], 'planUs': [564355.0, 589615.0], 'replayUs': [242805.0, 228876.0], 'forkUs': [0.0, 0.0], 'applyUs': [0.0, 0.0], 'digestUs': [0.0, 0.0], 'proposals': [3705928.0, 3705928.0]}
+complex 50 wins 45.0 45.0 better/worse 0 0 resumes 5.0 5.0
+us 5650007.0 3553801.0 speed 1.58985 faster 40 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.7504, 0.8915, 1.1778, 1.8615, 3.1166] [1314.0, 1408.0, 3412.5, 1045835.5, 1374845.5] [1153.0, 1367.5, 2966.5, 591651.0, 1067767.0]
+worst ratio ['complex', 'elite', '642272745', 3979.5, 5303.5] worst delta ['complex', 'sentries', '642205637', 15579, 17736.5]
+proposals -/=/+ 0 50 0
+totals {'nodes': [26000.0, 26000.0], 'resumes': [5.0, 5.0], 'firstPauseUs': [101247.5, 78414.5], 'captureUs': [20442.0, 18677.0], 'inspectUs': [43592.5, 33914.0], 'planUs': [189968.5, 169687.0], 'replayUs': [142455.0, 105951.0], 'forkUs': [1848552.0, 1032170.5], 'applyUs': [1439361.5, 1058882.0], 'digestUs': [55875.0, 47801.5], 'proposals': [877161.0, 877161.0]}
+belt 80 wins 80.0 80.0 better/worse 0 0 resumes 0.0 0.0
+us 431722.5 436682.5 speed 0.98864 faster 57 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.3596, 0.7102, 1.123, 1.6745, 2.5601] [1327.0, 1618.0, 2584.5, 17187.5, 42865.0] [1177.5, 1303.5, 2037.0, 16089.0, 43510.5]
+worst ratio ['belt', 'green-start', '644375514', 3302.5, 9184.5] worst delta ['belt', 'red-lagavulin', '644107037', 22209, 43199.5]
+proposals -/=/+ 0 80 0
+totals {'nodes': [0.0, 0.0], 'resumes': [0.0, 0.0], 'firstPauseUs': [0.0, 0.0], 'captureUs': [0.0, 0.0], 'inspectUs': [49113.0, 38365.0], 'planUs': [200195.5, 230600.5], 'replayUs': [146198.5, 134003.0], 'forkUs': [0.0, 0.0], 'applyUs': [0.0, 0.0], 'digestUs': [0.0, 0.0], 'proposals': [816966.0, 816966.0]}
+holdout 10 wins 10.0 10.0 better/worse 0 0 resumes 0.0 0.0
+us 1322264.5 1056657.0 speed 1.25137 faster 9 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.9708, 0.9708, 1.215, 1.4329, 1.4329] [3752.0, 3752.0, 51901.0, 896480.0, 896480.0] [2618.5, 2618.5, 36827.0, 709914.0, 709914.0]
+worst ratio ['holdout', 'purple-spores', '812347117', 7659, 7889.5] worst delta ['holdout', 'purple-spores', '812347117', 7659, 7889.5]
+proposals -/=/+ 0 10 0
+totals {'nodes': [3787.5, 3790.0], 'resumes': [0.0, 0.0], 'firstPauseUs': [0.0, 0.0], 'captureUs': [9436.0, 6158.0], 'inspectUs': [0.0, 0.0], 'planUs': [0.0, 0.0], 'replayUs': [0.0, 0.0], 'forkUs': [305673.5, 246357.0], 'applyUs': [378368.0, 345772.5], 'digestUs': [14171.0, 17122.0], 'proposals': [0.0, 0.0]}
+first result 574 wins 574.0 574.0 better/worse 0 0 resumes 0.0 0.0
+us 5849262.5 5519494.0 speed 1.05975 faster 381 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.5304, 0.7181, 1.0962, 1.5605, 2.7759] [1314.0, 1570.0, 3752.0, 32299.0, 70635.5] [1136.0, 1297.5, 3517.5, 35932.0, 65689.0]
+worst ratio ['belt', 'green-start', '644375514', 3302.5, 9184.5] worst delta ['midfight', 'purple-elite', '635271225', 35585, 56780.5]
+proposals -/=/+ 0 574 0
+totals {'nodes': [3787.5, 3790.0], 'resumes': [0.0, 0.0], 'firstPauseUs': [0.0, 0.0], 'captureUs': [181958.0, 175477.0], 'inspectUs': [549088.5, 450643.5], 'planUs': [2493946.5, 2661271.5], 'replayUs': [1142363.0, 1056347.0], 'forkUs': [305673.5, 246357.0], 'applyUs': [378368.0, 345772.5], 'digestUs': [14171.0, 17122.0], 'proposals': [17755212.0, 17755212.0]}
+resumed 6 wins 0.0 0.0 better/worse 0 0 resumes 6.0 6.0
+us 6571631.0 4114904.5 speed 1.59703 faster 6 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [1.2876, 1.2876, 1.7239, 1.8615, 1.8615] [812518.5, 812518.5, 1045835.5, 1374845.5, 1374845.5] [471338.0, 471338.0, 591651.0, 1067767.0, 1067767.0]
+worst ratio ['complex', 'boss', '642071388', 1374845.5, 1067767] worst delta ['complex', 'boss', '642071388', 1374845.5, 1067767]
+proposals -/=/+ 0 6 0
+totals {'nodes': [31200.0, 31200.0], 'resumes': [6.0, 6.0], 'firstPauseUs': [117093.5, 93354.5], 'captureUs': [1987.5, 2371.0], 'inspectUs': [8428.5, 6437.5], 'planUs': [75525.0, 65408.5], 'replayUs': [29539.0, 18018.5], 'forkUs': [2387630.0, 1281058.5], 'applyUs': [1690255.0, 1273549.5], 'digestUs': [67261.0, 60868.5], 'proposals': [596687.0, 596687.0]}
+path beam 16 wins 10.0 10.0 better/worse 0 0 resumes 6.0 6.0
+us 7893895.5 5171561.5 speed 1.5264 faster 15 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.9708, 0.9708, 1.3028, 1.8615, 1.8615] [3752.0, 3752.0, 102968.0, 1374845.5, 1374845.5] [2618.5, 2618.5, 92964.5, 1067767.0, 1067767.0]
+worst ratio ['holdout', 'purple-spores', '812347117', 7659, 7889.5] worst delta ['holdout', 'purple-spores', '812347117', 7659, 7889.5]
+proposals -/=/+ 0 16 0
+totals {'nodes': [34987.5, 34990.0], 'resumes': [6.0, 6.0], 'firstPauseUs': [117093.5, 93354.5], 'captureUs': [11423.5, 8529.0], 'inspectUs': [8428.5, 6437.5], 'planUs': [75525.0, 65408.5], 'replayUs': [29539.0, 18018.5], 'forkUs': [2693303.5, 1527415.5], 'applyUs': [2068623.0, 1619322.0], 'digestUs': [81432.0, 77990.5], 'proposals': [596687.0, 596687.0]}
+path phase 20 wins 20.0 20.0 better/worse 0 0 resumes 0.0 0.0
+us 604975.0 593904.5 speed 1.01864 faster 9 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.7993, 0.7993, 0.9948, 1.3353, 1.5226] [4464.5, 4464.5, 27096.0, 62512.5, 100120.5] [5585.5, 5585.5, 23329.0, 65689.0, 95486.5]
+worst ratio ['midfight', 'red-boss', '635875307', 4464.5, 5585.5] worst delta ['midfight', 'red-boss', '635808186', 29476, 33935]
+proposals -/=/+ 0 20 0
+totals {'nodes': [0.0, 0.0], 'resumes': [0.0, 0.0], 'firstPauseUs': [0.0, 0.0], 'captureUs': [8525.0, 7153.0], 'inspectUs': [29583.0, 20385.5], 'planUs': [474016.5, 484566.0], 'replayUs': [85625.5, 77966.0], 'forkUs': [0.0, 0.0], 'applyUs': [0.0, 0.0], 'digestUs': [0.0, 0.0], 'proposals': [5637639.0, 5637639.0]}
+path tactical 544 wins 544.0 544.0 better/worse 0 0 resumes 0.0 0.0
+us 3922023.0 3868932.5 speed 1.01372 faster 363 100x 0
+p1/5/50/95/99 speed, oldUs, newUs [0.5304, 0.7146, 1.1024, 1.5833, 2.7759] [1314.0, 1566.5, 3448.0, 23487.5, 42865.0] [1136.0, 1287.0, 3196.5, 24916.5, 47069.5]
+worst ratio ['belt', 'green-start', '644375514', 3302.5, 9184.5] worst delta ['midfight', 'purple-elite', '635271225', 35585, 56780.5]
+proposals -/=/+ 0 544 0
+totals {'nodes': [0.0, 0.0], 'resumes': [0.0, 0.0], 'firstPauseUs': [0.0, 0.0], 'captureUs': [163997.0, 162166.0], 'inspectUs': [519505.5, 430258.0], 'planUs': [2019930.0, 2176705.5], 'replayUs': [1056737.5, 978381.0], 'forkUs': [0.0, 0.0], 'applyUs': [0.0, 0.0], 'digestUs': [0.0, 0.0], 'proposals': [12117573.0, 12117573.0]}

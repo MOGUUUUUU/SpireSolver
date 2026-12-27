@@ -1,0 +1,261 @@
+# Build once per invocation. Every stage of a release receives an identical private JAR.
+# Coverage runs only the candidate against saved, paired results. Full measures both.
+[CmdletBinding()]
+param(
+    [ValidateSet('unit','stress','quick','belt','complex','coverage','extended','challenge','holdout','validation','crosscheck','shuffle','varied','catalog','defaults','full','release')][string]$Suite='quick',
+    [ValidateRange(1,900000000)][int]$ChallengeSeed=34385807,
+    [switch]$SeparateProcesses,
+    [string]$ReferenceDir = "$PSScriptRoot\dist",
+    [string]$SteamDir = "${env:ProgramFiles(x86)}\Steam",
+    [string]$GameDir = "$SteamDir\steamapps\common\SlayTheSpire",
+    [string]$WorkshopDir = "$SteamDir\steamapps\workshop\content\646570"
+)
+$ErrorActionPreference='Stop'
+$locationArgs=@{GameDir=$GameDir; WorkshopDir=$WorkshopDir}
+
+function Get-ExtendedRegressionPlan([string]$Directory) {
+    $jsonPlan = & python -B "$PSScriptRoot\tools\qualification.py" $Directory --suite extended --plan
+    if ($LASTEXITCODE -ne 0) { throw 'Incomplete or inconsistent extended reference reports.' }
+    $plan = $jsonPlan | ConvertFrom-Json
+    Write-Host "Extended regression: $($plan.pairs) paired reference cases"
+    return $plan
+}
+
+function Invoke-CombatVerification {
+    param([string]$Suite, [string]$Run, [string]$Jar, [int]$ChallengeSeed, [bool]$CustomSeed,
+          [string]$ReferenceDir, [object]$ExtendedPlan)
+    if ($Suite -eq 'extended') { $ChallengeSeed = [int]$extendedPlan.challengeOffset }
+    New-Item -ItemType Directory -Path $run | Out-Null
+    Copy-Item -LiteralPath $Jar -Destination "$run\solver.jar"
+    $sha256=(Get-FileHash -LiteralPath "$run\solver.jar" -Algorithm SHA256).Hash
+    Set-Content -LiteralPath "$run\solver.sha256" -Encoding ASCII -Value "$sha256  solver.jar"
+    $jobs=@(
+        @{Name='guards'; Mode='guards'; Nodes=5200; BudgetMs=20000; Repeats=1},
+        @{Name='resume'; Mode='complex'; Audit=$true; Strict=$true; CheckResume=$true; SliceMs=1; Nodes=5200; BudgetMs=20000; Repeats=2; SeedStep=1000},
+        @{Name='boss-win'; Mode='complex'; Audit=$true; Strict=$true; RequireWin=$true; Only='boss'; SeedOffset=59000; Nodes=5200; BudgetMs=20000; Repeats=1},
+        @{Name='attrition'; Mode='midfight'; Audit=$true; Only='red-lagavulin'; CheckResume=$true; SliceMs=1; Nodes=5200; BudgetMs=20000; SeedOffset=2514533; SeedStep=9013; Repeats=6}
+    )
+    $fixed=@(
+        @{Name='complex'; Mode='complex'; Nodes=5200; BudgetMs=20000; SeedStep=1000; Repeats=5; TimeoutSeconds=600},
+        @{Name='complex-independent'; Mode='complex'; Nodes=5200; BudgetMs=20000; SeedOffset=374119; SeedStep=4729; Repeats=20; TimeoutSeconds=1200},
+        @{Name='field'; Mode='field'; Nodes=5200; BudgetMs=20000; SeedOffset=794177; SeedStep=8587; Repeats=10; TimeoutSeconds=1200},
+        @{Name='field-extra'; Mode='field'; Nodes=5200; BudgetMs=20000; SeedOffset=1818113; SeedStep=7877; Repeats=10; TimeoutSeconds=1200},
+        @{Name='sentries'; Mode='complex'; Only='sentries'; Nodes=5200; BudgetMs=20000; SeedOffset=844773; SeedStep=137; Repeats=100; TimeoutSeconds=1200},
+        @{Name='midfight'; Mode='midfight'; Nodes=5200; BudgetMs=20000; SeedOffset=2514533; SeedStep=9013; Repeats=6; TimeoutSeconds=1200},
+        @{Name='mixed'; Mode='battle-bench'; Nodes=5200; BudgetMs=20000; Repeats=2},
+        @{Name='seed1000'; Mode='battle-bench'; Nodes=5200; BudgetMs=20000; Repeats=2; SeedOffset=1000}
+    )
+    $fixedOffsets=[ordered]@{holdout=77118823; validation=231963099; crosscheck=80377075; shuffle=141700810}
+    if ($fixedOffsets.Contains($Suite)) {
+        if ($CustomSeed -and $ChallengeSeed -ne $fixedOffsets[$Suite]) {
+            throw "$Suite uses fixed offset $($fixedOffsets[$Suite]). Use -Suite challenge for a custom offset."
+        }
+        $ChallengeSeed=$fixedOffsets[$Suite]
+    }
+    $challenge=@()
+    foreach ($mode in 'complex','field','midfight') {
+        $challenge+=@{Name="challenge-$mode";Mode=$mode;Nodes=5200;BudgetMs=20000;SeedOffset=$ChallengeSeed;SeedStep=95047;Repeats=10;TimeoutSeconds=1200}
+    }
+    $varied=@()
+    foreach ($mode in 'field','midfight') {
+        $varied+=@{Name="varied-$mode";Mode=$mode;VaryDecks=$true;Nodes=5200;BudgetMs=20000;SeedOffset=8864027;SeedStep=32083;Repeats=10;TimeoutSeconds=1200}
+    }
+    $catalog=@(@{Name='catalog';Mode='catalog';Nodes=5200;BudgetMs=20000;SeedOffset=5032571;SeedStep=22147;Repeats=10;TimeoutSeconds=1200})
+    if ($Suite -eq 'defaults') {
+        # One process per scenario, so the baseline has no fixed node cap.
+        # Balanced AB/BA order still follows the original repetition index.
+        $jobs = foreach ($scenario in 'starter','elite','silent','defect','potion','boss',
+                            'red-cultist','sentries','purple-nob','forced-fire') {
+            $limit = if ($scenario -eq 'boss') { 20000 } else { 10000 }
+            @{Name=$scenario; Mode='complex'; Only=$scenario; BudgetMs=$limit; Nodes=0;
+              Repeats=5; SeedStep=1000; TimeoutSeconds=360}
+        }
+    }
+    if ($Suite -eq 'catalog') { $jobs+=$catalog }
+    if ($Suite -eq 'challenge' -or $fixedOffsets.Contains($Suite)) { $jobs+=$challenge }
+    if ($Suite -eq 'varied') { $jobs+=$varied }
+    if ($Suite -in @('coverage','extended')) {
+        if ($Suite -eq 'extended') {
+            $fixed+=$challenge+$varied+$catalog
+            foreach ($label in $fixedOffsets.Keys) {
+                $offsetName=$label+'Offset'
+                if (!$extendedPlan.$offsetName) { continue }
+                foreach ($source in $challenge) {
+                    $extra=$source.Clone()
+                    $extra.Name="$label-$($source.Mode)"
+                    $extra.SeedOffset=[int]$extendedPlan.$offsetName
+                    $fixed+=$extra
+                }
+            }
+        }
+        if ($SeparateProcesses) {
+            foreach ($item in $fixed) {
+                $item.Audit=$true
+                $item.Against=Join-Path $ReferenceDir ($item.Name+'-040.json')
+                $jobs+=$item
+            }
+        } else {
+            $groups=foreach ($item in $fixed) {
+                @($item.Name,$item.Mode,[string]$item.Only,[int]$item.Repeats,[int]$item.SeedOffset,
+                  [int]$item.SeedStep,[bool]$item.VaryDecks) -join ','
+            }
+            $jobs+=@{Name='batch';Mode='battle-bench';Audit=$true;AuditGroups=($groups -join ';');
+                Nodes=5200;BudgetMs=20000;TimeoutSeconds=1800}
+        }
+    }
+    if ($Suite -eq 'belt') {
+        # Each small JVM covers a complete grid with one candidate and two saved scores.
+        $jobs = foreach ($grid in @(
+            @{Name='belt';       SeedOffset=9998282;  SeedStep=9013;  Repeats=12},
+            @{Name='belt-fresh'; SeedOffset=42637898; SeedStep=32083; Repeats=12},
+            @{Name='belt-hold';  SeedOffset=80720664; SeedStep=40235; Repeats=24}
+        )) {
+            $grid.Mode='belt'
+            $grid.Audit=$true
+            $grid.Nodes=5200
+            $grid.BudgetMs=20000
+            $grid.TimeoutSeconds=480
+            $grid.Against=Join-Path $ReferenceDir ($grid.Name+'-report.json')
+            $grid
+        }
+    }
+    if ($Suite -in @('complex','full')) {
+        $jobs+=@(
+            $fixed[0],
+            @{Name='complex-time'; Mode='complex'; BudgetMs=1500; Repeats=2}
+        )
+    }
+    if ($Suite -eq 'full') {
+        foreach ($trial in 2,3) {
+            $next=$fixed[0].Clone()
+            $next.Name="complex-run$trial"
+            $jobs+=$next
+        }
+        $jobs+=@(
+            @{Name='time'; Mode='battle-bench'; BudgetMs=1500; Repeats=3}
+        )
+        $jobs+=$fixed[1..($fixed.Count-1)]
+        # Measure the cost of always continuing through the native beam
+        # after a verified loss. Use the very same seeds and budgets.
+        foreach ($scenario in @($fixed[0],$fixed[5])) {
+            $continuation=$scenario.Clone()
+            $continuation.Name+='-continue'
+            $continuation.ContinueNoWin=$true
+            $jobs+=$continuation
+        }
+    }
+    if ($Suite -in @('quick','full')) {
+        Write-Host 'Checking native execution, cancellation and potion policy'
+        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode execution-check -TimeoutSeconds 60 `
+            -SolverJar "$run\solver.jar" -Report "$run\execution.json" |
+            Tee-Object -FilePath "$run\execution.txt" | Select-Object -Last 1 | Write-Output
+    }
+    $failed=@()
+    foreach ($item in $jobs) {
+        $name=$item.Name
+        $item.Remove('Name')
+        $extension=if ($item.Audit) {'csv'} else {'md'}
+        Write-Host "Starting $name"
+        try {
+            $target=if ($item.AuditGroups) { $run } else { "$run\$name.$extension" }
+            & "$PSScriptRoot\bench.ps1" @locationArgs @item -SolverJar "$run\solver.jar" -Report $target |
+                Tee-Object -FilePath "$run\$name.txt" | Select-Object -Last 2 | Write-Output
+            if ($name -eq 'attrition') {
+                $minimum=@(0,3,0,6,8,4)
+                foreach ($row in Import-Csv -LiteralPath "$run\attrition.csv") {
+                    if ([int]$row.hp -lt $minimum[[int]$row.rep] -or
+                            ($row.win -eq '0' -and ($row.path -ne 'attrition' -or $row.paused -ne '1'))) {
+                        throw "Attrition regression for seed $($row.seed)"
+                    }
+                }
+            }
+        } catch {
+            $failed+=$name
+            Write-Warning $_.Exception.Message
+        }
+    }
+    Write-Host "Reports: $run"
+    if ($Suite -eq 'defaults') {
+        & python -X utf8 -B "$PSScriptRoot\tools\default_budget.py" $run (Join-Path $ReferenceDir 'complex-040.json')
+        if ($LASTEXITCODE -ne 0) { throw "Default budget verification failed. See $run" }
+    }
+    if ($failed.Count) { throw "Failed suites: $($failed -join ', ')" }
+    if ($Suite -in @('coverage','extended')) {
+        & python -B "$PSScriptRoot\tools\qualification.py" $run --suite $Suite --reference-dir $ReferenceDir
+        if ($LASTEXITCODE -ne 0) { throw 'Incomplete or inconsistent coverage reports.' }
+    }
+    if ($Suite -in @('full','challenge','varied','catalog') -or $fixedOffsets.Contains($Suite)) {
+        & python -B "$PSScriptRoot\tools\qualification.py" $run --suite $Suite
+        if ($LASTEXITCODE -ne 0) { throw 'Incomplete or inconsistent paired reports.' }
+    }
+}
+
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    $customSeed=$PSBoundParameters.ContainsKey('ChallengeSeed')
+    if ($Suite -eq 'belt') {
+        if (!(Test-Path -LiteralPath (Join-Path $ReferenceDir 'belt-report.json') -PathType Leaf)) {
+            $sources = @(Get-ChildItem -LiteralPath $ReferenceDir -Filter 'checks-*' -Directory |
+                Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'belt-report.json') -PathType Leaf })
+            if ($sources.Count -ne 1) { throw 'Specify -ReferenceDir pointing to one checks-* directory with paired belt reports.' }
+            $ReferenceDir=$sources[0].FullName
+        }
+        foreach ($name in 'belt','belt-fresh','belt-hold') {
+            if (!(Test-Path -LiteralPath (Join-Path $ReferenceDir "$name-report.json") -PathType Leaf)) {
+                throw "Missing belt reference $name-report.json in $ReferenceDir"
+            }
+        }
+        Write-Host "Belt regression: 384 starts, reference $ReferenceDir"
+    }
+    if ($Suite -eq 'extended') { $extendedPlan=Get-ExtendedRegressionPlan $ReferenceDir }
+    if ($Suite -eq 'defaults' -and !(Test-Path -LiteralPath (Join-Path $ReferenceDir 'complex-040.json'))) {
+        throw 'Supply -ReferenceDir pointing to the fixed-start reports from a release.'
+    }
+    if ($Suite -eq 'release') {
+        if (!$customSeed) { $ChallengeSeed=137420159 }
+        & python -B -c "import sys; from tools import qualification as q; q.disjoint_batches(dict(challenge=int(sys.argv[1]),**{k:v[0] for k,v in q.FIXED_BATCHES.items()}))" $ChallengeSeed
+        if ($LASTEXITCODE -ne 0) { throw 'Use a non-overlapping challenge grid.' }
+    }
+    $stress = $Suite -in @('stress','release')
+    & "$PSScriptRoot\build.ps1" -Test -Stress:$stress @locationArgs
+    & python -B -m unittest discover -s tools -p 'test_*.py'
+    if ($LASTEXITCODE -ne 0) { throw 'Benchmark report tests failed.' }
+    if ($Suite -in @('unit','stress')) { return }
+    $run = Join-Path $PSScriptRoot ('build\verify\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+    $outputJar=Join-Path $PSScriptRoot 'dist\STS1-Solver.jar'
+    if ($Suite -ne 'release') {
+        Invoke-CombatVerification -Suite $Suite -Run $run -Jar $outputJar -ChallengeSeed $ChallengeSeed `
+            -CustomSeed $customSeed -ReferenceDir $ReferenceDir -ExtendedPlan $extendedPlan
+        return
+    }
+
+    # Freeze one tested build. Start with the separately reserved cases.
+    # Do not mix previous reports in dist into the new coverage check.
+    New-Item -ItemType Directory -Path $run | Out-Null
+    $snapshot=Join-Path $run 'solver.jar'
+    Copy-Item -LiteralPath $outputJar -Destination $snapshot
+    $digest=(Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash
+    Set-Content -LiteralPath "$run\solver.sha256" -Encoding ASCII -Value "$digest  solver.jar"
+    Write-Host "Release verification: $run | $digest"
+    foreach ($stage in 'shuffle','crosscheck','validation','full','challenge','holdout','varied','catalog') {
+        Write-Host "Paired suite: $stage"
+        Invoke-CombatVerification -Suite $stage -Run "$run\$stage" -Jar $snapshot -ChallengeSeed $ChallengeSeed
+    }
+    $reports=@("$run\full", '--challenge', "$run\challenge", '--varied', "$run\varied",
+               '--catalog', "$run\catalog", '--holdout', "$run\holdout", '--validation', "$run\validation",
+               '--crosscheck', "$run\crosscheck", '--shuffle', "$run\shuffle")
+    $privateReference=Join-Path $run 'reference'
+    & python -B "$PSScriptRoot\tools\release.py" @reports --references $privateReference
+    if ($LASTEXITCODE -ne 0) { throw 'Paired suites were not accepted as regression inputs.' }
+    $extendedPlan=Get-ExtendedRegressionPlan $privateReference
+    Invoke-CombatVerification -Suite extended -Run "$run\extended" -Jar $snapshot `
+        -ReferenceDir $privateReference -ExtendedPlan $extendedPlan
+    $reports+=@('--coverage', "$run\extended")
+    & python -B "$PSScriptRoot\tools\performance.py" @reports --out "$PSScriptRoot\PERFORMANCE.md"
+    if ($LASTEXITCODE -ne 0) { throw 'Performance report validation failed.' }
+    & python -B "$PSScriptRoot\tools\release.py" @reports --zip
+    if ($LASTEXITCODE -ne 0) { throw 'Local package verification failed.' }
+    Write-Host "Verified local release: $run"
+} finally {
+    Pop-Location
+}

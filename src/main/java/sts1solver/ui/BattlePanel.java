@@ -1,0 +1,341 @@
+package sts1solver.ui;
+
+import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.core.Settings;
+import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.helpers.CardLibrary;
+import com.megacrit.cardcrawl.helpers.input.InputHelper;
+import com.megacrit.cardcrawl.relics.AbstractRelic;
+import sts1solver.Gameplay;
+import sts1solver.SolverMod;
+import sts1solver.search.Action;
+import sts1solver.search.Solver;
+import sts1solver.util.Log;
+
+import java.awt.image.DataBufferInt;
+import java.io.*;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.util.Properties;
+
+/** Adapts the current verified engine route and the live controls to the STS1 overlay. */
+public final class BattlePanel {
+    private static final BattleView.State s=new BattleView.State();
+    private static BattleView view;
+    private static Texture texture;
+    private static Pixmap pixels;
+    private static final BattleBounds geometry=new BattleBounds();
+    private static int mouseX, mouseY;
+    private static String drag="", queued="", notice="";
+    private static long noticeUntil, nextRefresh;
+    private static boolean loaded, failed, changed=true, captured;
+    private static Solver.Result lastPlan;
+    private static int lastStep=-1, lastPreview;
+    private static float scale=1;
+
+    private BattlePanel() {}
+    static boolean enabled() { return !failed; }
+    public static boolean guiding() { return enabled() && s.guide && s.ready && view!=null; }
+    static boolean hovered() { return !s.hover.isEmpty(); }
+    private static File prefs() { return new File(SolverMod.dir(),"panel.properties"); }
+    private static int clamp(int i,int min,int max) { return Math.max(min,Math.min(max,i)); }
+    private static int number(Properties p,String key,int def) {
+        try { return Integer.parseInt(p.getProperty(key)); }
+        catch(NumberFormatException e) { return def; }
+    }
+    private static void load() {
+        loaded=true;
+        if(!prefs().isFile()) return;
+        Properties p=new Properties();
+        try(InputStream in=new FileInputStream(prefs())) {
+            p.load(in);
+            geometry.preferredX=number(p,"x",24); geometry.preferredY=number(p,"y",24);
+            geometry.preferredWidth=number(p,"width",0); geometry.preferredHeight=number(p,"height",440);
+            s.opacity=clamp(number(p,"opacity",96),60,100);
+            s.guide=Boolean.parseBoolean(p.getProperty("guide"));
+            Panel.setCollapsed(Boolean.parseBoolean(p.getProperty("collapsed")));
+            Gameplay.setAutoSearch(Boolean.parseBoolean(p.getProperty("autoSearch","true")));
+            Gameplay.setAutoExecute(Boolean.parseBoolean(p.getProperty("autoExecute","false")));
+        } catch(IOException | IllegalArgumentException e) { Log.warn("panel settings: "+e); }
+    }
+    private static void save() {
+        Properties p=new Properties();
+        p.setProperty("x",""+geometry.preferredX); p.setProperty("y",""+geometry.preferredY);
+        p.setProperty("width",""+geometry.preferredWidth); p.setProperty("height",""+geometry.preferredHeight);
+        p.setProperty("opacity",""+s.opacity);
+        p.setProperty("guide",""+s.guide);
+        p.setProperty("collapsed",""+Panel.collapsed());
+        p.setProperty("autoSearch",""+Gameplay.autoSearch());
+        p.setProperty("autoExecute",""+Gameplay.autoExecute());
+        try(OutputStream out=new FileOutputStream(prefs())) { p.store(out,"STS1 Battle Solver"); }
+        catch(IOException e) { Log.warn("panel save: "+e); }
+    }
+    private static void bounds() {
+        scale=BattleBounds.scale(Settings.WIDTH,Settings.HEIGHT,Settings.scale);
+        s.collapsed=Panel.collapsed();
+        if(s.collapsed) s.side="";
+        geometry.fit((int)(Settings.WIDTH/scale),(int)(Settings.HEIGHT/scale),s.collapsed,!s.side.isEmpty());
+        changed|=geometry.width!=s.width || geometry.height!=s.height;
+        s.width=geometry.width;
+        s.height=geometry.height;
+    }
+    private static int mx() { return (int)(InputHelper.mX/scale); }
+    private static int my() { return (int)((Settings.HEIGHT-InputHelper.mY)/scale); }
+    private static String hit() {
+        return view==null?"":view.at(mx()-geometry.x,my()-geometry.y);
+    }
+    // InputHelper.updateFirst runs before the room sees a click. Only dispatch commands
+    // on post-update, after STS has finished its own actions and the mirror is detached.
+    static void capture() {
+        if(captured && InputHelper.justReleasedClickLeft) {
+            captured=false;
+            InputHelper.justReleasedClickLeft=false;
+        }
+        if(!enabled() || view==null || !Hud.visible() || !PhaseGate.hot() ||
+                !Gameplay.showBattlePanel() || System.currentTimeMillis()<Hud.demoUntil) return;
+        String id=hit();
+        if(!id.isEmpty() && InputHelper.justClickedLeft) {
+            queued=id;
+            captured=true;
+            InputHelper.justClickedLeft=false;
+        }
+    }
+    static void scroll(int rows) {
+        if(view==null) return;
+        s.scroll=clamp((s.scroll<0?view.actualScroll:s.scroll)+rows*52,0,view.maxScroll);
+        changed=true;
+    }
+    static void follow() { s.scroll=-1; changed=true; }
+    static void update() {
+        try {
+            if(!loaded) load();
+            if(!Gameplay.showBattlePanel()) {
+                drag=queued="";
+                if(view!=null) { dispose(); view=null; lastPlan=null; changed=true; }
+                return;
+            }
+            bounds();
+            String id=hit();
+            if(!id.equals(s.hover)) {s.hover=id;changed=true;}
+            if(!drag.isEmpty()) {
+                geometry.drag(drag,mx()-mouseX,my()-mouseY,!s.side.isEmpty());
+                bounds();
+                if(!InputHelper.isMouseDown) { drag=""; save(); }
+            }
+            if(id.equals("routes") || id.equals("sidebar") || id.startsWith("slot")) {
+                int delta=InputHelper.scrolledDown?1:InputHelper.scrolledUp?-1:0;
+                if(delta!=0) {
+                    if(id.equals("routes")) scroll(delta);
+                    else s.sideScroll=clamp(s.sideScroll+delta,0,view.maxSide);
+                    InputHelper.scrolledDown=InputHelper.scrolledUp=false;
+                    changed=true;
+                }
+            }
+            if(!queued.isEmpty() || (!id.isEmpty() && InputHelper.justClickedLeft)) {
+                String action=queued.isEmpty()?id:queued;
+                queued="";
+                InputHelper.justClickedLeft=false;
+                activate(action);
+                bounds();
+                changed=true;
+            }
+        } catch(Throwable t) { fail(t); }
+    }
+    private static void activate(String id) {
+        switch(id) {
+            case "drag": case "right": case "bottom": case "size":
+                drag=id; mouseX=mx(); mouseY=my(); geometry.beginDrag();
+                break;
+            case "potion": case "growth": case "relic": case "settings": case "close":
+                s.side=id.equals("close") || id.equals(s.side)?"":id;
+                s.sideScroll=0;
+                Panel.setCollapsed(false); break;
+            case "fold": Panel.setCollapsed(!Panel.collapsed()); s.side=""; save(); break;
+            case "reset": geometry.reset(); save(); break;
+            case "opacity": s.opacity=s.opacity==96?80:s.opacity==80?65:s.opacity==65?100:96; save(); break;
+            case "seconds": Budget.cycleSeconds(); break;
+            case "pace": AutoPace.cycle(); break;
+            case "guide": s.guide=!s.guide; save(); break;
+            case "copy": Gameplay.copyPlan(); break;
+            case "autoSearch": Gameplay.setAutoSearch(!Gameplay.autoSearch()); save(); break;
+            case "autoPlay": Gameplay.setAutoExecute(!Gameplay.autoExecute()); save(); break;
+            case "turn": Gameplay.executeTurn(); break;
+            case "battle": Gameplay.executeBattle(); break;
+            case "halt": Gameplay.stopExecution(); save(); break;
+            case "stop": Gameplay.stopSearch(); break;
+            case "search": Gameplay.startQuickSolve(); follow(); break;
+            case "restart": Gameplay.recompute(); follow(); break;
+            case "refine": Gameplay.refinePlan(); follow(); break;
+            default:
+                if(id.startsWith("slot") && !Gameplay.executing() && !Gameplay.awaitingSettlement()) {
+                    Gameplay.potionRowClick(Integer.parseInt(id.substring(4)));
+                    notice="药水策略已更新，请重新搜索";
+                    noticeUntil=System.currentTimeMillis()+3500;
+                }
+        }
+    }
+    private static int marker(Action a) {
+        if(a==null || a.isEndTurn()) return BattleView.MUTED;
+        if(a.potionSlot>=0) return BattleView.POTION;
+        if("sel".equals(a.kind)) return BattleView.CHOICE;
+        AbstractCard card=a.cardId.isEmpty()?null:CardLibrary.getCard(a.cardId);
+        if(card==null) return BattleView.BLUE;
+        switch(card.type) {
+            case ATTACK:return BattleView.ATTACK;
+            case POWER:return BattleView.POWER;
+            case SKILL:return BattleView.SKILL;
+            default:return BattleView.MUTED;
+        }
+    }
+    private static void route(Solver.Result r) {
+        s.turns.clear();
+        for(RouteRow row:Gameplay.route()) {
+            BattleView.Turn t=new BattleView.Turn(row.label,row.stats);
+            for(int i=0;i<row.size();i++) {
+                int step=row.steps.get(i);
+                Action action=r!=null && step>=0 && step<r.plan.size()?r.plan.get(step).action:null;
+                t.add(row.pills.get(i),marker(action),row.covers(i,s.current)?s.current:step);
+            }
+            s.turns.add(t);
+        }
+    }
+    private static void refresh(long now) {
+        Solver.Result r=Gameplay.currentPlan();
+        s.search=Gameplay.searching(); s.play=Gameplay.executing();
+        s.settling=Gameplay.awaitingSettlement();
+        s.autoSearch=Gameplay.autoSearch(); s.autoPlay=Gameplay.autoExecute();
+        s.ready=Gameplay.canExecute();
+        s.paused=Gameplay.canResumeSearch();
+        s.hasPlan=r!=null || s.paused;
+        s.canCopy=Gameplay.canCopyPlan();
+        s.won=!s.search && r!=null && r.win && !r.escaped && r.planVerified && !r.forcedUnsatisfied;
+        s.current=Gameplay.currentStep();
+        s.refine=s.won && s.current==0 && r.projected>0;
+        s.notice=now<noticeUntil?notice:"";
+        s.outcome=""; s.details="";
+        if(s.search) {
+            s.status="搜索中";
+            s.message=Gameplay.searchProgress();
+            s.details="已用 "+Math.max(0,Gameplay.searchElapsed())/1000+" 秒    ·    搜索完成并校验后可执行";
+            s.outcome=Gameplay.refiningPlan()?"已保留胜局，仅采用通过回放的更优路线":
+                    Gameplay.previewActive()?"候选路线，尚未校验":"正在比较出牌与用药方案";
+        } else if(r!=null) {
+            s.status=s.play?"执行中":s.paused?"已暂停":s.ready?"当前最佳":s.won?"待确认":"未找到胜局";
+            s.outcome=s.won?"药水  "+r.potionsUsed+" 瓶      预计剩余  "+r.endHp()+" HP      "+
+                (r.endHp()>r.startHp?"净回复  "+(r.endHp()-r.startHp):"预计战损  "+r.hpLoss)+" HP":
+                r.escaped?"逃离战斗不计胜利":r.forcedUnsatisfied?"未满足用药策略":"未找到通过校验的获胜路线";
+            s.message=s.won?"预计获胜     第 "+Math.min(s.current+1,r.plan.size())+" / "+r.plan.size()+" 步":
+                "可调整药水策略或延长搜索时间";
+            if(s.paused && r.projected>0 && !s.won)
+                s.message="本轮未找到胜局，点「继续搜索」使用原生搜索";
+            String work=r.projected>0?r.projected+" 个候选 · 已回放":
+                "recovery".equals(r.reason)?"回复路线 · 已回放":
+                "kernel".equals(r.reason)?"快速路线 · 已回放":
+                ("bound".equals(r.reason)?"提前收束 · ":"")+Math.max(r.totalNodes,r.nodes)+" 节点";
+            s.details=work+"    ·    "+(r.millis==0?"< 1":r.millis)+" ms    ·    "+(s.won?"未证明全局最优":"未证明必败");
+            if(!s.ready && !s.play && s.won) {
+                String status=Gameplay.battleStatus();
+                s.message=status.contains("偏离") || status.contains("已变化") ? status : "路线暂不可执行，请等待结算或重新搜索";
+            }
+            if(!Solver.expandFailures().isEmpty()) s.details+="    ·    部分分支未展开";
+        } else {
+            s.status=s.paused?"已暂停":"等待搜索";
+            s.message=Gameplay.battleStatus().replace("计算","搜索");
+            if(s.message.isEmpty()) s.message="从当前局面搜索整场战斗";
+            s.details="优先获胜，其次保留生命，再比较用药数量和回合数";
+        }
+        if(s.settling) {
+            s.status="等待结算";
+            s.message="已停止执行，请手动处理选牌。结算后会核对局面。";
+        }
+        int preview=s.search && Gameplay.previewActive()?Gameplay.route().hashCode():0;
+        if(r!=lastPlan || lastStep!=s.current || preview!=lastPreview || s.search!=wasSearching) {
+            if(lastPlan!=r || lastStep!=s.current) s.scroll=-1;
+            if((!s.search && r!=null) || preview!=0) route(s.search?null:r);
+            else s.turns.clear();
+            lastPlan=r; lastStep=s.current; lastPreview=preview; wasSearching=s.search;
+        }
+        if(s.side.equals("settings")) {
+            s.seconds=Budget.secondsLabel(Budget.seconds());
+            s.pace=AutoPace.delayMs()+" ms"; s.copied=s.canCopy && Gameplay.copyFlashing();
+        }
+        s.items.clear();
+        switch(s.side) {
+            case "potion":
+                for(int i=0;i<Gameplay.potionMenuRows();i++) s.items.add(Gameplay.potionRowText(i));
+                break;
+            case "growth":
+                s.items.add("本场按终局生命值比较路线。");
+                s.items.add("金币、永久升级等局外收益");
+                s.items.add("不折算为本场生命值。");
+                break;
+            case "relic":
+                for(AbstractRelic item:AbstractDungeon.player.relics) if(item!=null)
+                    s.items.add(item.name+(item.counter>=0?"    × "+item.counter:""));
+                if(s.items.isEmpty()) s.items.add("暂无遗物");
+                break;
+        }
+        Runtime rt=Runtime.getRuntime();
+        s.memory=(int)((rt.totalMemory()-rt.freeMemory())>>20);
+        s.limit=(int)(rt.maxMemory()>>20);
+    }
+    private static boolean wasSearching;
+    private static void upload() {
+        int w=view.image.getWidth(),h=view.image.getHeight();
+        if(texture==null || texture.getWidth()!=w || texture.getHeight()!=h) {
+            dispose();
+            pixels=new Pixmap(w,h,Pixmap.Format.RGBA8888);
+            texture=new Texture(w,h,Pixmap.Format.RGBA8888);
+            texture.setFilter(Texture.TextureFilter.Linear,Texture.TextureFilter.Linear);
+        }
+        int[] data=((DataBufferInt)view.image.getRaster().getDataBuffer()).getData();
+        for(int i=0;i<data.length;i++) data[i]=Integer.rotateLeft(data[i],8);
+        IntBuffer target=pixels.getPixels().order(ByteOrder.BIG_ENDIAN).asIntBuffer();
+        target.put(data);
+        texture.draw(pixels,0,0);
+    }
+    private static void dispose() {
+        if(texture!=null) texture.dispose();
+        if(pixels!=null) pixels.dispose();
+        texture=null; pixels=null;
+    }
+    static boolean render(SpriteBatch sb) {
+        if(!Gameplay.showBattlePanel()) return true;
+        try {
+            bounds();
+            long now=System.currentTimeMillis();
+            if(view==null || changed || now>=nextRefresh || Gameplay.currentPlan()!=lastPlan
+                    || Gameplay.currentStep()!=lastStep || Gameplay.searching()!=s.search || Gameplay.executing()!=s.play
+                    || Gameplay.awaitingSettlement()!=s.settling) {
+                refresh(now);
+                view=new BattleView(s);
+                upload();
+                nextRefresh=now+(s.search || s.play?180:750);
+                changed=false;
+            }
+            boolean begin=!sb.isDrawing();
+            Color old=new Color(sb.getColor());
+            if(begin) sb.begin();
+            try {
+                sb.setColor(Color.WHITE);
+                sb.draw(texture,geometry.x*scale,Settings.HEIGHT-(geometry.y+s.height)*scale,
+                        texture.getWidth()*scale,texture.getHeight()*scale);
+            } finally {
+                sb.setColor(old);
+                if(begin) sb.end();
+            }
+            return true;
+        } catch(Throwable t) { fail(t); return false; }
+    }
+    private static void fail(Throwable t) {
+        failed=true;
+        // Do not leave an invisible automatic executor running behind the fallback controls.
+        try { Gameplay.stopExecution(); }
+        catch(Throwable stopFailure) { Log.error("Battle panel shutdown",stopFailure); }
+        Log.error("Battle panel unavailable, using the upstream controls",t);
+    }
+}

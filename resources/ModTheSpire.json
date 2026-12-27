@@ -1,0 +1,10 @@
+{
+  "modid": "sts1-battle-solver",
+  "name": "尖塔求解 · STS1",
+  "author_list": ["STS1 Solver contributors", "DSH agent (upstream)"],
+  "description": "单场战斗路线搜索。优先获胜，再最大化终局生命。请勿与原 STS1 Engine Solver 同时启用。",
+  "version": "0.4.0",
+  "sts_version": "12-18-2022",
+  "mts_version": "3.30.0",
+  "dependencies": ["basemod"]
+}

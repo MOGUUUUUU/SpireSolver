@@ -1,0 +1,71 @@
+package sts1solver.search;
+
+import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.cards.CardGroup;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
+import com.megacrit.cardcrawl.core.Settings;
+import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.monsters.AbstractMonster;
+import com.megacrit.cardcrawl.monsters.exordium.Sentry;
+import com.megacrit.cardcrawl.potions.AbstractPotion;
+import com.megacrit.cardcrawl.potions.FirePotion;
+import com.megacrit.cardcrawl.potions.PotionSlot;
+import com.megacrit.cardcrawl.powers.AbstractPower;
+import com.megacrit.cardcrawl.relics.AbstractRelic;
+
+/**
+ * Only for comparing replay steps. Cache keys, root drift checks and search
+ * dominance remain order-sensitive. DiscardAtEndOfTurnAction shuffles the
+ * trigger list with Collections.shuffle(List), outside the game's RNG streams.
+ */
+public final class ReplayEquivalence {
+    private ReplayEquivalence() {}
+
+    public static boolean sameStep(String a,String b) {
+        if(a.equals(b)) return true;
+        if(!inertPermutation(a,b)) return false;
+        try {
+            if(!BoundedFinish.safeMods() || Settings.isTrial || Settings.isDailyRun || Settings.isEndless)
+                return false;
+            AbstractPlayer p=AbstractDungeon.player;
+            if(p==null || !p.limbo.isEmpty() || p.cardInUse!=null) return false;
+            if(AbstractDungeon.getMonsters().monsters.isEmpty()) return false;
+            for(AbstractMonster enemy:AbstractDungeon.getMonsters().monsters)
+                if(enemy.getClass()!=Sentry.class) return false;
+            for(AbstractRelic r:p.relics)
+                if(!NativeTactics.passiveRelic(r.relicId) && !PassiveInventory.outsideCombat(r)) return false;
+            for(AbstractPower power:p.powers) if(!NativeTactics.passivePower(power.ID)) return false;
+            for(int i=0;i<p.potions.size();i++) {
+                AbstractPotion pot=p.potions.get(i);
+                if(pot!=null && !(pot instanceof PotionSlot) && pot.getClass()!=FirePotion.class
+                        && !PassiveInventory.disabled(i,pot)) return false;
+            }
+            // No card capable of recovering or randomly sampling the exhaust pile.
+            for(CardGroup pile:new CardGroup[]{p.hand,p.drawPile,p.discardPile,p.exhaustPile,p.masterDeck})
+                for(AbstractCard card:pile.group)
+                    if(NativeTactics.kind(card.cardID)==0) return false;
+            return true;
+        } catch(RuntimeException | LinkageError unknown) {
+            return false;
+        }
+    }
+
+    static boolean inertPermutation(String a,String b) {
+        if(a.length()!=b.length()) return false;
+        int i=a.indexOf(" E=");
+        if(i<0 || b.indexOf(" E=")!=i || !a.regionMatches(0,b,0,i+3)) return false;
+        int end=a.indexOf('|',i+3);
+        if(end<0 || b.indexOf('|',i+3)!=end || !a.regionMatches(end,b,end,a.length()-end)) return false;
+        int count=onlyBaneAndDazed(a.substring(i+3,end));
+        return count>0 && count==onlyBaneAndDazed(b.substring(i+3,end));
+    }
+    private static int onlyBaneAndDazed(String exhaust) {
+        int banes=0,dazed=0;
+        for(String id:exhaust.split(",",-1)) {
+            if("Dazed".equals(id)) dazed++;
+            else if("AscendersBane".equals(id)) banes++;
+            else return -1;
+        }
+        return banes==1?dazed:-1;
+    }
+}
