@@ -1,5 +1,7 @@
 package sts1solver.search;
 
+import com.megacrit.cardcrawl.actions.GameActionManager;
+import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.helpers.CardLibrary;
@@ -191,6 +193,33 @@ public final class ExecutionCheck {
         require(!Gameplay.executing() && !Gameplay.pendingForTest() && enemy().currentHealth == hp
                 && p.hand.size() == 3 && p.currentBlock == 8, "Unexpected action after discard");
         Log.info("EXECUTION PASS " + name);
+    }
+
+    private static void discountedAttack(int discarded, boolean drift) {
+        AbstractPlayer p = room("Eviscerate", "Deadly Poison", "Wound", "Wound", "Wound");
+        enemy().maxHealth = enemy().currentHealth = 60;
+        GameActionManager.totalDiscardedThisTurn = discarded;
+        AbstractCard card = p.hand.findCardById("Eviscerate");
+        card.setCostForTurn(3 - discarded);
+        plan(offered("Eviscerate", -1), offered("Deadly Poison", -1));
+        require(Gameplay.executeStep(), "Discounted Eviscerate was not queued");
+        // Let the queue drain while the discard animation is still in flight.
+        for (int i = 0; i < 400 && !p.discardPile.contains(card); i++)
+            AbstractDungeon.actionManager.update();
+        for (int i = 0; i < 8; i++) {
+            AbstractDungeon.actionManager.update();
+            Gameplay.tick();
+        }
+        require(p.discardPile.contains(card) && card.costForTurn == 3 - discarded
+                && com.megacrit.cardcrawl.cards.SoulGroup.isActive(), "Missing discounted transfer");
+        require(Gameplay.pendingForTest() && Gameplay.stepForTest() == 0 && Gameplay.lastDriftStepForTest() == 0,
+                "Judged Eviscerate before the discard animation finished");
+        if (drift) enemy().currentHealth--;
+        settle();
+        require(card.costForTurn == card.cost && Gameplay.verifiedSteps() == (drift ? 0 : 2)
+                && Gameplay.lastDriftStepForTest() == (drift ? 1 : 0), "Wrong post-transfer verdict");
+        require(enemy().hasPower("Poison") != drift, "Wrong follow-up after Eviscerate");
+        Log.info("Eviscerate transfer checked discarded=" + discarded + " drift=" + drift);
     }
 
     private static void equip(int slot, AbstractPotion potion) {
@@ -760,6 +789,12 @@ public final class ExecutionCheck {
         discard("discard-auto", false, false);
         discard("discard-stop-queued", true, false);
         discard("discard-stop-open", false, true);
+        if (!LEGACY) {
+            discountedAttack(1, false);
+            discountedAttack(2, false);
+            discountedAttack(3, false);
+            discountedAttack(1, true);
+        }
         guardedDiscard();
         // The executor fixtures change the policy for two physical slots.
         // Later searches must see the original independent, optional belt.

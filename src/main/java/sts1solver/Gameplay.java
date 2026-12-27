@@ -5691,7 +5691,8 @@ public final class Gameplay {
                     && !AbstractDungeon.player.limbo.isEmpty()) {
                 return false;
             }
-            return AbstractDungeon.player == null || !AbstractDungeon.player.isEndingTurn;
+            return AbstractDungeon.player == null || !AbstractDungeon.player.isEndingTurn
+                    && !sts1solver.search.VanillaCardSnapshot.pendingCostReset();
         }
         catch (Throwable throwable) {
             return false;

@@ -938,7 +938,8 @@ public final class Driver {
             return false;
         }
         return gam.actions.isEmpty() && gam.cardQueue.isEmpty() && gam.monsterQueue.isEmpty()
-                && gam.preTurnActions.isEmpty() && !gam.usingCard;
+                && gam.preTurnActions.isEmpty() && !gam.usingCard
+                && !sts1solver.search.VanillaCardSnapshot.pendingCostReset();
     }
 
     /**
