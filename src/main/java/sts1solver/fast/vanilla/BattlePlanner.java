@@ -20,6 +20,7 @@ public final class BattlePlanner {
     private static final int[] LENGTH={12,18,26,40,64,96,128,192};
     private static final int[] ANSWERS={12,32,80,180,480,1440,5040,40320};
     private static final int GOLD_LIMIT=150000;
+    private static final int TACTICAL_WORK_PER_SLOT=800;
     // Common unranked actions are immutable and can be shared across
     // every branch. Only explicit choices need a separate rank vector.
     private static final Move[][] PLAYS=new Move[10][7],DRINKS=new Move[6][7];
@@ -68,7 +69,7 @@ public final class BattlePlanner {
         final Combat legality=new Combat(state);
         Path path;
         long score,group;
-        int hash;
+        int hash,slot;
         Node link;
     }
     /** Bounded minimum heap. Hash buckets only filter candidates. We
@@ -82,7 +83,7 @@ public final class BattlePlanner {
         Frontier(int width,Mode mode) {
             this.mode=mode;
             diversity=mode==Mode.RESCUE || mode==Mode.GOLD || mode==Mode.PROTECT || mode==Mode.FOCUS_FIRE ||
-                    mode==Mode.GROWTH || mode==Mode.BURST?new RouteDiversity(width):null;
+                    mode==Mode.GROWTH || mode==Mode.BURST || mode==Mode.ENCOUNTER?new RouteDiversity(width):null;
             heap=new Node[width];
             buckets=new Node[Integer.highestOneBit(width)*4];
         }
@@ -104,32 +105,52 @@ public final class BattlePlanner {
                 next.link=old.link;
             }
         }
+        private void place(int pos,Node node) {
+            heap[pos]=node;
+            node.slot=pos;
+        }
         void offer(State s,Path parent,Move move,int[] ranks,long score) {
             boolean full=size==heap.length;
             int hash=0;
-            if(mode==Mode.SAVE) {
+            boolean scatter=mode==Mode.SAVE || mode==Mode.SYNERGY;
+            if(scatter) {
                 hash=s.hash();
                 score=RouteDiversity.scatter(score,hash);
             }
             if(full && heap[0].score>=score) { truncated=true; return; }
-            long group=mode==Mode.BURST?RouteDiversity.group(s,score):score;
+            long group=mode==Mode.BURST || mode==Mode.ENCOUNTER?RouteDiversity.group(s,score):score;
             if(diversity!=null && diversity.crowded(group)) { truncated=true; return; }
-            if(mode!=Mode.SAVE) hash=s.hash();
+            if(mode==Mode.DRAW_ORDER) {
+                group=DrawOrder.group(s);
+                hash=Long.hashCode(group);
+            } else if(!scatter) hash=s.hash();
             int bucket=hash&(buckets.length-1);
-            for(Node old=buckets[bucket];old!=null;old=old.link)
+            Node replace=null;
+            for(Node old=buckets[bucket];old!=null;old=old.link) {
                 if(old.hash==hash && old.state.same(s)) return;
+                // One representative per order. A later, stronger line can
+                // improve it even when the frontier isn't full yet.
+                if(mode==Mode.DRAW_ORDER && old.group==group) {
+                    truncated=true;
+                    if(old.score>=score) return;
+                    replace=old;
+                    break;
+                }
+            }
             Node item;
             int pos;
-            if(full) {
+            if(full || replace!=null) {
                 truncated=true;
-                item=heap[0]; unlink(item);
+                item=replace==null?heap[0]:replace;
+                unlink(item);
                 if(diversity!=null) diversity.remove(item.group);
-                pos=0;
-                for(int left=1;left<size;left=pos*2+1) {
+                // Both replacements strictly increase the old score.
+                pos=item.slot;
+                for(int left=pos*2+1;left<size;left=pos*2+1) {
                     int right=left+1;
                     if(right<size && heap[right].score<heap[left].score) left=right;
                     if(heap[left].score>=score) break;
-                    heap[pos]=heap[left];
+                    place(pos,heap[left]);
                     pos=left;
                 }
             } else {
@@ -139,11 +160,11 @@ public final class BattlePlanner {
                 while(pos!=0) {
                     int up=(pos-1)>>>1;
                     if(heap[up].score<=score) break;
-                    heap[pos]=heap[up];
+                    place(pos,heap[up]);
                     pos=up;
                 }
             }
-            heap[pos]=item;
+            place(pos,item);
             item.link=buckets[bucket]; buckets[bucket]=item;
             item.hash=hash;
             item.state.copyFrom(s);
@@ -160,9 +181,13 @@ public final class BattlePlanner {
     private final boolean canEarn,thieves,canCollect;
     private final VictoryOrder order;
     private final int roomGold,alreadyRecovered;
-    private enum Mode { NORMAL, SETUP, RESCUE, GOLD, SHORTEN, PROTECT, GROWTH, SAVE, BURST, FOCUS_FIRE }
+    private enum Mode { NORMAL, SETUP, RESCUE, GOLD, SHORTEN, PROTECT, GROWTH, SAVE, BURST, FOCUS_FIRE,
+        ENCOUNTER, SYNERGY, DRAW_ORDER }
     private static final Mode[] EXPLORE={Mode.GROWTH,Mode.SAVE,Mode.PROTECT,Mode.BURST};
     private final int sustained;
+    private final EncounterStrategy encounter;
+    private int tacticalPasses,orderWork;
+    private boolean orderExplored;
     private boolean rescued,goldExplored,primaryWin,finished,requested;
     private int passes,scalingPasses,rescueWork,goldWork,pass=-1;
     private final Combat apply=new Combat(scratch);
@@ -210,6 +235,7 @@ public final class BattlePlanner {
         alreadyRecovered=thieves && canCollect?recovered(root):0;
         longFight=pool>=150;
         sustained=PotionStrategy.sustained(root);
+        encounter=new EncounterStrategy(root);
         begin();
     }
     public int generated() { return generated; }
@@ -218,6 +244,8 @@ public final class BattlePlanner {
     public int invalid() { return invalid; }
     public int deferred() { return deferred; }
     public int pass() { return passes; }
+    public int tacticalPasses() { return tacticalPasses; }
+    public int orderWork() { return orderWork; }
     public int depth() { return trial==null?regular.round:trial.round; }
     public String failure() { return firstFailure; }
     public Result best() { return best; }
@@ -266,7 +294,8 @@ public final class BattlePlanner {
     // immutable root, numeric scratch space, counters and winner are shared.
     private final class Beam {
         final Mode mode;
-        final boolean setup,rescue,shorten,goldPass;
+        final boolean setup,rescue,shorten,goldPass,tactical;
+        final DrawOrder drawOrder;
         final int pass,width,start=generated;
         final Result incumbent=best;
         final ArrayList<Move> moves=new ArrayList<>();
@@ -283,6 +312,9 @@ public final class BattlePlanner {
             rescue=mode==Mode.RESCUE;
             shorten=mode==Mode.SHORTEN;
             goldPass=mode==Mode.GOLD;
+            drawOrder=mode==Mode.DRAW_ORDER?new DrawOrder():null;
+            tactical=mode==Mode.ENCOUNTER || mode==Mode.SYNERGY || drawOrder!=null;
+            if(tactical && drawOrder==null) tacticalPasses++;
             passes++;
             layer=new Frontier(width,mode);
             next=new Frontier(width,mode);
@@ -345,8 +377,8 @@ public final class BattlePlanner {
             int debt=(p.power("Vulnerable")+p.power("Frail")+p.power("Weakened"))*3;
             int position=debuff+growth+orbDamage
                     -(live*9+debt+left+defense/3);
-            long score=32L*value-8L*s.consumed-130L*required+
-                    (!goldPass && pass%3==2?9L:5L)*position;
+            int positionWeight=!goldPass && pass%3==2?9:5;
+            long score=32L*value-8L*s.consumed-130L*required+(long)positionWeight*position;
             // Protect gold picks from Strength and faster kills. Within that
             // beam, retain lines that avoid spending HP and optional potions.
             if(goldPass) score+=1024L*goldDelta(s)+192L*value;
@@ -382,6 +414,9 @@ public final class BattlePlanner {
                 score+=120L*p.power("Dark Embrace")+65L*p.power("Feel No Pain");
             }
             switch(mode) {
+                case DRAW_ORDER: return score+drawOrder.bonus(s,boundary,missing,left+defense);
+                case ENCOUNTER: return score+encounter.enemyBonus(s,boundary,missing,growth,positionWeight);
+                case SYNERGY: return score+encounter.deckBonus(s);
                 // One fewer attacker is often worth taking a hit now.
                 case FOCUS_FIRE: return score+80L*p.hp-256L*live;
                 case PROTECT: return score+80L*p.hp;
@@ -460,10 +495,10 @@ public final class BattlePlanner {
                 truncated=true;
             } finally { steps+=apply.kernelSteps; }
             ranks=apply.choices.nextCursor(ranks);
-            // In the extra group-fight pass, spend the beam on different
+            // In short exploratory passes, spend the beam on different
             // actions before trying many permutations of one selection.
             // The original passes retain their full answer schedules.
-            int limit=mode==Mode.FOCUS_FIRE?ANSWERS[0]:setup?20:ANSWERS[pass];
+            int limit=mode==Mode.FOCUS_FIRE || tactical?ANSWERS[0]:setup?20:ANSWERS[pass];
             if(ranks!=null && ++answers>=limit) {
                 deferred++; truncated=true; ranks=null;
             }
@@ -530,7 +565,51 @@ public final class BattlePlanner {
         return false;
     }
 
+    private boolean worthExploring() {
+        return best==null || avoidableLoss()>1 || !lowCost();
+    }
+
+    // Bounded independent searches. Preserve the original
+    // delivery point and cursor, including when a grant ends mid-picker.
+    // With no incumbent, run before the largest ordinary beams instead.
     private boolean step() {
+        if(trial!=null && trial.tactical) {
+            trial.advanceOne();
+            if(trial.drawOrder!=null) orderWork=generated-trial.start;
+            if(!trial.passDone && generated-trial.start<trial.width*TACTICAL_WORK_PER_SLOT) return false;
+            if(trial.mode==Mode.ENCOUNTER && worthExploring()) {
+                trial=new Beam(Mode.SYNERGY,trial.pass,trial.width);
+                return false;
+            }
+            trial=null;
+            if(startOrder()) return false;
+            return best!=null;
+        }
+        boolean done=standardStep();
+        if(tacticalPasses==0 && !orderExplored && !finished && trial==null &&
+                (best==null?explored:done && worthExploring())) {
+            if(encounter.enabled) {
+                int level=best==null || costly()?3:lowCost()?1:2;
+                trial=new Beam(Mode.ENCOUNTER,level,WIDTH[level]);
+                return false;
+            }
+            if(startOrder()) return false;
+        }
+        return done;
+    }
+
+    private boolean startOrder() {
+        if(orderExplored) return false;
+        orderExplored=true;
+        if(!worthExploring() || !DrawOrder.useful(root)) return false;
+        // Random costs multiply the possible hands. Other fights get a
+        // smaller pilot even when the preceding tactical beams were wide.
+        int level=DrawOrder.randomized(root)?3:best==null || costly()?2:1;
+        trial=new Beam(Mode.DRAW_ORDER,level,WIDTH[level]);
+        return true;
+    }
+
+    private boolean standardStep() {
         if(trial!=null) {
             trial.advanceOne();
             // Limit each *additional* pass so that a large choice tree

@@ -37,6 +37,7 @@ public final class AdaptiveBattleTest {
         assert job.invalid()==0 : job.failure();
         assert s.same(original) && job.initial().same(original);
         assert job.pass()>4 && job.best()!=null;
+        assert job.tacticalPasses()==2;
         Combat replay=new Combat(original);
         for(Move move:job.best().moves) replay.step(move,true);
         assert original.won() && original.player.hp==job.best().hp;
@@ -62,6 +63,7 @@ public final class AdaptiveBattleTest {
         // Eight normal widths plus one rescue cannot account for this
         // many passes. A failed trial must not stop the regular schedule.
         assert job.pass()>9 : job.pass();
+        assert job.tacticalPasses()==2;
         assert job.finished() && job.best()==null && job.invalid()==0;
         assert original.same(s);
         BattlePlanner whole=new BattlePlanner(s);
@@ -74,6 +76,7 @@ public final class AdaptiveBattleTest {
         // At most three strikes per turn. To kill on turn three, all
         // nine strikes need the strength bonus, saving one six-HP hit.
         BattlePlanner job=run(fight(4),true),whole=run(fight(4),false);
+        assert job.orderWork()==0 && whole.orderWork()==0;
         BattlePlanner.Result first=job.best();
         assert first.loss==12 && first.price==4 && first.moves.get(0).kind==Move.DRINK;
         assert first.moves.toString().equals(whole.best().moves.toString());
@@ -84,15 +87,29 @@ public final class AdaptiveBattleTest {
         job.resume();
         assert job.advance(Long.MAX_VALUE,Long.MAX_VALUE);
         assert job.generated()>count && compare(job.best(),first)<=0;
+        assert job.tacticalPasses()==2;
+        // Mixed cards in an imminent shuffle get one extra bounded pass.
+        State mixed=fight(4);
+        mixed.discard.add(mixed.create("Defend_R",false));
+        BattlePlanner sliced=run(mixed,true),direct=run(mixed,false);
+        int work=sliced.orderWork();
+        assert work>0 && work<=96*800 && work==direct.orderWork();
+        assert sliced.generated()==direct.generated() && sliced.steps()==direct.steps();
+        assert sliced.best().moves.toString().equals(direct.best().moves.toString());
+        sliced.resume();
+        assert sliced.advance(Long.MAX_VALUE,Long.MAX_VALUE);
+        assert sliced.orderWork()==work;
         // Equal adjusted loss must preserve the bottle.
         BattlePlanner.Result saved=run(fight(6),false).best();
         assert saved.loss==18 && saved.used==0;
         State easy=fight(0);
+        easy.discard.add(easy.create("Defend_R",false));
         easy.player.hp=easy.player.maxHp;
         easy.enemies[0].hp=6;
         job=new BattlePlanner(easy);
         assert job.advance(Long.MAX_VALUE,Long.MAX_VALUE);
         assert job.pass()==1 && job.best().loss==0 && job.best().used==0;
+        assert job.tacticalPasses()==0 && job.orderWork()==0;
         System.out.println("AdaptiveBattleTest passed");
     }
 }

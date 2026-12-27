@@ -168,7 +168,9 @@ final class NativeTactics {
     // Keep branch counts observable after releasing a completed or
     // rejected search, without retaining the frontiers themselves.
     private String plannerCounts() {
-        return vanilla==null?finalPlannerCounts:" vanillaPass="+vanilla.pass()+" invalid="+vanilla.invalid()
+        return vanilla==null?finalPlannerCounts:" vanillaPass="+vanilla.pass()+" encounterPasses="+vanilla.tacticalPasses()
+                +" orderCandidates="+vanilla.orderWork()
+                +" invalid="+vanilla.invalid()
                 +" deferred="+vanilla.deferred();
     }
     String counters() {

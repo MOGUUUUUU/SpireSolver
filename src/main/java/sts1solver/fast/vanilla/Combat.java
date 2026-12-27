@@ -481,7 +481,10 @@ public final class Combat {
     /** STS1 iterates the existing group in physical order. Unlike a
      * random index draw, one shuffle always consumes just one XS128 long. */
     private void permute(Pile p) {
-        order.setSeed(s.shuffle.randomLong());
+        permute(p,order,s.shuffle.randomLong());
+    }
+    static void permute(Pile p,Random order,long seed) {
+        order.setSeed(seed);
         for(int i=p.n;i>1;i--) {
             int j=order.nextInt(i);
             int a=p.a[i-1]; p.a[i-1]=p.a[j]; p.a[j]=a;
