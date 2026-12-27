@@ -1,7 +1,5 @@
 package sts1solver.search;
 
-import com.evacipated.cardcrawl.modthespire.Loader;
-import com.evacipated.cardcrawl.modthespire.ModInfo;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.cards.CardGroup;
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
@@ -15,6 +13,7 @@ import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import sts1solver.drive.Driver;
 import sts1solver.mirror.World;
+import sts1solver.modsupport.CombatMods;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -190,13 +189,12 @@ final class ContinuationBound {
         boolean planning=check!=null;
         if (!World.anyInstalled()) return UNKNOWN;
         try {
-            if (Loader.MODINFOS == null || Settings.isTrial || Settings.isDailyRun || Settings.isEndless)
+            if (Settings.isTrial || Settings.isDailyRun || Settings.isEndless) return UNKNOWN;
+            String unsupported = CombatMods.unsupportedMod();
+            if (unsupported != null) {
+                if (planning) check.missing = "Mod " + unsupported;
                 return UNKNOWN;
-            for (ModInfo mod : Loader.MODINFOS)
-                if (mod == null || !("basemod".equals(mod.ID) || "sts1-battle-solver".equals(mod.ID))) {
-                    if(planning) check.missing="Mod "+(mod==null?"未知":mod.ID);
-                    return UNKNOWN;
-                }
+            }
             AbstractPlayer p = AbstractDungeon.player;
             if (p == null || p.currentHealth <= 0 || p.isDead || p.cardInUse != null ||
                     AbstractDungeon.actionManager == null || !(planning && check.chip) && !Driver.settleBlock().isEmpty())

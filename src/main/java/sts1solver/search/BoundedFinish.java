@@ -1,7 +1,5 @@
 package sts1solver.search;
 
-import com.evacipated.cardcrawl.modthespire.Loader;
-import com.evacipated.cardcrawl.modthespire.ModInfo;
 import com.megacrit.cardcrawl.actions.GameActionManager;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.cards.CardGroup;
@@ -16,6 +14,7 @@ import sts1solver.fast.AttackOrder;
 import sts1solver.fast.FastCombat;
 import sts1solver.mirror.CardPrint;
 import sts1solver.mirror.World;
+import sts1solver.modsupport.CombatMods;
 
 import java.util.*;
 
@@ -47,11 +46,7 @@ final class BoundedFinish {
     }
 
     static boolean safeMods() {
-        if(Loader.MODINFOS==null) return false;
-        for(ModInfo mod:Loader.MODINFOS) {
-            if(mod==null || !("basemod".equals(mod.ID) || "sts1-battle-solver".equals(mod.ID))) return false;
-        }
-        return true;
+        return CombatMods.unsupportedMod()==null;
     }
 
     // The maximum is a safe upper bound on total first-turn damage. Share

@@ -65,8 +65,8 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
     /**
      * Logs the content surface once at startup: mod combat hooks and known mod profiles.
      *
-     * <p>Every mod is accepted (m11229), so this line is information, not a gate: it says what is
-     * listening, which is what a bug report needs, and it is checkable from the log alone.
+     * Preflight the loaded jars here so combat does not pay for the first scan.
+     * Search checks live registrations again once the fight has settled.
      */
     private static void logContentSurface() {
         try {
@@ -79,8 +79,10 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
             Log.info("content surface: " + profiles.size() + " integrated mod profile(s)");
             java.util.List<String> hookClasses =
                     sts1solver.modsupport.ModHooks.combatHookClasses();
-            Log.info("content surface: accepted (no whitelist); hook profiles="
+            Log.info("content surface: hook profiles="
                     + sts1solver.modsupport.ModProfile.covering(hookClasses));
+            String blocker=sts1solver.modsupport.CombatMods.unsupportedMod();
+            Log.info("combat rules: "+(blocker==null?"eligible":"blocked by "+blocker));
         } catch (Throwable t) {
             Log.warn("content surface: cannot inspect: " + t);
         }

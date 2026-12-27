@@ -9,6 +9,7 @@ import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import com.megacrit.cardcrawl.orbs.Lightning;
 import com.megacrit.cardcrawl.potions.StrengthPotion;
 import com.megacrit.cardcrawl.relics.NeowsLament;
+import fixtures.ModFixtures;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import sts1solver.Gameplay;
@@ -20,7 +21,7 @@ import sts1solver.mirror.World;
 import sts1solver.scenario.Synthetic;
 import sts1solver.util.Log;
 
-/** Exercise the ordinary gameplay entry with the two enabled Steam mod IDs. */
+/** Exercise the ordinary gameplay entry with explicit Steam mod lists. */
 final class LiveProfileCheck {
     private static void require(boolean ok,String name) {
         if(!ok) throw new AssertionError(name+" | "+Gameplay.planStateForTest());
@@ -35,22 +36,84 @@ final class LiveProfileCheck {
     }
 
     private static void rejectExtraMod() throws Exception {
-        ModInfo[] pair=Loader.MODINFOS;
+        ModInfo[] enabled=Loader.MODINFOS;
         try {
-            Loader.MODINFOS=new ModInfo[]{pair[0],pair[1],mod("extra-combat-mod")};
-            require(!BoundedFinish.safeMods(),"Third mod passed the opening gate");
+            Loader.MODINFOS=java.util.Arrays.copyOf(enabled,enabled.length+1);
+            Loader.MODINFOS[enabled.length]=mod("extra-combat-mod");
+            require(!BoundedFinish.safeMods(),"Unknown mod passed the opening gate");
             World root=World.captureLive();
             root.install();
             try {
-                require(ContinuationBound.installedForPlanner(new ContinuationBound.PlannerCheck()).healAllowance<0
-                        && !new NativeTactics().inspectInstalled(),"Third mod passed planner inspection");
+                ContinuationBound.PlannerCheck check=new ContinuationBound.PlannerCheck();
+                require(ContinuationBound.installedForPlanner(check).healAllowance<0
+                        && !new NativeTactics().inspectInstalled(),"Unknown mod passed planner inspection");
+                if(!ExecutionCheck.LEGACY) require("Mod extra-combat-mod".equals(check.missing),"Wrong mod reported");
             } finally { root.uninstall(); }
             QuickSession q=new QuickSession(root,3000L,false,true,8,true);
             for(int i=0;i<60 && !q.finished() && !q.paused();i++) q.advance(20L);
             if(!ExecutionCheck.LEGACY) ExecutionCheck.noRoute(q,"unsupported");
             else require(q.nodes()>0 && "beam".equals(q.searchPath()) && q.tacticalCounters().isEmpty()
                     && !q.planning() && q.planningSummary().startsWith("gate=mods "),"Third mod did not use native fallback");
-        } finally { Loader.MODINFOS=pair; }
+        } finally { Loader.MODINFOS=enabled; }
+    }
+
+    private static void inspectMods() throws Exception {
+        ModInfo extra=mod("previously-unseen");
+        ModInfo[] enabled=Loader.MODINFOS;
+        Loader.MODINFOS=java.util.Arrays.copyOf(enabled,enabled.length+1);
+        Loader.MODINFOS[enabled.length]=extra;
+        try {
+            // BenchBoot does not run ModTheSpire's initializer pass.
+            extra.jarURL=ModFixtures.overlay();
+            require(!BoundedFinish.safeMods(),"Accepted unreadable hook registries");
+            Method initialize=basemod.BaseMod.class.getDeclaredMethod("initializeSubscriptions");
+            initialize.setAccessible(true);
+            initialize.invoke(null);
+            for(java.net.URL risk:ModFixtures.unsafe()) {
+                extra.jarURL=risk;
+                require(!BoundedFinish.safeMods(),"Accepted "+risk);
+            }
+            extra.jarURL=ModFixtures.jar();
+            require(!BoundedFinish.safeMods(),"Accepted empty jar");
+            extra.jarURL=ModFixtures.overlay();
+            require(BoundedFinish.safeMods(),"Rejected a new map overlay");
+            VanillaSnapshot.forSearch();
+            QuickSession job=new QuickSession(World.captureLive(),3000L,false);
+            for(int i=0;i<60 && !job.finished() && !job.paused();i++) job.advance(20L);
+            ExecutionCheck.numericResult(job,"verified");
+            require(job.verifiedWinner()!=null,"No verified result with auto-detected overlay");
+            basemod.interfaces.OnCardUseSubscriber listener=ModFixtures.listener();
+            basemod.BaseMod.subscribe(listener);
+            try { require(!BoundedFinish.safeMods(),"Late combat hook was ignored"); }
+            finally { basemod.BaseMod.unsubscribe(listener); }
+            require(BoundedFinish.safeMods(),"Stale hook result");
+            Log.info("Live profile matched: automatic map overlay, combat patch, hook and reflection checks");
+        } finally { Loader.MODINFOS=enabled; }
+    }
+
+    private static void silentOpening(Method configure) throws Exception {
+        Loader.MODINFOS=new ModInfo[]{mod("basemod"),mod("AchievementEnabler"),
+                mod("HighlightPath2.0"),mod("sts1-battle-solver")};
+        Synthetic.Spec spec=new Synthetic.Spec();
+        configure.invoke(null,"green-start",spec);
+        spec.ascension=19;
+        spec.maxHealth=66;
+        spec.monsters=new String[]{"com.megacrit.cardcrawl.monsters.exordium.Cultist"};
+        AbstractPlayer p=ExecutionCheck.room(spec,7);
+        p.currentHealth=59;
+        AbstractDungeon.getMonsters().monsters.get(0).currentHealth=1;
+        String digest=Digest.ofCurrent(), rng=RngStamp.of();
+        Gameplay.startQuickSolve(false);
+        for(int i=0;i<200 && Gameplay.searching();i++) Gameplay.advanceQuickForTest(50L);
+        Solver.Result r=Gameplay.currentPlan();
+        require(r!=null && r.win && r.planVerified && Gameplay.canExecute() && "tactical".equals(r.reason)
+                && r.endHp()==59 && r.potionsUsed==0 && r.plan.size()==1 && r.plan.get(0).endsInVictory(),
+                "Silent opening rejected with achievement and map mods");
+        VanillaSnapshot.forSearch();
+        rejectExtraMod();
+        inspectMods();
+        require(digest.equals(Digest.ofCurrent()) && rng.equals(RngStamp.of()),"Silent opening changed live state");
+        Log.info("Live profile matched: A19 Silent vs 1 HP Cultist, achievement and map mods enabled");
     }
 
     private static void profile(boolean blue,boolean active,Method configure,Method check) throws Exception {
@@ -141,6 +204,7 @@ final class LiveProfileCheck {
             check.setAccessible(true);
             for(boolean blue:new boolean[]{false,true})
                 for(boolean active:new boolean[]{true,false}) profile(blue,active,configure,check);
+            if(!ExecutionCheck.LEGACY) silentOpening(configure);
             require(!PassiveInventory.outsideCombat(new NeowsLament(){}),"Accepted modded Neow subclass");
         } finally {
             Loader.MODINFOS=mods;
@@ -151,6 +215,6 @@ final class LiveProfileCheck {
             Gameplay.setBudgetCapForTest(cap);
             Gameplay.reset();
         }
-        Log.info("Live profile matched: two enabled mods, four verified Neow openings, third mod rejected");
+        Log.info("Live profile matched: four verified Neow openings, unknown mod rejected");
     }
 }

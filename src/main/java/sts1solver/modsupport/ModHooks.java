@@ -73,6 +73,16 @@ public final class ModHooks {
 
     /** Up to {@code max} "mod.Class#hookName" strings for the panel and the log. */
     public static List<String> combatHookNames(int max) {
+        return combatHookNames(max,false);
+    }
+
+    /** A missing registry is inconclusive, even if diagnostics found no subscribers. */
+    static String combatHookBlocker() {
+        List<String> hooks=combatHookNames(1,true);
+        return hooks.isEmpty()?null:hooks.get(0);
+    }
+
+    private static List<String> combatHookNames(int max, boolean strict) {
         List<String> out = new ArrayList<String>();
         try {
             Class<?> baseMod = Class.forName("basemod.BaseMod", false,
@@ -80,11 +90,9 @@ public final class ModHooks {
             for (int i = 0; i < COMBAT_HOOKS.length && out.size() < max; i++) {
                 String fieldName = COMBAT_HOOKS[i];
                 Field f = Reflect.find(baseMod, fieldName);
-                if (f == null) {
-                    continue;
-                }
-                Object value = Reflect.get(f, null);
+                Object value = f==null?null:Reflect.get(f, null);
                 if (!(value instanceof List)) {
+                    if (strict) return java.util.Collections.singletonList("无法检查 "+fieldName);
                     continue;
                 }
                 List<?> list = (List<?>) value;
@@ -101,6 +109,7 @@ public final class ModHooks {
             }
         } catch (Throwable t) {
             Log.warn("mod hooks: cannot read BaseMod hook lists: " + t);
+            if (strict) return java.util.Collections.singletonList("无法检查战斗钩子");
         }
         return out;
     }
@@ -120,30 +129,6 @@ public final class ModHooks {
 
     /** Total number of mod-owned combat hook registrations. */
     public static int combatHookCount() {
-        int total = 0;
-        try {
-            Class<?> baseMod = Class.forName("basemod.BaseMod", false,
-                    ModHooks.class.getClassLoader());
-            for (int i = 0; i < COMBAT_HOOKS.length; i++) {
-                Field f = Reflect.find(baseMod, COMBAT_HOOKS[i]);
-                if (f == null) {
-                    continue;
-                }
-                Object value = Reflect.get(f, null);
-                if (!(value instanceof List)) {
-                    continue;
-                }
-                List<?> list = (List<?>) value;
-                for (int k = 0; k < list.size(); k++) {
-                    Object item = list.get(k);
-                    if (item != null && isModOwned(item.getClass().getName())) {
-                        total++;
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            Log.warn("mod hooks: cannot count BaseMod hooks: " + t);
-        }
-        return total;
+        return combatHookNames(Integer.MAX_VALUE).size();
     }
 }

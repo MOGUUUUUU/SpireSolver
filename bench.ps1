@@ -205,6 +205,7 @@ if ($checkKernel) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\ForecastCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\InventoryCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\LiveProfileCheck.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\ModFixtures.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\OptionalBeltCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\AttritionOracle.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\NativeRegressionCheck.java'
