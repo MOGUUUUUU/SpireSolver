@@ -71,13 +71,15 @@ public final class BattleSurvey {
         AbstractPlayer p=ExecutionCheck.room(spec,CHALLENGE || "omniscience".equals(label)?-1:5);
         PotionHelper.potions=new ArrayList<>();
         PotionHelper.initialize(p.chosenClass);
-        if(!potion.isEmpty()) {
-            boolean force=potion.startsWith("!");
-            String type=force?potion.substring(1):potion;
+        int slot=0;
+        for(String bottle:list(potion)) {
+            boolean force=bottle.startsWith("!");
+            String type=force?bottle.substring(1):bottle;
             AbstractPotion item=(AbstractPotion)Class.forName("com.megacrit.cardcrawl.potions."+type).newInstance();
-            p.potions.set(0,item);
-            item.setAsObtained(0);
-            PotionPolicy.setMode(0,item.ID,force?PotionPolicy.Mode.FORCE:PotionPolicy.Mode.SMART);
+            p.potions.set(slot,item);
+            item.setAsObtained(slot);
+            PotionPolicy.setMode(slot,item.ID,force?PotionPolicy.Mode.FORCE:PotionPolicy.Mode.SMART);
+            slot++;
         }
         String key=signature();
         if(sampling!=null) sampling.begin();
@@ -158,7 +160,31 @@ public final class BattleSurvey {
         trial("tome",0,"beyond.Nemesis",red,"Necronomicon,Brimstone,Pen Nib,Ice Cream","",seed);
         trial("chaos-orb",2,"beyond.Reptomancer",orb,b,"!DistilledChaosPotion",seed);
     }
+    private static void potions(long seed) throws Exception {
+        String red=DEFAULT[0]+",Strike_R,Strike_R,Defend_R,Defend_R,Shrug It Off,Pommel Strike,Uppercut";
+        String green=DEFAULT[1]+",Survivor,Strike_G,Strike_G,Strike_G,Defend_G,Defend_G,Deadly Poison,Acrobatics,Acrobatics,Reflex";
+        String blue=DEFAULT[2]+",Dualcast,Cold Snap,Ball Lightning,Defend_B,Glacier,Compile Driver";
+        String purple=DEFAULT[3]+",Vigilance,Strike_P,Defend_P,EmptyFist,CrushJoints,ThirdEye";
+        String nob="exordium.GremlinNob",cult="exordium.Cultist",plant="city.SnakePlant",book="city.BookOfStabbing";
+        trial("forge-discard",1,nob,green,"","BlessingOfTheForge,SteroidPotion",seed);
+        trial("forge-poison",1,plant,green,"Snake Skull","BlessingOfTheForge,BlockPotion",seed);
+        trial("forge-red",0,book,red,"Burning Blood","BlessingOfTheForge,StrengthPotion",seed);
+        trial("forge-stance",3,nob,purple,"","BlessingOfTheForge,EnergyPotion",seed);
+        trial("strength",0,nob,red,"","StrengthPotion,BlockPotion",seed);
+        trial("strength-scaling",0,book,red+",Heavy Blade,Limit Break","Pen Nib","StrengthPotion,SteroidPotion",seed);
+        trial("dexterity",1,plant,green,"Orichalcum","DexterityPotion,BlockPotion",seed);
+        trial("focus",2,book,blue,"Cracked Core","FocusPotion,BlockPotion",seed);
+        trial("focus-forge",2,plant,blue,"Cracked Core","FocusPotion,BlessingOfTheForge",seed);
+        trial("ritual",0,"exordium.TheGuardian",red,"","CultistPotion,FirePotion",seed);
+        trial("plated",3,plant,purple,"","EssenceOfSteel,StrengthPotion",seed);
+        trial("regen",1,cult,green,"","RegenPotion,DexterityPotion",seed);
+        trial("block",0,nob,red,"","BlockPotion,SteroidPotion",seed);
+        trial("body-slam",0,cult,red+",Body Slam,Entrench","","BlockPotion",seed);
+        trial("forced",1,cult,green,"","!BlessingOfTheForge,SteroidPotion",seed);
+        trial("no-belt",2,plant,blue,"Cracked Core","",seed);
+    }
     private static void cases(long seed) throws Exception {
+        if("potions".equals(System.getProperty("vanilla.set"))) { potions(seed); return; }
         if(CHALLENGE) { challenges(seed); return; }
         String jaw="exordium.JawWorm",cult="exordium.Cultist";
         trial("starter",0,jaw,DEFAULT[0]+","+DEFAULT[0],"Burning Blood","",seed);
