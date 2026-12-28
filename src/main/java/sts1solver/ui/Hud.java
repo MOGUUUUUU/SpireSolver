@@ -3,43 +3,19 @@ package sts1solver.ui;
 import basemod.BaseMod;
 import basemod.interfaces.PostRenderSubscriber;
 import com.badlogic.gdx.graphics.Color;
-import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.megacrit.cardcrawl.core.CardCrawlGame;
 import com.megacrit.cardcrawl.core.Settings;
-import com.megacrit.cardcrawl.helpers.FontHelper;
 import com.megacrit.cardcrawl.helpers.Hitbox;
 import com.megacrit.cardcrawl.helpers.ImageMaster;
 import sts1solver.util.Log;
 
-import java.util.ArrayList;
 import java.util.List;
 
-/**
- * The plan overlay: a translucent strip of text at the top-left.
- *
- * <p>Coordinates are in the GAME's virtual space ({@code Settings.WIDTH/HEIGHT}), never in window
- * pixels. The first live build used {@code Gdx.graphics.getHeight()} and drew the panel off the top
- * of the screen: the solve worked, the log was correct, and nothing was visible. That is the whole
- * "panel never appeared" bug.
- *
- * <p>Three other details are not cosmetic:
- *
- * <ul>
- *   <li>The batch may or may not already be drawing when this is called, so the begin/end pair is
- *       conditional on {@code sb.isDrawing()}. Calling {@code begin()} on an active batch throws and
- *       would kill the game's frame.</li>
- *   <li>Every failure is LOGGED once (with the exception). Swallowing it is what made the previous
- *       invisible panel indistinguishable from "no plan".</li>
- *   <li>The game's CJK font is used, with its colour saved and restored: card names are localised
- *       and a shared font's colour must not be left tinted.</li>
- * </ul>
- */
+/** Renders the battle panel and live card/target markers in game coordinates. */
 public final class Hud implements PostRenderSubscriber {
 
     private static volatile List<String> lines;
-    private static volatile boolean enabled = true;
-    private static volatile boolean demo;
     private static int failures;
     private static String lastFailure;
 
@@ -133,12 +109,12 @@ public final class Hud implements PostRenderSubscriber {
 
     /** Would the marker layer draw this frame? Everything a gate needs to see, in one place. */
     public static boolean markersAllowed() {
-        return enabled && !busy && !markersOff && autopilotMarkers && hasMark();
+        return !busy && !markersOff && autopilotMarkers && hasMark();
     }
 
     /** Harness hook: the marker gate as text. */
     public static String markerGate() {
-        return "enabled=" + enabled + " busy=" + busy + " off=" + markersOff + " auto=" + autopilotMarkers
+        return "busy=" + busy + " off=" + markersOff + " auto=" + autopilotMarkers
                 + " mark=" + hasMark() + " draw=" + (markersAllowed() ? "yes" : "no");
     }
 
@@ -238,43 +214,8 @@ public final class Hud implements PostRenderSubscriber {
 
     public static void set(List<String> l) {
         lines = l;
-        if (l != null && !l.isEmpty()) {
-            sts1solver.ui.Panel.setStatus(l.get(0));
-        }
     }
 
-    public static void toggle() {
-        enabled = !enabled;
-    }
-
-    public static boolean visible() {
-        return enabled;
-    }
-
-    /** The demo banner: draw a fixed banner no matter what state the solver is in. */
-    /**
-     * A 5-second demo of the overlay, then back to the real plan.
-     *
-     * <p>It used to latch on, which meant the real plan stopped being drawn after one demo press
-     * (reported: "after F12 it no longer shows how to play"). A diagnostic must not be able to hide
-     * the thing it is diagnosing.
-     */
-    public static void demo() {
-        demoUntil = System.currentTimeMillis() + 5000L;
-        enabled = true;
-        Log.info("overlay demo for 5s");
-    }
-
-    /** Stops the demo immediately (计算/F10 do this: the player is back to the real plan). */
-    public static void demoOff() {
-        demoUntil = 0L;
-    }
-
-    private static boolean demoActive() {
-        return System.currentTimeMillis() < demoUntil;
-    }
-
-    static long demoUntil;
 
     public static int failures() {
         return failures;
@@ -286,50 +227,8 @@ public final class Hud implements PostRenderSubscriber {
 
     @Override
     public void receivePostRender(SpriteBatch sb) {
-        // P2-27: no overlay work on menu / character-select / fade frames either -- the panel is
-        // about the fight on screen, and those frames are exactly where the game is busy loading.
-        if (!demo && !sts1solver.ui.PhaseGate.hot()) {
-            return;
-        }
-        List<String> l = demoActive() ? demoLines() : lines;
-        if (!enabled) {
-            // P2-10: hidden means "draw nothing but the tab that brings the panel back", so the
-            // mouse can undo a hide without knowing a hotkey that has since been removed.
-            if (!demo) {
-                try {
-                    if (CardCrawlGame.mode != CardCrawlGame.GameMode.GAMEPLAY) {
-                        return;
-                    }
-                    sts1solver.ui.Panel.renderHidden(sb);
-                } catch (Throwable t) {
-                    // a failed tab must never take the game down
-                }
-            }
-            return;
-        }
-        if (l == null || l.isEmpty()) {
-            return;
-        }
-        if (!demo) {
-            try {
-                if (CardCrawlGame.mode != CardCrawlGame.GameMode.GAMEPLAY) {
-                    return;
-                }
-            } catch (Throwable t) {
-                return;
-            }
-        }
-        try {
-            // The interactive panel owns the plan text, the buttons and the cursor ring now; drawNow
-            // stays as the harness/demo renderer so the font path keeps its gate.
-            sts1solver.ui.Panel.render(sb, l);
-        } catch (Throwable t) {
-            failures++;
-            if (lastFailure == null) {
-                lastFailure = String.valueOf(t);
-                Log.error("HUD draw failed (this is the panel, not the solver)", t);
-            }
-        }
+        if (!PhaseGate.hot() || lines == null || lines.isEmpty()) return;
+        BattlePanel.render(sb);
         try {
             drawMarkers(sb);
         } catch (Throwable t) {
@@ -553,94 +452,4 @@ public final class Hud implements PostRenderSubscriber {
         }
     }
 
-    /** x, y, w, h, stepIndex for every clickable plan row drawn last frame. */
-    private static final List<float[]> rowBoxes = new ArrayList<float[]>();
-
-    /**
-     * Handles a left click on a plan row.
-     *
-     * @return true when the click was consumed by the panel
-     */
-    public static boolean handleClick() {
-        if (!enabled || demoActive() || rowBoxes.isEmpty()) {
-            return false;
-        }
-        try {
-            if (!com.megacrit.cardcrawl.helpers.input.InputHelper.justClickedLeft) {
-                return false;
-            }
-            float mx = com.megacrit.cardcrawl.helpers.input.InputHelper.mX;
-            float my = com.megacrit.cardcrawl.helpers.input.InputHelper.mY;
-            for (int i = rowBoxes.size() - 1; i >= 0; i--) {
-                float[] b = rowBoxes.get(i);
-                if (mx >= b[0] && mx <= b[0] + b[2] && my >= b[1] && my <= b[1] + b[3]) {
-                    int stepIndex = (int) b[4];
-                    if (sts1solver.Gameplay.executeThrough(stepIndex)) {
-                        com.megacrit.cardcrawl.helpers.input.InputHelper.justClickedLeft = false;
-                        return true;
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            Log.warn("HUD click: " + t);
-        }
-        return false;
-    }
-
-    private static List<String> demoLines() {
-        List<String> out = new ArrayList<String>();
-        out.add("STS1 Engine Solver — overlay demo");
-        out.add("if you can read this, the panel works");
-        out.add("If this is visible but no plan was, the solver produced no plan.");
-        return out;
-    }
-
-    /** Split out so the harness can exercise the font/batch path without a real fight. */
-    public static void drawNow(SpriteBatch sb, List<String> l) {
-        BitmapFont font = FontHelper.topPanelInfoFont != null ? FontHelper.topPanelInfoFont
-                : FontHelper.buttonLabelFont;
-        if (font == null || sb == null || l == null || l.isEmpty()) {
-            throw new IllegalStateException("no font or batch: font=" + (font != null)
-                    + " batch=" + (sb != null) + " lines=" + (l == null ? "null" : l.size()));
-        }
-        float scale = Settings.scale;
-        float x = 24.0f * scale;
-        float lineH = 22.0f * scale;
-        // Settings.HEIGHT is the virtual resolution the batch is projected onto.
-        float y = Settings.HEIGHT - 28.0f * scale;
-
-        boolean wasDrawing = sb.isDrawing();
-        Color oldFontColor = font.getColor() == null ? Color.WHITE : new Color(font.getColor());
-        Color oldBatchColor = new Color(sb.getColor());
-        if (!wasDrawing) {
-            sb.begin();
-        }
-        try {
-            float height = lineH * l.size() + 12.0f * scale;
-            if (ImageMaster.WHITE_SQUARE_IMG != null) {
-                sb.setColor(0.0f, 0.0f, 0.0f, 0.62f);
-                sb.draw(ImageMaster.WHITE_SQUARE_IMG, x - 10.0f * scale, y - height + lineH,
-                        560.0f * scale, height);
-            }
-            sb.setColor(Color.WHITE);
-            font.setColor(1.0f, 1.0f, 1.0f, 1.0f);
-            rowBoxes.clear();
-            for (int i = 0; i < l.size(); i++) {
-                font.draw(sb, l.get(i), x, y - i * lineH);
-                int stepIndex = sts1solver.Gameplay.rowStepIndex(i);
-                if (stepIndex >= 0 && !demoActive()) {
-                    // One clickable band per plan row: the STS2 overlay's action pills are clickable
-                    // too, so the text panel keeps that affordance (click = execute through it).
-                    rowBoxes.add(new float[]{x - 6.0f * scale, y - i * lineH - lineH * 0.9f,
-                            540.0f * scale, lineH, stepIndex});
-                }
-            }
-        } finally {
-            font.setColor(oldFontColor);
-            sb.setColor(oldBatchColor);
-            if (!wasDrawing) {
-                sb.end();
-            }
-        }
-    }
 }

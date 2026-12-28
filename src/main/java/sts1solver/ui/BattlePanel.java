@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.core.Settings;
 import com.megacrit.cardcrawl.helpers.CardLibrary;
+import com.megacrit.cardcrawl.helpers.ImageMaster;
 import com.megacrit.cardcrawl.helpers.input.InputHelper;
 import sts1solver.Gameplay;
 import sts1solver.SolverMod;
@@ -35,14 +36,24 @@ public final class BattlePanel {
     private static String drag="", queued="";
     private static long noticeUntil, nextRefresh;
     private static String changedPolicy="";
-    private static boolean loaded, failed, changed=true, captured;
+    private static boolean loaded, changed=true, captured;
     private static Solver.Result lastPlan;
     private static int lastStep=-1, lastPreview;
     private static float scale=1;
 
     private BattlePanel() {}
-    static boolean enabled() { return !failed; }
-    public static boolean guiding() { return enabled() && s.guide && s.ready && view!=null; }
+    private static long retryAt;
+    public static boolean collapsed() { return s.collapsed; }
+    public static void clearCaches() {
+        drag=queued=s.hover="";
+        noticeUntil=0;
+        s.scroll=-1;
+        s.closeMenu();
+        lastPlan=null;
+        view=null;
+        changed=true;
+    }
+    public static boolean guiding() { return s.guide && s.ready && view!=null; }
     static boolean hovered() { return !s.hover.isEmpty(); }
     private static File prefs() { return new File(SolverMod.dir(),"panel.properties"); }
     private static int clamp(int i,int min,int max) { return Math.max(min,Math.min(max,i)); }
@@ -61,7 +72,7 @@ public final class BattlePanel {
             s.opacity=clamp(number(p,"opacity",96),60,100);
             s.guide=Boolean.parseBoolean(p.getProperty("guide"));
             CombatObjective.setGoldFirst(Boolean.parseBoolean(p.getProperty("thiefGoldFirst")));
-            Panel.setCollapsed(Boolean.parseBoolean(p.getProperty("collapsed")));
+            s.collapsed=Boolean.parseBoolean(p.getProperty("collapsed"));
             Gameplay.setAutoSearch(Boolean.parseBoolean(p.getProperty("autoSearch","true")));
             Gameplay.setAutoExecute(Boolean.parseBoolean(p.getProperty("autoExecute","false")));
         } catch(IOException | IllegalArgumentException e) { Log.warn("panel settings: "+e); }
@@ -73,7 +84,7 @@ public final class BattlePanel {
         p.setProperty("opacity",""+s.opacity);
         p.setProperty("guide",""+s.guide);
         p.setProperty("thiefGoldFirst",""+(CombatObjective.thiefOrder()==VictoryOrder.GOLD_FIRST));
-        p.setProperty("collapsed",""+Panel.collapsed());
+        p.setProperty("collapsed",""+s.collapsed);
         p.setProperty("autoSearch",""+Gameplay.autoSearch());
         p.setProperty("autoExecute",""+Gameplay.autoExecute());
         try(OutputStream out=new FileOutputStream(prefs())) { p.store(out,"STS1 Battle Solver"); }
@@ -81,7 +92,6 @@ public final class BattlePanel {
     }
     private static void bounds() {
         scale=BattleBounds.scale(Settings.WIDTH,Settings.HEIGHT,Settings.scale);
-        s.collapsed=Panel.collapsed();
         if(s.collapsed) { s.side=""; s.closeMenu(); }
         geometry.fit((int)(Settings.WIDTH/scale),(int)(Settings.HEIGHT/scale),s.collapsed,!s.side.isEmpty());
         changed|=geometry.width!=s.width || geometry.height!=s.height;
@@ -100,8 +110,8 @@ public final class BattlePanel {
             captured=false;
             InputHelper.justReleasedClickLeft=false;
         }
-        if(!enabled() || view==null || !Hud.visible() || !PhaseGate.hot() ||
-                !Gameplay.showBattlePanel() || System.currentTimeMillis()<Hud.demoUntil) return;
+        if(view==null || !PhaseGate.hot() ||
+                !Gameplay.showBattlePanel()) return;
         String id=hit();
         if(!s.dropdown.isEmpty() && id.isEmpty()) id="dismiss";
         if(!id.isEmpty() && InputHelper.justClickedLeft) {
@@ -110,20 +120,21 @@ public final class BattlePanel {
             InputHelper.justClickedLeft=false;
         }
     }
-    static void scroll(int rows) {
+    public static void scroll(int rows) {
         if(view==null) return;
         s.scroll=clamp((s.scroll<0?view.actualScroll:s.scroll)+rows*52,0,view.maxScroll);
         changed=true;
     }
-    static void follow() { s.scroll=-1; changed=true; }
-    static void update() {
+    public static void follow() { s.scroll=-1; changed=true; }
+    public static void update() {
+        if(System.currentTimeMillis()<retryAt) return;
         try {
             if(!loaded) load();
             if(!Gameplay.showBattlePanel()) {
                 drag=queued="";
                 noticeUntil=0;
                 s.closeMenu();
-                if(view!=null) { dispose(); view=null; lastPlan=null; changed=true; }
+                if(texture!=null || pixels!=null || view!=null) { dispose(); view=null; lastPlan=null; changed=true; }
                 return;
             }
             bounds();
@@ -155,7 +166,7 @@ public final class BattlePanel {
         } catch(Throwable t) { fail(t); }
     }
     private static String bottleId(String id) {
-        if(!id.startsWith("slot") && !id.startsWith("hp")) return "";
+        if(!BattleView.bottleSelector(id)) return "";
         int i=Integer.parseInt(id.substring(id.startsWith("hp")?2:4))-1;
         if(i<0 || i>=s.bottles.size() || s.bottles.get(i)==null) return "";
         return s.bottles.get(i).id;
@@ -196,8 +207,8 @@ public final class BattlePanel {
             case "potion": case "growth": case "settings": case "close":
                 s.side=id.equals("close") || id.equals(s.side)?"":id;
                 s.sideScroll=0;
-                Panel.setCollapsed(false); break;
-            case "fold": Panel.setCollapsed(!Panel.collapsed()); s.side=""; save(); break;
+                s.collapsed=false; break;
+            case "fold": s.collapsed=!s.collapsed; s.side=""; save(); break;
             case "reset": geometry.reset(); save(); break;
             case "export": BugReport.export(); break;
             case "guide": s.guide=!s.guide; save(); break;
@@ -360,8 +371,8 @@ public final class BattlePanel {
         if(pixels!=null) pixels.dispose();
         texture=null; pixels=null;
     }
-    static boolean render(SpriteBatch sb) {
-        if(!Gameplay.showBattlePanel()) return true;
+    static void render(SpriteBatch sb) {
+        if(!Gameplay.showBattlePanel() || System.currentTimeMillis()<retryAt) return;
         try {
             bounds();
             long now=System.currentTimeMillis();
@@ -385,14 +396,45 @@ public final class BattlePanel {
                 sb.setColor(old);
                 if(begin) sb.end();
             }
-            return true;
-        } catch(Throwable t) { fail(t); return false; }
+            if(hovered()) drawCursorRing(sb);
+        } catch(Throwable t) { fail(t); }
     }
     private static void fail(Throwable t) {
-        failed=true;
-        // Do not leave an invisible automatic executor running behind the fallback controls.
+        retryAt=System.currentTimeMillis()+2000L;
+        clearCaches();
         try { Gameplay.stopExecution(); }
         catch(Throwable stopFailure) { Log.error("Battle panel shutdown",stopFailure); }
-        Log.error("Battle panel unavailable, using the upstream controls",t);
+        Log.error("Battle panel error, execution stopped. Retrying in 2 seconds",t);
+    }
+
+    private static void drawCursorRing(SpriteBatch sb) {
+        if (ImageMaster.WHITE_SQUARE_IMG == null) {
+            return;
+        }
+        boolean started = false;
+        Color old = new Color(sb.getColor());
+        try {
+            if (!sb.isDrawing()) {
+                sb.begin();
+                started = true;
+            }
+            float scale = Settings.scale;
+            float size = 3.0f * scale;
+            float gap = 9.0f * scale;
+            sb.setColor(1.0f, 0.95f, 0.35f, 0.95f);
+            for (int i = 0; i < 8; i++) {
+                double a = Math.PI * 2.0 * i / 8.0;
+                float px = InputHelper.mX + (float) Math.cos(a) * gap;
+                float py = InputHelper.mY + (float) Math.sin(a) * gap;
+                sb.draw(ImageMaster.WHITE_SQUARE_IMG, px - size * 0.5f, py - size * 0.5f, size, size);
+            }
+        } catch (Throwable ignored) {
+            // a missing ring must never break the frame
+        } finally {
+            sb.setColor(old);
+            if (started) {
+                sb.end();
+            }
+        }
     }
 }

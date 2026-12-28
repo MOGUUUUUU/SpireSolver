@@ -392,9 +392,15 @@ final class BattleView {
     private String menu;
     private int[] choices;
     private int selected, anchorX, anchorY, menuWidth;
+    static boolean bottleSelector(String id) {
+        int start=id.startsWith("hp")?2:id.startsWith("slot")?4:-1;
+        if(start<0 || id.length()<=start || id.length()>start+9 || id.charAt(start)=='0') return false;
+        for(int i=start;i<id.length();i++) if(id.charAt(i)<'0' || id.charAt(i)>'9') return false;
+        return true;
+    }
     static boolean selector(String id) {
         return id.equals("seconds") || id.equals("pace") || id.equals("opacity")
-                || id.startsWith("slot") || id.startsWith("hp");
+                || bottleSelector(id);
     }
     static String choiceLabel(String id,int value) {
         if(id.equals("seconds")) return value==0?"不限":value+" 秒";

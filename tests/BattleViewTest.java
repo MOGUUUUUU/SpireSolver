@@ -68,6 +68,9 @@ public class BattleViewTest {
         }
     }
     public static void main(String[] args) throws Exception {
+        for(String id:new String[]{"hpFirst","goldFirst","hp","slot","hp0","hp-1","slotX","hp9999999999"})
+            check(!selector(id),"Unexpected dropdown for "+id);
+        check(selector("hp1") && selector("slot12"),"Potion dropdowns");
         checkFit();
         // Resolve the game adapter and MTS entry points against the installed libraries.
         for(String name:new String[]{"sts1solver.SolverMod","sts1solver.Gameplay",

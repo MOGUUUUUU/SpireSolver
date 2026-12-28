@@ -2109,50 +2109,6 @@ public final class Probe {
             }
         });
 
-        Probe.step("S103 m16774-3: an idle frame reuses the route layout instead of re-measuring it",
-                new Runnable(){
-            @Override
-            public void run() {
-                Synthetic.Spec spec = new Synthetic.Spec();
-                spec.seed = 962L;
-                spec.maxHealth = 80;
-                spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
-                spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
-                Synthetic.build(spec, new Synthetic.SyntheticStep());
-                Gameplay.reset();
-                Gameplay.solveLive();
-                SpriteBatch sb = new SpriteBatch();
-                try {
-                    sts1solver.ui.Panel.resetLayoutStats();
-                    sts1solver.ui.Panel.render(sb, Gameplay.lines());
-                    long b1 = sts1solver.ui.Panel.layoutBuilds();
-                    long h1 = sts1solver.ui.Panel.layoutHits();
-                    sts1solver.ui.Panel.render(sb, Gameplay.lines());
-                    long b2 = sts1solver.ui.Panel.layoutBuilds();
-                    long h2 = sts1solver.ui.Panel.layoutHits();
-                    Log.info("  S103 idle: first[builds=" + b1 + " hits=" + h1 + "] second[builds="
-                            + b2 + " hits=" + h2 + "] " + sts1solver.ui.Panel.layoutStats());
-                    Probe.check(b2 == b1 && h2 == h1 + 1,
-                            "an unchanged frame reuses the layout (no re-measure)", b1 + "->" + b2
-                                    + " hits " + h1 + "->" + h2);
-                    java.util.List<String> changed = new java.util.ArrayList<String>(
-                            Gameplay.lines());
-                    changed.set(0, changed.get(0) + " x");
-                    sts1solver.ui.Panel.render(sb, changed);
-                    long b3 = sts1solver.ui.Panel.layoutBuilds();
-                    Log.info("  S103 changed: builds=" + b3);
-                    Probe.check(b3 == b2 + 1, "a changed line rebuilds the layout", b2 + "->" + b3);
-                    sts1solver.ui.Panel.clearCaches();
-                    sts1solver.ui.Panel.render(sb, Gameplay.lines());
-                    long b4 = sts1solver.ui.Panel.layoutBuilds();
-                    Log.info("  S103 cleared: builds=" + b4);
-                    Probe.check(b4 == b3 + 1,
-                            "clearing the caches only costs one rebuild", b3 + "->" + b4);
-                } catch (Throwable t) {
-                    Probe.check(false, "the layout cache never throws", String.valueOf(t));
-                }
-            }
-        });
 
         Probe.step("S64b the pace row is part of the panel text and the watchdog state",
                 new Runnable(){
@@ -2162,8 +2118,6 @@ public final class Probe {
                 String text = sts1solver.ui.AutoPace.describe();
                 Probe.check(label.startsWith("\u8282\u594f") && text.indexOf("ms") >= 0,
                         "the panel has a readable pace label", label + " | " + text);
-                Probe.check(sts1solver.ui.PanelLayout.indexOf("pace") >= 0,
-                        "the pace button sits in the panel", String.valueOf(sts1solver.ui.PanelLayout.indexOf("pace")));
             }
         });
 
@@ -2694,161 +2648,6 @@ public final class Probe {
             }
         });
 
-        Probe.core("S116 m19536: the strip drops detail as it shrinks instead of cramming it",
-                new Runnable(){
-            @Override
-            public void run() {
-                // (a) The thresholds: full down to 0.95, medium down to 0.72, compact below that.
-                Probe.check(sts1solver.ui.PanelDetail.level(1.0f) == sts1solver.ui.PanelDetail.FULL
-                                && sts1solver.ui.PanelDetail.level(0.95f) == sts1solver.ui.PanelDetail.FULL,
-                        "a normal-sized strip shows everything", "level(1)=full level(0.95)=full");
-                Probe.check(sts1solver.ui.PanelDetail.level(0.94f) == sts1solver.ui.PanelDetail.MEDIUM
-                                && sts1solver.ui.PanelDetail.level(0.72f) == sts1solver.ui.PanelDetail.MEDIUM,
-                        "a smaller strip drops the target HP tail but keeps the stats",
-                        "level(0.94)=medium level(0.72)=medium");
-                Probe.check(sts1solver.ui.PanelDetail.level(0.71f) == sts1solver.ui.PanelDetail.COMPACT
-                                && sts1solver.ui.PanelDetail.level(0.6f) == sts1solver.ui.PanelDetail.COMPACT,
-                        "the smallest strip keeps only the card and its target",
-                        "level(0.71)=compact level(0.6)=compact");
-                Probe.check(!sts1solver.ui.PanelDetail.showStats(sts1solver.ui.PanelDetail.COMPACT)
-                                && sts1solver.ui.PanelDetail.showStats(sts1solver.ui.PanelDetail.MEDIUM),
-                        "the turn stats column is dropped first", "");
-                Probe.check(!sts1solver.ui.PanelDetail.showTargetHp(sts1solver.ui.PanelDetail.MEDIUM)
-                                && sts1solver.ui.PanelDetail.showTargetHp(sts1solver.ui.PanelDetail.FULL),
-                        "the per-target HP tail is only shown at full detail", "");
-                // (b) m20027: the font never changes size with the panel. What changes is how many
-                // turn rows the window shows -- one on the smallest panel, five on the largest.
-                Probe.check(sts1solver.ui.PanelDetail.visibleRows(0.6f) == 1
-                                && sts1solver.ui.PanelDetail.visibleRows(0.71f) == 1,
-                        "the smallest panel shows one turn at a time",
-                        "rows(0.6)=" + sts1solver.ui.PanelDetail.visibleRows(0.6f)
-                                + " rows(0.71)=" + sts1solver.ui.PanelDetail.visibleRows(0.71f));
-                Probe.check(sts1solver.ui.PanelDetail.visibleRows(0.9f) == 2,
-                        "a slightly larger panel shows two turns",
-                        "rows(0.9)=" + sts1solver.ui.PanelDetail.visibleRows(0.9f));
-                Probe.check(sts1solver.ui.PanelDetail.visibleRows(1.0f) == 3
-                                && sts1solver.ui.PanelDetail.visibleRows(1.4f) == 4
-                                && sts1solver.ui.PanelDetail.visibleRows(2.0f) == 5,
-                        "a larger panel shows more turns, up to five",
-                        "rows(1)=" + sts1solver.ui.PanelDetail.visibleRows(1.0f)
-                                + " rows(1.4)=" + sts1solver.ui.PanelDetail.visibleRows(1.4f)
-                                + " rows(2)=" + sts1solver.ui.PanelDetail.visibleRows(2.0f));
-                Probe.check(sts1solver.ui.Panel.FIXED_TEXT_SCALE == 1.0f,
-                        "the glyph scale is fixed and no longer follows the panel",
-                        "textScale=" + sts1solver.ui.Panel.FIXED_TEXT_SCALE);
-                // (c) The shortening rules.
-                String full = "\u6253\u51fb \u2192 \u8671\u866b\uff08\u5de6\u8d771\uff09  \u654c 9/15";
-                String noHp = sts1solver.ui.PanelDetail.dropTargetHp(full);
-                Probe.check("\u6253\u51fb \u2192 \u8671\u866b\uff08\u5de6\u8d771\uff09".equals(noHp),
-                        "the target HP tail comes off cleanly", noHp);
-                String compact = sts1solver.ui.PanelDetail.compactPill(full);
-                Probe.check("\u6253\u51fb\u2192\u8671\u866b1".equals(compact),
-                        "the compact pill keeps the card and which monster it hits", compact);
-                Probe.check("\u7ed3\u675f\u56de\u5408 -2HP".equals(sts1solver.ui.PanelDetail.compactPill(
-                                "\u7ed3\u675f\u56de\u5408  \u9884\u8ba1 -2 HP")),
-                        "the end-turn pill keeps its damage in compact form",
-                        sts1solver.ui.PanelDetail.compactPill(
-                                "\u7ed3\u675f\u56de\u5408  \u9884\u8ba1 -2 HP"));
-                // (d) Whole rows: same pills, same order, same step indices, less text.
-                sts1solver.ui.RouteRow row = new sts1solver.ui.RouteRow("\u7b2c 1 \u56de\u5408",
-                        "HP 68 \u2192 68   \u80fd\u91cf 0");
-                row.add(full, 7);
-                row.add("\u7ed3\u675f\u56de\u5408  \u9884\u8ba1 -2 HP", 8);
-                java.util.List<sts1solver.ui.RouteRow> one = new java.util.ArrayList<sts1solver.ui.RouteRow>();
-                one.add(row);
-                java.util.List<sts1solver.ui.RouteRow> small =
-                        sts1solver.ui.PanelDetail.rows(one, sts1solver.ui.PanelDetail.COMPACT);
-                java.util.List<sts1solver.ui.RouteRow> mid =
-                        sts1solver.ui.PanelDetail.rows(one, sts1solver.ui.PanelDetail.MEDIUM);
-                Probe.check(small.size() == 1 && small.get(0).size() == 2
-                                && small.get(0).steps.get(0) == 7 && small.get(0).steps.get(1) == 8,
-                        "a compact row keeps every pill and its step index",
-                        "rows=" + small.size() + " pills=" + small.get(0).size());
-                Probe.check("".equals(small.get(0).stats),
-                        "the compact row has no stats column", "'" + small.get(0).stats + "'");
-                Probe.check(!mid.get(0).stats.isEmpty()
-                                && mid.get(0).pills.get(0).indexOf("\u654c ") < 0,
-                        "the medium row keeps the stats but drops the target HP tail",
-                        mid.get(0).pills.get(0) + " | " + mid.get(0).stats);
-                // (e) Header lines: bookkeeping never survives a narrow panel.
-                java.util.List<String> lines = new java.util.ArrayList<String>();
-                lines.add("STS1 Engine Solver");
-                lines.add("\u5df2\u6267\u884c 3 \u6b65: \u6253\u51fb | \u9632\u5fa1");
-                lines.add("\u836f\u6c34\u6389\u843d\u9884\u671f: 40%");
-                lines.add("\u53ef\u8d62\uff08\u9884\u7b97\u5185\u6700\u597d\uff1a\u6389\u8840 2\uff09");
-                java.util.List<String> headFull = sts1solver.ui.PanelDetail.headerLines(lines,
-                        sts1solver.ui.PanelDetail.FULL);
-                java.util.List<String> headSmall = sts1solver.ui.PanelDetail.headerLines(lines,
-                        sts1solver.ui.PanelDetail.COMPACT);
-                Probe.check(headFull.size() == 4, "full detail keeps every header line",
-                        "n=" + headFull.size());
-                Probe.check(headSmall.size() == 2 && headSmall.get(1).indexOf("\u53ef\u8d62") >= 0,
-                        "a compact strip keeps the title and the result, not the bookkeeping",
-                        "n=" + headSmall.size() + " " + headSmall);
-                // (f) The renderer really reads the level from the grip factor.
-                float old = sts1solver.ui.RouteSize.factor();
-                try {
-                    sts1solver.ui.RouteSize.preview(0.6f);
-                    int seen = sts1solver.ui.Panel.detailLevel();
-                    sts1solver.ui.RouteSize.preview(1.0f);
-                    int seenFull = sts1solver.ui.Panel.detailLevel();
-                    Probe.check(seen == sts1solver.ui.PanelDetail.COMPACT
-                                    && seenFull == sts1solver.ui.PanelDetail.FULL,
-                            "the strip's detail follows the size the player dragged it to",
-                            "small=" + sts1solver.ui.PanelDetail.name(seen)
-                                    + " full=" + sts1solver.ui.PanelDetail.name(seenFull));
-                } finally {
-                    sts1solver.ui.RouteSize.preview(old);
-                }
-            }
-        });
-
-        Probe.core("S119 m20027: the turn label column is measured, so the first pill clears it",
-                new Runnable(){
-            @Override
-            public void run() {
-                // The gate from the player's screenshot: the label column was a fixed 104px while
-                // "第 1 回合" measures wider in the game font, so the first pill was drawn on
-                // top of the label. The layout now reserves the measured width.
-                sts1solver.ui.RouteLayout.Measure m = new sts1solver.ui.RouteLayout.Measure() {
-                    @Override
-                    public float width(String text) {
-                        return text == null ? 0.0f : text.length() * 18.0f;
-                    }
-                };
-                sts1solver.ui.RouteRow wide = new sts1solver.ui.RouteRow("第 1 回合", "");
-                wide.add("防御", 0);
-                java.util.List<sts1solver.ui.RouteRow> rows =
-                        new java.util.ArrayList<sts1solver.ui.RouteRow>();
-                rows.add(wide);
-                java.util.List<sts1solver.ui.RouteLayout.Placed> placed =
-                        sts1solver.ui.RouteLayout.layout(rows, 600.0f, 1.0f, m);
-                sts1solver.ui.RouteLayout.Placed p = placed.get(0);
-                float pillX = p.pills.get(0)[0];
-                Probe.check(p.labelW > sts1solver.ui.RouteLayout.LABEL_W,
-                        "a label wider than the old fixed column widens the column",
-                        "labelW=" + p.labelW + " labelX=" + p.labelX);
-                Probe.check(pillX >= p.labelX + p.labelW,
-                        "the first pill starts after the whole label, never on top of it",
-                        "pillX=" + pillX + " labelRight=" + (p.labelX + p.labelW));
-                sts1solver.ui.RouteRow narrow = new sts1solver.ui.RouteRow("第 1 回合", "");
-                narrow.add("防御", 0);
-                java.util.List<sts1solver.ui.RouteRow> narrowRows =
-                        new java.util.ArrayList<sts1solver.ui.RouteRow>();
-                narrowRows.add(narrow);
-                sts1solver.ui.RouteLayout.Measure tiny = new sts1solver.ui.RouteLayout.Measure() {
-                    @Override
-                    public float width(String text) {
-                        return text == null ? 0.0f : text.length() * 6.0f;
-                    }
-                };
-                float narrowW = sts1solver.ui.RouteLayout.layout(narrowRows, 600.0f, 1.0f, tiny)
-                        .get(0).labelW;
-                Probe.check(Math.abs(narrowW - sts1solver.ui.RouteLayout.LABEL_W) < 0.001f,
-                        "a short label still keeps the standard column width",
-                        "labelW=" + narrowW);
-            }
-        });
 
         Probe.core("S117 m19708: a finished search has no candidates waiting", new Runnable(){
 
@@ -3319,73 +3118,6 @@ public final class Probe {
             }
         });
 
-        Probe.step("S64 the panel is self-sufficient: every operation has a button",
-                new Runnable(){
-            @Override
-            public void run() {
-                // B143 (user m10519): "stop" is gone (solve itself stops), "growth" is new.
-                // P9 (user m00005): 跳过 and 切换 were added; user m00711 added 重算 and 复制计划 --
-                // the grid is 2 x 7 now (fourteen buttons, so the last row is full).
-                String[] expected = {"solve", "step", "auto", "seconds",
-                        "nodes", "pace", "potion", "growth", "switch", "skip", "recompute", "copy",
-                        "collapse", "hide"};
-                boolean same = sts1solver.ui.PanelLayout.IDS.length == expected.length;
-                for (int i = 0; same && i < expected.length; i++) {
-                    same = expected[i].equals(sts1solver.ui.PanelLayout.IDS[i]);
-                }
-                Log.info("  S64 ids: " + java.util.Arrays.toString(sts1solver.ui.PanelLayout.IDS));
-                Probe.check(same, "every keyboard operation has a panel button",
-                        Integer.toString(sts1solver.ui.PanelLayout.IDS.length));
-                boolean labels = sts1solver.ui.PanelLayout.LABELS.length
-                        == sts1solver.ui.PanelLayout.IDS.length;
-                for (int i = 0; labels && i < sts1solver.ui.PanelLayout.LABELS.length; i++) {
-                    labels = sts1solver.ui.PanelLayout.LABELS[i] != null
-                            && sts1solver.ui.PanelLayout.LABELS[i].length() > 0;
-                }
-                Probe.check(labels, "every button has a label", "");
-                boolean hit = true;
-                for (int i = 0; i < sts1solver.ui.PanelLayout.IDS.length && hit; i++) {
-                    float[] rect = sts1solver.ui.PanelLayout.rect(i, 1920.0f, 1080.0f, 1.0f);
-                    hit = sts1solver.ui.PanelLayout.hitTest(rect[0] + 2.0f, rect[1] + 2.0f,
-                            1920.0f, 1080.0f, 1.0f, false) == i;
-                }
-                Probe.check(hit, "every button is clickable where it is drawn", "");
-                boolean acted = true;
-                try {
-                    int before = sts1solver.ui.Budget.seconds();
-                    sts1solver.ui.Panel.activate("seconds");
-                    acted = sts1solver.ui.Budget.seconds() != before;
-                    sts1solver.ui.Budget.write(before, sts1solver.ui.Budget.nodes());
-                    // B143: the growth switch must flip and come back, and its label must say so.
-                    String growthOn = sts1solver.search.GrowthBook.countingLabel();
-                    sts1solver.ui.Panel.activate("growth");
-                    String growthOff = sts1solver.search.GrowthBook.countingLabel();
-                    sts1solver.ui.Panel.activate("growth");
-                    String growthBack = sts1solver.search.GrowthBook.countingLabel();
-                    acted = acted && !growthOn.equals(growthOff) && growthOn.equals(growthBack);
-                    Log.info("  S64 growth: on=" + growthOn + " flipped=" + growthOff
-                            + " back=" + growthBack);
-                    sts1solver.ui.Panel.activate("collapse");
-                    sts1solver.ui.Panel.activate("collapse");
-                } catch (Throwable t) {
-                    acted = false;
-                    Log.warn("  S64 activate failed: " + t);
-                }
-                Probe.check(acted, "the buttons act without throwing", "");
-                boolean visibleBefore = sts1solver.ui.Hud.visible();
-                sts1solver.ui.Panel.activate("hide");
-                boolean hiddenAfter = !sts1solver.ui.Hud.visible();
-                float[] tab = sts1solver.ui.PanelLayout.hiddenTabRect(1920.0f, 1080.0f, 1.0f);
-                int tabHit = sts1solver.ui.PanelLayout.hitTestHidden(tab[0] + 2.0f, tab[1] + 2.0f,
-                        1920.0f, 1080.0f, 1.0f);
-                Probe.check(hiddenAfter && tabHit == sts1solver.ui.PanelLayout.indexOf("hide"),
-                        "a hidden panel keeps a tab that brings it back",
-                        "hidden=" + hiddenAfter + " tabHit=" + tabHit);
-                sts1solver.ui.Panel.activate("hide");
-                Probe.check(sts1solver.ui.Hud.visible() == visibleBefore,
-                        "the tab restores the panel", String.valueOf(sts1solver.ui.Hud.visible()));
-            }
-        });
 
         Probe.step("S67 P2-11b: one search scale on the panel and in the headline, and a heap guard",
                 new Runnable(){
@@ -5862,7 +5594,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                         "and says that no screen opened", failure);
             }
         });
-        Probe.core("S160 the potion switch in the panel flips the policy, saves it, and the search obeys (P6-12)",
+        Probe.core("S160 the potion switch flips the policy, saves it, and the search obeys (P6-12)",
                 new Runnable(){
             @Override
             public void run() {
@@ -5879,7 +5611,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     sts1solver.search.Limits.forcePotionsForTest(null);
                     sts1solver.search.Limits.resetCache();
                     boolean before = sts1solver.search.Limits.potionsOffered();
-                    sts1solver.ui.Panel.activate("potion");
+                    sts1solver.search.Limits.togglePotions();
                     sts1solver.search.Limits.resetCache();
                     boolean after = sts1solver.search.Limits.potionsOffered();
                     String saved = java.nio.file.Files.readAllLines(f.toPath(),
@@ -5895,7 +5627,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     Probe.check(label.startsWith("\u836f\u6c34:"),
                             "the panel label carries the live state", label);
                     // Second press flips it back: the switch is a cycle, not a one-way door.
-                    sts1solver.ui.Panel.activate("potion");
+                    sts1solver.search.Limits.togglePotions();
                     sts1solver.search.Limits.resetCache();
                     Probe.check(sts1solver.search.Limits.potionsOffered() == before,
                             "a second press restores the original policy",
@@ -12662,25 +12394,10 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
             }
         });
 
-        Probe.core("S39 panel header spacing + a card in limbo is not settled",
+        Probe.core("S39 a card in limbo is not settled",
                 new Runnable(){
             @Override
             public void run() {
-                float scale = 1.0f;
-                float sw = 1920.0f;
-                float sh = 1080.0f;
-                float[] first = sts1solver.ui.PanelLayout.rect(0, sw, sh, scale);
-                float header = sts1solver.ui.PanelLayout.headerHeight(scale);
-                float top = sts1solver.ui.PanelLayout.y0(sh, scale);
-                Log.info("  S39 header=" + header + " firstButtonTop=" + (first[1] + first[3])
-                        + " panelTop=" + top);
-                Probe.check(first[1] + first[3] <= top - header + 0.5f,
-                        "the button grid starts below the title/status header",
-                        "buttonTop=" + (first[1] + first[3]) + " headerBottom=" + (top - header));
-                Probe.check(sts1solver.ui.PanelLayout.panelHeight(scale)
-                        >= header + 4 * (sts1solver.ui.PanelLayout.buttonHeight(scale)
-                                + sts1solver.ui.PanelLayout.gap(scale)),
-                        "the panel background covers the grid", "");
                 Synthetic.Spec spec = new Synthetic.Spec();
                 spec.seed = 971L;
                 spec.maxHealth = 80;
@@ -12700,108 +12417,6 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
             }
         });
 
-        Probe.step("S38 panel render + hover: the drawn panel is the clickable panel",
-                new Runnable(){
-            @Override
-            public void run() {
-                Synthetic.Spec spec = new Synthetic.Spec();
-                spec.seed = 961L;
-                spec.maxHealth = 80;
-                spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Bash"};
-                spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
-                Synthetic.build(spec, new Synthetic.SyntheticStep());
-                Gameplay.reset();
-                Gameplay.solveLive();
-                SpriteBatch sb = new SpriteBatch();
-                try {
-                    sts1solver.ui.Panel.render(sb, Gameplay.lines());
-                    Probe.check(true, "the interactive panel draws without throwing", "");
-                } catch (Throwable t) {
-                    Probe.check(false, "the interactive panel draws without throwing",
-                            String.valueOf(t));
-                }
-                int ox = com.megacrit.cardcrawl.helpers.input.InputHelper.mX;
-                int oy = com.megacrit.cardcrawl.helpers.input.InputHelper.mY;
-                boolean oc = com.megacrit.cardcrawl.helpers.input.InputHelper.justClickedLeft;
-                try {
-                    float[] r = sts1solver.ui.PanelLayout.rect(0,
-                            com.megacrit.cardcrawl.core.Settings.WIDTH,
-                            com.megacrit.cardcrawl.core.Settings.HEIGHT,
-                            com.megacrit.cardcrawl.core.Settings.scale);
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.mX = (int) (r[0] + r[2] * 0.5f);
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.mY = (int) (r[1] + r[3] * 0.5f);
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.justClickedLeft = false;
-                    if (sts1solver.ui.Panel.collapsed()) {
-                        sts1solver.ui.Panel.activate("collapse");
-                    }
-                    sts1solver.ui.Panel.update();
-                    Log.info("  S38 hover at button 0 -> " + sts1solver.ui.Panel.hover());
-                    Probe.check(sts1solver.ui.Panel.hover() == 0,
-                            "hovering a button reports that button",
-                            String.valueOf(sts1solver.ui.Panel.hover()));
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.mX = 1;
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.mY = 1;
-                    sts1solver.ui.Panel.update();
-                    Probe.check(sts1solver.ui.Panel.hover() == -1,
-                            "hovering away clears the highlight", "");
-                } finally {
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.mX = ox;
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.mY = oy;
-                    com.megacrit.cardcrawl.helpers.input.InputHelper.justClickedLeft = oc;
-                }
-            }
-        });
-
-        Probe.step("S37 panel layout: buttons are disjoint, hit-tested, and collapsible",
-                new Runnable(){
-            @Override
-            public void run() {
-                float scale = 1.0f;
-                float sw = 1920.0f;
-                float sh = 1080.0f;
-                int n = sts1solver.ui.PanelLayout.IDS.length;
-                boolean disjoint = true;
-                for (int i = 0; i < n && disjoint; i++) {
-                    float[] a = sts1solver.ui.PanelLayout.rect(i, sw, sh, scale);
-                    for (int j = i + 1; j < n && disjoint; j++) {
-                        float[] b = sts1solver.ui.PanelLayout.rect(j, sw, sh, scale);
-                        boolean overlap = a[0] < b[0] + b[2] && b[0] < a[0] + a[2]
-                                && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
-                        if (overlap) {
-                            disjoint = false;
-                        }
-                    }
-                }
-                Probe.check(disjoint, "no two buttons overlap", "");
-                boolean hits = true;
-                for (int i = 0; i < n && hits; i++) {
-                    float[] r = sts1solver.ui.PanelLayout.rect(i, sw, sh, scale);
-                    int got = sts1solver.ui.PanelLayout.hitTest(
-                            r[0] + r[2] * 0.5f, r[1] + r[3] * 0.5f, sw, sh, scale, false);
-                    if (got != i) {
-                        hits = false;
-                        Log.info("  S37 button " + i + " hit-tested as " + got);
-                    }
-                }
-                Probe.check(hits, "each button hit-tests to itself", "");
-                Probe.check(sts1solver.ui.PanelLayout.hitTest(5.0f, 5.0f, sw, sh, scale, false) == -1,
-                        "a click outside the panel hits nothing", "");
-                float[] collapseRect = sts1solver.ui.PanelLayout.rect(
-                        sts1solver.ui.PanelLayout.indexOf("solve"), sw, sh, scale);
-                Probe.check(sts1solver.ui.PanelLayout.hitTest(
-                        collapseRect[0] + 1.0f, collapseRect[1] + 1.0f, sw, sh, scale, true) == -1,
-                        "a collapsed panel hides the grid", "");
-                Probe.check(sts1solver.ui.PanelLayout.insidePanel(
-                        collapseRect[0] + 1.0f, collapseRect[1] + 1.0f, sw, sh, scale, false),
-                        "the panel background covers its buttons", "");
-                boolean before = sts1solver.ui.Panel.collapsed();
-                sts1solver.ui.Panel.activate("collapse");
-                boolean after = sts1solver.ui.Panel.collapsed();
-                sts1solver.ui.Panel.activate("collapse");
-                Probe.check(before != after && sts1solver.ui.Panel.collapsed() == before,
-                        "the collapse button toggles the panel", "");
-            }
-        });
 
         Probe.step("S36 worker bench request: the written live request round-trips its fingerprint",
                 new Runnable(){
@@ -13940,60 +13555,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                         + " muted=" + sts1solver.mirror.PlayerPrefs.mutedCount());
             }
         });
-        Probe.step("S71 the plan box fits its longest line, wraps the rest, and never paints outside the strip", new Runnable(){
-
-            @Override
-            public void run() {
-                sts1solver.ui.RouteLayout.Measure measure = new sts1solver.ui.RouteLayout.Measure() {
-                    @Override
-                    public float width(String text) {
-                        return text.length() * 10.0f;
-                    }
-                };
-                // The box grows to the longest header line instead of letting it run off screen.
-                float grown = sts1solver.ui.TextWrap.boxWidth(720.0f, 1100.0f, 20.0f, 1400.0f);
-                Probe.check(grown == 1140.0f, "the box grows to fit the longest line",
-                        "width=" + grown);
-                float clamped = sts1solver.ui.TextWrap.boxWidth(720.0f, 5000.0f, 20.0f, 1400.0f);
-                Probe.check(clamped == 1400.0f, "the box never grows past the screen",
-                        "width=" + clamped);
-                float minimal = sts1solver.ui.TextWrap.boxWidth(720.0f, 100.0f, 20.0f, 1400.0f);
-                Probe.check(minimal == 720.0f, "a short header keeps the normal width",
-                        "width=" + minimal);
-                // A line that still does not fit is wrapped, and no character is lost.
-                java.util.List<String> one = new java.util.ArrayList<String>();
-                one.add("0123456789abcdefghijklmnopqrst");
-                one.add("");
-                java.util.List<String> wrapped = sts1solver.ui.TextWrap.wrap(one, 100.0f, measure);
-                StringBuilder joined = new StringBuilder();
-                float widest = 0.0f;
-                for (int i = 0; i < wrapped.size(); i++) {
-                    joined.append(wrapped.get(i));
-                    widest = Math.max(widest, measure.width(wrapped.get(i)));
-                }
-                Probe.check(widest <= 100.0f && joined.toString().equals(
-                        "0123456789abcdefghijklmnopqrst"),
-                        "a long line is wrapped without losing characters",
-                        "lines=" + wrapped.size() + " widest=" + widest);
-                Probe.check(wrapped.size() >= 3, "the wrapped line really breaks into pieces",
-                        "lines=" + wrapped.size());
-                // Clipping: a card scrolled half out of the strip is cut at the edge, not painted above it.
-                float[] half = sts1solver.ui.RouteLayout.clipBand(100.0f, 50.0f, 120.0f, 300.0f);
-                float[] above = sts1solver.ui.RouteLayout.clipBand(100.0f, 10.0f, 120.0f, 300.0f);
-                float[] tall = sts1solver.ui.RouteLayout.clipBand(-100.0f, 900.0f, 0.0f, 300.0f);
-                Probe.check(half != null && half[0] == 120.0f && half[1] == 30.0f,
-                        "a card crossing the bottom edge is cut at the edge",
-                        half == null ? "null" : (half[0] + "/" + half[1]));
-                Probe.check(above == null, "a card fully below the strip is not drawn",
-                        above == null ? "null" : (above[0] + "/" + above[1]));
-                Probe.check(tall != null && tall[0] == 0.0f && tall[1] == 300.0f,
-                        "a card taller than the strip is limited to the strip",
-                        tall == null ? "null" : (tall[0] + "/" + tall[1]));
-                Log.info("  S71 fit: grown=" + grown + " clamped=" + clamped + " minimal=" + minimal
-                        + " wrapped=" + wrapped.size());
-            }
-        });
-        Probe.step("S72 the panel is minimal, closes each turn where it is played, and resizes by drag", new Runnable(){
+        Probe.step("S72 the panel is minimal, closes each turn where it is played,", new Runnable(){
 
             @Override
             public void run() {
@@ -14072,169 +13634,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                         "rowsStartingWithEndTurn=" + rowsStartingWithEndTurn);
                 Probe.check(endTurnRows > 0, "closing a turn keeps its own pill in that turn",
                         "endTurnRows=" + endTurnRows);
-                // B33: the strip is resizable, and a grip under the button panel would be a dead
-                // control, so it must sit left of the buttons.
-                float before = sts1solver.ui.RouteSize.factor();
-                sts1solver.ui.RouteSize.preview(99.0f);
-                float high = sts1solver.ui.RouteSize.factor();
-                sts1solver.ui.RouteSize.preview(0.01f);
-                float low = sts1solver.ui.RouteSize.factor();
-                sts1solver.ui.RouteSize.preview(before);
-                Probe.check(high == sts1solver.ui.RouteSize.MAX
-                                && low == sts1solver.ui.RouteSize.MIN,
-                        "the strip size factor is clamped to a usable range",
-                        "high=" + high + " low=" + low);
-                SpriteBatch batch = new SpriteBatch();
-                try {
-                    sts1solver.ui.Panel.render(batch, lines);
-                    float[] grip = sts1solver.ui.Panel.gripRect();
-                    float panelLeft = sts1solver.ui.PanelLayout.x0(com.megacrit.cardcrawl.core.Settings.WIDTH, com.megacrit.cardcrawl.core.Settings.scale);
-                    Log.info("  S72 grip: " + (grip == null ? "null"
-                            : (grip[0] + "," + grip[1] + " " + grip[2] + "x" + grip[3]))
-                            + " panelLeft=" + panelLeft);
-                    Probe.check(grip != null && grip[2] > 0.0f,
-                            "the strip draws a resize grip", "grip=" + (grip == null ? "null" : "ok"));
-                    Probe.check(grip != null && grip[0] + grip[2] <= panelLeft + 0.01f,
-                            "the resize grip is not under the button panel",
-                            "gripRight=" + (grip == null ? "null" : String.valueOf(grip[0] + grip[2]))
-                                    + " panelLeft=" + panelLeft);
-                    Probe.check(!sts1solver.ui.Panel.draggingGrip(),
-                            "the grip is not dragged before the player touches it", "");
-                } catch (Throwable t) {
-                    Probe.check(false, "the strip draws a resize grip", String.valueOf(t));
-                } finally {
-                    batch.dispose();
-                }
-                sts1solver.ui.RouteSize.preview(before);
                 Log.info("  S72 panel: lines=" + lines.size() + " closedTurns=" + closedTurns);
-            }
-        });
-        Probe.step("S61 the route strip wraps pills inside the panel and scrolls the whole plan", new Runnable(){
-
-            @Override
-            public void run() {
-                java.util.List<sts1solver.ui.RouteRow> rows =
-                        new java.util.ArrayList<sts1solver.ui.RouteRow>();
-                sts1solver.ui.RouteRow first = new sts1solver.ui.RouteRow("turn 1");
-                for (int i = 0; i < 6; i++) {
-                    first.add("strike " + i, i);
-                }
-                rows.add(first);
-                sts1solver.ui.RouteRow second = new sts1solver.ui.RouteRow("turn 2");
-                for (int i = 6; i < 9; i++) {
-                    second.add("defend " + i, i);
-                }
-                rows.add(second);
-                sts1solver.ui.RouteLayout.Measure measure = new sts1solver.ui.RouteLayout.Measure() {
-                    @Override
-                    public float width(String text) {
-                        return text.length() * 10.0f;
-                    }
-                };
-                java.util.List<sts1solver.ui.RouteLayout.Placed> placed =
-                        sts1solver.ui.RouteLayout.layout(rows, 300.0f, 1.0f, measure);
-                Probe.check(placed.size() == 2, "one laid-out row per turn", "rows=" + placed.size());
-                int pills = 0;
-                float maxRight = 0.0f;
-                for (int i = 0; i < placed.size(); i++) {
-                    for (int j = 0; j < placed.get(i).pills.size(); j++) {
-                        float[] pill = placed.get(i).pills.get(j);
-                        maxRight = Math.max(maxRight, pill[0] + pill[2]);
-                        pills++;
-                    }
-                }
-                float total = sts1solver.ui.RouteLayout.totalHeight(placed);
-                Log.info("  S61 strip: rows=" + placed.size() + " pills=" + pills
-                        + " maxRight=" + maxRight + " total=" + total);
-                Probe.check(pills == 9, "every action is a pill", "pills=" + pills);
-                Probe.check(maxRight <= 300.0f + 0.01f, "pills wrap instead of leaving the panel",
-                        "maxRight=" + maxRight);
-                // B31: STS2 draws a turn as one card with the label in its own left column, the
-                // numbers right-aligned and the pills in between. The old strip drew the label ABOVE
-                // the pills and the player reported that the pills covered it.
-                float minPillX = 9999.0f;
-                float labelRight = 0.0f;
-                for (int i = 0; i < placed.size(); i++) {
-                    labelRight = Math.max(labelRight, placed.get(i).labelX + placed.get(i).labelW);
-                    for (int j = 0; j < placed.get(i).pills.size(); j++) {
-                        minPillX = Math.min(minPillX, placed.get(i).pills.get(j)[0]);
-                    }
-                }
-                Log.info("  S61 cards: minPillX=" + minPillX + " labelRight=" + labelRight
-                        + " baseline=" + placed.get(0).textBaseline + " cardH=" + placed.get(0).height
-                        + " statsW=" + placed.get(0).statsW);
-                Probe.check(minPillX >= labelRight, "no pill is drawn over the turn label column",
-                        "minPillX=" + minPillX + " labelRight=" + labelRight);
-                float firstLineTop = sts1solver.ui.RouteLayout.CARD_PAD_Y;
-                float firstLineBottom = firstLineTop + sts1solver.ui.RouteLayout.PILL_H;
-                Probe.check(placed.get(0).textBaseline > firstLineTop
-                                && placed.get(0).textBaseline <= firstLineBottom,
-                        "the turn label sits on the first pill line, not above it",
-                        "baseline=" + placed.get(0).textBaseline + " band=" + firstLineTop
-                                + ".." + firstLineBottom);
-                Probe.check(placed.get(0).statsW == 0.0f,
-                        "a row without stats reserves no room for them", "statsW=0");
-                Probe.check(sts1solver.ui.RouteLayout.LABEL_W >= 80.0f,
-                        "the label column is wide enough for a real turn label",
-                        "labelW=" + sts1solver.ui.RouteLayout.LABEL_W);
-                float pillsApart = placed.get(0).pills.get(3)[1] - placed.get(0).pills.get(2)[1];
-                float gapBetween = placed.get(1).y - (placed.get(0).y + placed.get(0).height);
-                float padY = 2.0f * sts1solver.ui.RouteLayout.CARD_PAD_Y;
-                Log.info("  S61 spacing: pillLine=" + pillsApart + " cardGap=" + gapBetween);
-                Probe.check(Math.abs(pillsApart - (sts1solver.ui.RouteLayout.PILL_H
-                                + sts1solver.ui.RouteLayout.GAP_Y)) < 0.01f,
-                        "wrapped pill lines use the pill gap", "pillLine=" + pillsApart);
-                Probe.check(Math.abs(gapBetween - sts1solver.ui.RouteLayout.TURN_GAP) < 0.01f,
-                        "turn cards are separated by the turn gap", "gap=" + gapBetween);
-                Probe.check(Math.abs(total - (placed.get(1).y + placed.get(1).height)) < 0.01f,
-                        "no trailing gap after the last turn", "total=" + total);
-                Probe.check(placed.get(0).height >= padY + sts1solver.ui.RouteLayout.PILL_H
-                                && placed.get(0).height > padY + sts1solver.ui.RouteLayout.PILL_H,
-                        "a wrapped turn card is taller than one pill line",
-                        "cardH=" + placed.get(0).height);
-                Probe.check(sts1solver.ui.RouteLayout.GAP_Y >= 16.0f
-                                && sts1solver.ui.RouteLayout.GAP_X >= 10.0f,
-                        "turn cards and pills are separated enough to read",
-                        "gapY=" + sts1solver.ui.RouteLayout.GAP_Y
-                                + " gapX=" + sts1solver.ui.RouteLayout.GAP_X);
-                // B31: a real card, with the strings the panel really shows (label + right-aligned
-                // numbers), on the real strip width. Nothing may land in the label column and no
-                // first-line pill may reach into the numbers column.
-                java.util.List<sts1solver.ui.RouteRow> real =
-                        new java.util.ArrayList<sts1solver.ui.RouteRow>();
-                sts1solver.ui.RouteRow card = new sts1solver.ui.RouteRow("第 1 回合",
-                        "HP 80 → 65   能量 3   格挡 5");
-                for (int i = 0; i < 6; i++) {
-                    card.add("打击 → 虱虫", i);
-                }
-                real.add(card);
-                java.util.List<sts1solver.ui.RouteLayout.Placed> realPlaced =
-                        sts1solver.ui.RouteLayout.layout(real, 702.0f, 1.0f, measure);
-                sts1solver.ui.RouteLayout.Placed rc = realPlaced.get(0);
-                float statsLeft = rc.statsRight - rc.statsW;
-                float statsInvasion = 0.0f;
-                float firstLineY = rc.pills.get(0)[1];
-                for (int j = 0; j < rc.pills.size(); j++) {
-                    float[] pill = rc.pills.get(j);
-                    if (Math.abs(pill[1] - firstLineY) < 0.01f) {
-                        statsInvasion = Math.max(statsInvasion, pill[0] + pill[2] - statsLeft);
-                    }
-                }
-                Log.info("  S61 real card: labelRight=" + (rc.labelX + rc.labelW)
-                        + " firstPillX=" + rc.pills.get(0)[0] + " statsLeft=" + statsLeft
-                        + " statsRight=" + rc.statsRight + " invasion=" + statsInvasion
-                        + " cardH=" + rc.height);
-                Probe.check(rc.pills.get(0)[0] >= rc.labelX + rc.labelW,
-                        "a real card keeps the turn label out of the pills",
-                        "pillX=" + rc.pills.get(0)[0]);
-                Probe.check(rc.statsW > 0.0f
-                                && Math.abs(rc.statsRight - (702.0f
-                                        - sts1solver.ui.RouteLayout.CARD_PAD_X)) < 0.01f,
-                        "the numbers are right-aligned inside the card",
-                        "statsRight=" + rc.statsRight);
-                Probe.check(statsInvasion <= 0.01f,
-                        "no pill on the first line reaches into the numbers",
-                        "invasion=" + statsInvasion);
             }
         });
         Probe.step("S18 the deep search advances in slices and stays stop-able", new Runnable(){
@@ -14538,30 +13938,9 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                 // The whole plan is kept: no folding and no 16-row cap (that was the report).
                 Probe.check(pills <= Gameplay.route().size() * 64, "the strip is not truncated at 16 rows",
                         "pills=" + pills);
-                SpriteBatch batch = new SpriteBatch();
-                try {
-                    sts1solver.ui.Panel.render(batch, Gameplay.lines());
-                    Probe.check(sts1solver.ui.Panel.pillCount() > 0,
-                            "the drawn strip exposes clickable pills",
-                            "pills=" + sts1solver.ui.Panel.pillCount());
-                    Probe.check(sts1solver.ui.Panel.pillStep(0) >= 0,
-                            "a drawn pill maps to a plan step",
-                            "step=" + sts1solver.ui.Panel.pillStep(0));
-                } catch (Throwable t) {
-                    Probe.check(false, "the drawn strip exposes clickable pills", String.valueOf(t));
-                } finally {
-                    batch.dispose();
-                }
-                sts1solver.ui.Panel.scrollRows(3);
-                Probe.check(!sts1solver.ui.Panel.following(),
-                        "a manual scroll stops following the current step", "");
-                sts1solver.ui.Panel.scrollToCurrent();
-                Probe.check(sts1solver.ui.Panel.following(),
-                        "the strip can be told to follow the current step again", "");
                 Probe.check(!Gameplay.requestStep(-1), "clicking a row before the current step is refused", "");
                 Probe.check(!Gameplay.requestStep(9999), "clicking past the plan is refused", "");
                 Probe.check(Gameplay.requestStep(lastStep) && Gameplay.stepTarget() == lastStep + 1, "clicking a pill queues execution through it", "target=" + Gameplay.stepTarget());
-                Probe.check(!Hud.handleClick(), "a click with no left-button event is ignored", "");
             }
         });
         Probe.step("S10 ascension tiers really change the fight", new Runnable(){
@@ -14928,10 +14307,6 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                 SpriteBatch spriteBatch = new SpriteBatch();
                 try {
                     String string;
-                    List<String> list = Gameplay.lines();
-                    Hud.drawNow(spriteBatch, list);
-                    Probe.check(true, "HUD draws the plan without throwing", "");
-                    sts1solver.ui.Panel.render(spriteBatch, list);
                     boolean bl = false;
                     boolean bl2 = false;
                     java.util.List<sts1solver.ui.RouteRow> route = Gameplay.route();
@@ -14948,8 +14323,6 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     }
                     Probe.check(bl, "panel groups actions by turn", route.isEmpty() ? "" : route.get(0).head);
                     Probe.check(bl2, "panel pills name card and target", "rows=" + route.size());
-                    Probe.check(sts1solver.ui.Panel.pillCount() > 0, "the drawn strip exposes clickable pills",
-                            "pills=" + sts1solver.ui.Panel.pillCount());
                     Hud.drawMarkersNow(spriteBatch);
                     String string2 = Hud.markerSnapshot();
                     Log.info("  panel markers (first step): " + string2);

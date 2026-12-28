@@ -17,11 +17,8 @@ import java.io.File;
  * <p>Two modes share one binary:
  *
  * <ul>
- *   <li><b>Interactive</b>: the solver panel in the top-right corner, driven entirely by the mouse --
- *       计算 / 执行一步 / 自动出牌 / 秒数 / 节点 / 节奏 / 药水 / 局外收益 / 收起 / 隐藏
- *       (see {@link sts1solver.ui.PanelLayout}). That panel is the only way to operate the mod: the
- *       F5–F12 key branches were deleted on 2026-11-13 (m03455), so no key press can start a search,
- *       change the budget or run the probe suite. Arrow keys still scroll the route strip.</li>
+ *   <li><b>Interactive</b>: the battle panel owns all actions. Keyboard shortcuts only scroll
+ *       the route or return to the current step.</li>
  *   <li><b>Harness</b>: if {@code autotest.request} exists in the mod's own directory at startup,
  *       the self-check runs automatically at the main menu and the process exits when it finishes.
  *       That is what makes "build → launch → read result" a command instead of a manual session,
@@ -163,7 +160,7 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
         long hookStartNs = System.nanoTime();
         // The panel polls hover + clicks every frame: a button that reacts only on a slow cadence
         // feels broken, and the hover highlight has to follow the mouse.
-        sts1solver.ui.Panel.update();
+        sts1solver.ui.BattlePanel.update();
         long panelMicros = (System.nanoTime() - hookStartNs) / 1000L;
         long tickStartNs = System.nanoTime();
         sts1solver.Gameplay.tick();
@@ -410,21 +407,21 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
     private void checkPanelKeys() {
         // Route strip scrolling: the panel holds the whole plan, so the later turns must be reachable
         // both with the wheel (handled in Panel.update) and with the keyboard for a laptop touchpad.
-        if (sts1solver.ui.Hud.visible() && !sts1solver.ui.Panel.collapsed()) {
+        if (!sts1solver.ui.BattlePanel.collapsed()) {
             if (Gdx.input.isKeyJustPressed(Input.Keys.UP)) {
-                sts1solver.ui.Panel.scrollRows(-1);
+                sts1solver.ui.BattlePanel.scroll(-1);
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.DOWN)) {
-                sts1solver.ui.Panel.scrollRows(1);
+                sts1solver.ui.BattlePanel.scroll(1);
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.PAGE_UP)) {
-                sts1solver.ui.Panel.scrollRows(-5);
+                sts1solver.ui.BattlePanel.scroll(-5);
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.PAGE_DOWN)) {
-                sts1solver.ui.Panel.scrollRows(5);
+                sts1solver.ui.BattlePanel.scroll(5);
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.HOME)) {
-                sts1solver.ui.Panel.scrollToCurrent();
+                sts1solver.ui.BattlePanel.follow();
             }
         }
         // F5–F12 were removed on 2026-11-13 (m03455): every one of them is a panel button now, and

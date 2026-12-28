@@ -106,13 +106,6 @@ public final class Gameplay {
     public static void executeTurn() { playVerified(true); }
     public static void executeBattle() { playVerified(false); }
 
-    /** Even the fallback panel's step buttons use the checked execution loop. */
-    public static boolean executeThrough(int index) {
-        if (index < step || !hasPlan() || index >= plan.plan.size() || !playVerified(false)) return false;
-        automation.limitThrough(index);
-        return true;
-    }
-
     private static boolean playVerified(boolean oneTurn) {
         if (!canExecute()) return false;
         startAutoplay();
@@ -1730,7 +1723,6 @@ public final class Gameplay {
         pending = null;
         lethalConfirmed = false;
         lastRisk = null;
-        Hud.demoOff();
         // P9: a fresh search has no per-tier answers yet; stale ones from another fight must not show.
         Gameplay.clearTierViews();
         World.forceRestore();
@@ -2881,7 +2873,7 @@ public final class Gameplay {
                     step = 0;
                     stepTarget = -1;
                     status = "idle";
-                    sts1solver.ui.Panel.clearCaches();
+                    sts1solver.ui.BattlePanel.clearCaches();
                     Hud.set(Gameplay.lines());
                     Log.info("room changed: the finished route is cleared");
                 }
@@ -3189,6 +3181,28 @@ public final class Gameplay {
         return Gameplay.inRoomCombat() && !Driver.combatOver();
     }
 
+    // Called before the dungeon is replaced, including Quick Restart Modified room/run resets.
+    // An ordinary stop finishes the search on a later frame, which could publish a stale route.
+    public static void beforeDungeonReset() {
+        if (World.anyInstalled()) return;
+        if (quick != null || deep != null) sts1solver.ui.FrameStats.finishSearch();
+        quick = deep = null;
+        quickView = deepView = null;
+        quickRenderBefore = deepRenderBefore = null;
+        quickStatics = null;
+        quickRestartRequested = quickIsReplan = false;
+        releaseParked("dungeon reset");
+        clearTierViews();
+        stepTarget = -1;
+        history.clear();
+        inCombat = false;
+        overFrames = 0;
+        nextActionAtMs = 0L;
+        BossSplit.reset();
+        reset();
+        Hud.markStep(-1, -1, false);
+    }
+
     public static void reset() {
         refinable=null;
         refinementKey=null;
@@ -3225,7 +3239,7 @@ public final class Gameplay {
         idleFrames = 0;
         idleSinceMs = 0L;
         // P2-27: the text caches belong to a plan that no longer exists.
-        sts1solver.ui.Panel.clearCaches();
+        sts1solver.ui.BattlePanel.clearCaches();
         Hud.set(Gameplay.lines());
     }
 
@@ -3286,7 +3300,7 @@ public final class Gameplay {
         step = 0;
         stepTarget = -1;
         pending = null;
-        sts1solver.ui.Panel.clearCaches();
+        sts1solver.ui.BattlePanel.clearCaches();
         autopilot = false;
         autoplayArmed = false;
         solveQueued = false;
@@ -3561,7 +3575,7 @@ public final class Gameplay {
                 // route is now kept after the fight, so the result has to be said here.
                 + (!Gameplay.hasPlan() && !status.isEmpty() ? " · " + status : ""));
         // The actions are no longer text rows: they live in the turn rows of the pill strip (see
-        // route() and Panel.drawRoute), which can hold the whole plan and scroll instead of folding.
+        // route() and BattlePanel), which can hold the whole plan and scroll instead of folding.
         rowSteps.clear();
         buildRoute();
         // B165 (user m17993): the legend for the '*' marks, only when this plan actually has one.
@@ -3853,7 +3867,6 @@ public final class Gameplay {
         pending = null;
         lethalConfirmed = false;
         lastRisk = null;
-        Hud.demoOff();
         World.forceRestore();
         origin = ContentOrigin.inspect();
         Log.info("content: " + origin.describe());
@@ -5731,7 +5744,6 @@ public final class Gameplay {
     }
 
     public static void toggleAutopilot() {
-        Hud.demoOff();
         if (!autopilot && !Gameplay.hasPlan()) {
             // Turning autopilot on without a plan is a request to solve and go, not an error.
             if (!Gameplay.inFight()) {

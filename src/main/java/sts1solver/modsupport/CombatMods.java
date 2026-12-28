@@ -5,6 +5,10 @@ import com.evacipated.cardcrawl.modthespire.ModInfo;
 import sts1solver.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -16,16 +20,39 @@ public final class CombatMods {
     // inspection, never the enabled list or the result of a live hook check.
     private static final Map<String,String> inspections=new HashMap<>();
 
+    // Workshop 3634195810. Its menu, save and reload patches go beyond the generic UI rules.
+    // Accept only the reviewed binary, never trust a self-reported id or version alone.
+    private static final String RESTART_SHA256 =
+            "c94609b7b50a68f73b2181e22942c98975aa91dd60da9ede27839c2416107b31";
+
+    static boolean reviewedRestart(File file) throws IOException, NoSuchAlgorithmException {
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        try(FileInputStream in=new FileInputStream(file)) {
+            byte[] buf=new byte[8192];
+            for(int n;(n=in.read(buf))!=-1;) digest.update(buf,0,n);
+        }
+        byte[] hash=digest.digest();
+        for(int i=0;i<hash.length;i++) {
+            if((hash[i]&255)!=Integer.parseInt(RESTART_SHA256.substring(i*2,i*2+2),16)) return false;
+        }
+        return true;
+    }
+
     private static synchronized String inspect(ModInfo mod) {
         if(mod.jarURL==null || !"file".equals(mod.jarURL.getProtocol())) {
             Log.warnEvery("mod-jar-"+mod.ID,60000,"combat rules: "+mod.ID+" blocked: missing local jar");
             return "missing local jar";
         }
-        String key=mod.jarURL.toExternalForm();
+        String key=mod.ID+"|"+mod.jarURL.toExternalForm();
         String reason=inspections.get(key);
         if(reason==null) {
             try {
-                reason=NonCombatJar.inspect(new File(mod.jarURL.toURI()));
+                File file=new File(mod.jarURL.toURI());
+                if("quickRestart2".equals(mod.ID)) {
+                    reason=reviewedRestart(file)?"":"unreviewed Quick Restart Modified build";
+                } else {
+                    reason=NonCombatJar.inspect(file);
+                }
             } catch(Exception | LinkageError failure) {
                 reason="cannot inspect jar: "+failure;
             }
