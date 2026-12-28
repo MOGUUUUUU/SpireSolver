@@ -1,3 +1,5 @@
+![本项目仍处于测试阶段 / Still in testing](docs/images/testing.svg)
+
 # 尖塔求解
 
 [English](README.md) | 中文

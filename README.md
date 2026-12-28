@@ -1,3 +1,5 @@
+![本项目仍处于测试阶段 / Still in testing](docs/images/testing.svg)
+
 # STS1 Solver
 
 English | [中文](README.zh-CN.md)
