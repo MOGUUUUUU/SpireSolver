@@ -7,9 +7,10 @@ For the standalone kernel, install JDK 8 or later and run `./build.ps1 -KernelOn
 For the mod, install Slay the Spire, ModTheSpire and BaseMod through Steam. Install Python 3 for the verification scripts.
 
 ```powershell
-./build.ps1 -Test
-./verify.ps1 -Suite quick -SolverJar dist/STS1-Solver.jar
+./verify.ps1 -Suite quick
 ```
+
+This builds `dist/STS1-Solver.jar`, runs the Java tests and checks all four combat groups. Reports go under `build/verify/`.
 
 ## How route regression checks work
 `quick` compares 192 independently replayed wins with [historical scores](tests/guard-baselines.csv). It ranks HP after victory healing first, then fewer resources used, net gold, max HP gained, permanent upgrades, Ritual Dagger damage growth, Genetic Algorithm block growth and net potion inventory change. Victory turn is recorded and checked against replay but does not affect the score. Both `tied` and `improved` pass. A worse score fails. The missing-mod-list case must safely refuse the request and reports `unsupported`.

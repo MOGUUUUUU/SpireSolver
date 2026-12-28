@@ -1,22 +1,39 @@
 # Player guide
 
 English | [中文](guide.zh-CN.md)
+
 [Installation](../README.md#install) · [Release notes](../CHANGELOG.md)
 
 ## Read a route
-Wait for the opening draw. The panel groups actions by turn. The active step uses its action color, including red for attacks and blue for skills. After verification, the right column shows ⚔️ damage dealt and ⚡ energy spent. A blue shield shows damage prevented when fully protected. If damage gets through, a red cracked shield shows HP lost to those hits. The 🧪 count appears only when a potion is used. **HP 变化** shows your HP change since the start of the plan followed by the projected net change after victory. Both route selection and the summary use HP after victory effects such as Burning Blood, Meat on the Bone and Self Repair. The solver may take a hit to trigger Meat on the Bone when doing so leaves you with more HP after combat. Positive values indicate healing. The summary lists consumables only when used, including automatic revivals and Omamori charges. Potion slots are numbered from the left.
 
-## Control the search
-- **自动搜索** starts a search when the board settles.
-- **停止搜索** pauses the current search. **继续搜索** resumes it from the same position.
+**自动搜索** starts when the opening draw finishes and the board settles. Wait for a verified win before following the steps. The current action uses the card type’s color, including red for attacks and blue for skills.
+
+- **HP 变化** measures both changes from the start of the search. The first is the change so far. The second includes predicted healing after victory. Dropping from 51 HP to 40 and healing 18 after combat gives `-11 / +7` and a projected 58 HP.
+- **Turn totals** show ⚔️ damage dealt and ⚡ energy spent. A blue shield shows damage prevented when fully protected. A red cracked shield shows damage that got through, even if you healed later that turn. The 🧪 count appears when a potion is used.
+- **Cards and potions** are numbered from the left. Follow the positions shown at each click, even for identical cards. Selecting and deselecting a card with *Prepared* can move it to the end of the hand and change which card a random discard hits.
+
+Drag the title bar to move the panel or its edges to resize it. Scroll through turns and press **Home** to return to the current step.
+
+## Search and execution
+
+- **停止搜索** pauses the search. Use **继续搜索** to resume from the same position. **暂未找到胜局** means the search has yet to find a win.
 - **继续优化** keeps the verified win while looking for a better one. Use it before taking the first action.
-- **药水** opens the potion policy panel. After changing a policy, use **重新搜索** to start over.
-- **成长** sets the priority for Looter and Mugger fights. **血量优先** (default) favors more gold when HP and potion costs tie. **金币优先** maximizes net gold among winning routes, even if that costs HP or potions. The panel saves your choice.
-- In other fights, HP still takes priority. With equal HP and potion costs, the solver favors collecting 25 gold from Wish or 30 from Wish+. The route summary shows nonzero gold changes. Thief fights include recoverable stolen gold and the normal gold reward.
+- **执行本回合** follows the current turn, including End Turn if planned. **执行本场战斗** follows the whole route. Enable **自动搜索** before turning on automatic execution (**自动执行**).
+- **停止执行** turns off automatic execution. Actions already submitted may still resolve. If you deviate from the plan, wait for animations to finish and restart with **重新搜索**.
+- Open **设置** to adjust the time limit, play interval or panel opacity, enable play hints or copy a verified route.
+
+## Potions and gold
+
+Open **药水** to disable all active potion use or set each slot to **智能** (smart), **强制** (required) or **禁用** (disabled). In smart mode, scroll the **预期省血** list to set the HP value of saving a potion from 0 to 99. Apply changes with **重新搜索**.
 
 ![Potion settings](images/potions.png)
 
-## Follow card positions
-Selecting and deselecting a card with *Prepared* can move it to the end of the hand. A random discard can then pick a different card at the same index. Follow the indicated positions, including for duplicate cards.
+**血量优先** (default) accounts for healing after victory from effects such as Burning Blood, Meat on the Bone and Self Repair. When comparing wins, the solver subtracts the value of smart potions used. A potion valued at 9 HP is kept if it saves exactly 9 HP and used if it saves 10, all else equal. This value leaves the displayed HP unchanged.
 
-If the board changes, wait for animations to finish and restart the search. Press **Home** to return to the current step.
+Using Fairy in a Bottle, Lizard Tail or a charge of Omamori also carries a cost. Passive triggers still work when active use is disabled. They cannot satisfy a required drink.
+
+In Looter and Mugger fights, **成长** lets you choose **金币优先** to prioritize net gold, including recoverable stolen gold and the normal gold reward. This may cost HP or potions. The panel saves your choice and invalidates the old route. Other fights still prioritize HP and favor gold gains such as *Wish* when HP and potion costs tie.
+
+## Troubleshooting
+
+If a mod is flagged as unsupported, try disabling it in ModTheSpire and restarting the game. To report an issue, open **设置** and select **导出日志**. Check the ZIP in `%USERPROFILE%\sts1-battle-solver\reports` before sharing it. It includes combat details, the route, logs and information about your setup.

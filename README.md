@@ -12,7 +12,7 @@ STS1 Solver finds winning lines in *Slay the Spire*. It starts from the current 
 ## Install
 1. Install ModTheSpire and BaseMod from the Steam Workshop.
 2. Close the game and place [STS1-Solver.jar](https://github.com/MOGUUUUUU/sts1-solver/releases/download/v0.4.1/STS1-Solver.jar) in the game's `mods` folder.
-3. Launch with mods on Steam. Enable BaseMod and **尖塔求解**. Disable older copies of STS1 Engine Solver.
+3. Launch with mods on Steam. Enable BaseMod and **尖塔求解 · STS1**. Disable older copies of STS1 Engine Solver.
 
 ## Play
 Search starts automatically once the opening hand is ready. Review the expected HP loss and potion use, then follow the plan one turn at a time. The [panel guide](docs/guide.md) translates the Chinese controls.
@@ -20,7 +20,7 @@ Search starts automatically once the opening hand is ready. Review the expected 
 ## How it works
 The solver tracks individual cards, pile order and random streams across turns. It explores branches in a standalone Java kernel, then replays the selected winning line in an isolated copy of the game before execution.
 
-[Search architecture](SEARCH.md) · [Benchmark data](docs/benchmarks/vanilla.csv) · [Build and contribute](CONTRIBUTING.md)
+[Search architecture](SEARCH.md) · [Build and contribute](CONTRIBUTING.md)
 
 ## License
 [MITNC-1.0](LICENSE) applies to new code owned by the maintainer after the [0.4.0 development release](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3). See [license scope and credits](THIRD-PARTY-NOTICES.md).

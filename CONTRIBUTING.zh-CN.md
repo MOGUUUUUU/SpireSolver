@@ -7,9 +7,10 @@
 构建完整 Mod 前，请通过 Steam 安装《杀戮尖塔》、ModTheSpire 和 BaseMod。验证脚本使用 Python 3。
 
 ```powershell
-./build.ps1 -Test
-./verify.ps1 -Suite quick -SolverJar dist/STS1-Solver.jar
+./verify.ps1 -Suite quick
 ```
+
+该命令构建 `dist/STS1-Solver.jar`，运行 Java 测试和完整战斗回归。报告位于 `build/verify/`。
 
 ## 如何判断路线回归
 `quick` 比较 [192 个固定胜局](tests/guard-baselines.csv)。新路线通过原版独立重放后，依次比较结算后生命、资源消耗、金币净收益、生命上限增量、永久升级次数、仪式匕首伤害成长、遗传算法格挡成长和药水栏净增量。获胜回合只需与重放一致，不参与评分。`guardQuality` 用 `tied` 表示持平，用 `improved` 表示严格提升。两者都通过，退步则失败。缺失 Mod 列表的用例要求安全拒绝，记为 `unsupported`。
