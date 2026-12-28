@@ -1,6 +1,6 @@
 # 《杀戮尖塔 1》单场战斗求解器对比
 
-本项目选用 [zck070718/sts1-engine-solver](https://github.com/zck070718/sts1-engine-solver) 作为一代战斗引擎，参考 [rank-Yu/sts2-solver](https://github.com/rank-Yu/sts2-solver) 的面板和操作流程。目标是从当前战斗快照出发，在搜索预算内找出最好的获胜路线。地图、选牌奖励和整局胜率不参与比较。
+本项目选用 [zck070718/sts1-engine-solver](https://github.com/zck070718/sts1-engine-solver) 作为原版重放引擎的基础，参考 [rank-Yu/sts2-solver](https://github.com/rank-Yu/sts2-solver) 的面板和操作流程。目标是从当前战斗快照出发，在搜索预算内找出最好的获胜路线。地图、选牌奖励和整局胜率不参与比较。
 
 ## 七个一代项目
 
@@ -16,13 +16,13 @@
 | [cvennevik/slay-the-spire-solver](https://github.com/cvennevik/slay-the-spire-solver/blob/main/SlayTheSpireSolver.AI/Solver.cs) | C# 限深期望搜索，使用状态缓存和剪枝 | 可研究概率分支。深度耗尽时未结束的战斗按零处理，可能低估慢速路线。 |
 | [cvennevik/sts-rust-solver](https://github.com/cvennevik/sts-rust-solver/blob/main/src/card.rs) | Rust 重写原型，卡牌枚举仅含打击和防御 | [战斗状态](https://github.com/cvennevik/sts-rust-solver/blob/main/src/lib.rs)仅含玩家血量、格挡和手牌，尚不足以搜索整场战斗。 |
 
-## 为什么选一代引擎镜像
+## 为什么用一代引擎复核路线
 
 同一张牌的结算可能受遗物、能力和行动队列共同影响。直接调用游戏代码，能减少重复实现这些交互造成的误差。上游还提供逐步比对机制，便于定位路线从哪一步开始偏离实战，并采用 [MIT 许可](https://github.com/zck070718/sts1-engine-solver/blob/master/LICENSE)。代价是必须正确复制和恢复全局状态，修改战斗规则的其他 Mod 仍可能造成偏差。
 
 ## 如何理解“最优”
 
-[路线评分规则](src/main/java/sts1solver/search/CombatObjective.java)按顺序比较获胜、战后剩余生命、消耗的药水数量和结束回合。逃跑不算胜利。两条路线都获胜时，多保留 1 点生命优先于省药。生命相同才比较用药，再比较回合数。
+游戏内的[胜局排序](SEARCH.md#胜局排序)会考虑智能药水的预期省血量。[固定回归](docs/benchmarks/local-guards.md#如何读成绩)按实际结算结果比较，不扣除药水估值，也不用获胜回合打破平局。
 
 **已知随机状态与期望最优有不同的信息条件。** 当前快照包含随机数状态，搜索可以预测某个操作之后的抽牌。这可能使用玩家平时看不到的信息。只知道牌堆组成时，则需按每种抽牌结果的概率评估后续决策，求得一套随观察结果调整的策略。
 

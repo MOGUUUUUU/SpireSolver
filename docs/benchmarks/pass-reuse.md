@@ -71,7 +71,7 @@ foreach ($set in 'basic','challenge','potions') {
     $asc = if ($set -eq 'basic') { 0 } else { 20 }
     foreach ($enabled in 'false','true') {
         $table = "build/pass-$set-$enabled-$([guid]::NewGuid().ToString('N')).tsv"
-        & ./tools/bench/vanilla/check.ps1 -Entry BattleSurvey -Compiled -Jar dist/STS1-Solver-PassReuse.jar -Table $table -Properties @(
+        & ./tools/bench/vanilla/check.ps1 -Entry BattleSurvey -Compiled -Jar dist/STS1-Solver.jar -Table $table -Properties @(
             "-Dvanilla.set=$set", "-Dvanilla.asc=$asc", "-Dvanilla.first=173421",
             "-Dvanilla.seeds=1", "-Dvanilla.ms=15000", "-Dsts1solver.reuse=$enabled"
         )
