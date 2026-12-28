@@ -200,6 +200,10 @@ public final class BenchBoot extends ApplicationAdapter {
                 Class.forName("sts1solver.probe.BeltBenchmark").getMethod("run").invoke(null);
             else if ("execution-check".equals(mode))
                 Class.forName("sts1solver.search.ExecutionCheck").getMethod("run").invoke(null);
+            else if ("local-guards".equals(mode))
+                Class.forName("sts1solver.search.LocalGuards").getMethod("run").invoke(null);
+            else if ("encounter-guards".equals(mode))
+                Class.forName("sts1solver.search.EncounterGuards").getMethod("run").invoke(null);
             else if ("kernel-check".equals(mode))
                 Class.forName("sts1solver.search.ExecutionCheck").getMethod("runKernels").invoke(null);
             else if ("numeric-check".equals(mode))

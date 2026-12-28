@@ -9,7 +9,10 @@ import java.util.List;
  * A select / cancel moves a card to the right edge in STS1. */
 public final class Choices {
     private static final int[] EMPTY={};
-    private int[] ranks=EMPTY,order=EMPTY,free=EMPTY;
+    private int[] ranks=EMPTY,scratchOrder=EMPTY,free=EMPTY;
+    private static final int ORDER_LIMIT=4096;
+    private int orderHits;
+    private int[][][] orders;
     private int[] limits=new int[4];
     private int n;
     private boolean tracing;
@@ -39,6 +42,35 @@ public final class Choices {
     /** Lexicographic successor of this branch including nested screens.
      * A new outer choice may lead to different inner screens. */
     public int[] next() { return nextCursor(null); }
+    // Only the planner's private interpreter carries this table across passes.
+    // Cache permutations of positions, never the card serials or a selection.
+    void reuseOrders() { orders=new int[11][][]; }
+    int orderHits() { return orderHits; }
+    private int[] decode(int count,int needed,int rank,boolean hand) {
+        int[][] saved=null;
+        int key=rank;
+        if(hand && orders!=null && rank<ORDER_LIMIT) {
+            saved=orders[count];
+            if(saved==null) orders[count]=saved=new int[Math.min(ORDER_LIMIT,variations(count,count))][];
+            if(saved[key]!=null) {
+                orderHits++;
+                return saved[key];
+            }
+        }
+        if(scratchOrder.length<count) {
+            int cap=Math.max(count,10);
+            scratchOrder=new int[cap]; free=new int[cap];
+        }
+        for(int i=0;i<count;i++) free[i]=i;
+        for(int i=0;i<needed;i++) {
+            int left=count-i,index=rank%left;
+            rank/=left;
+            scratchOrder[i]=free[index];
+            if(index+1<left) System.arraycopy(free,index+1,free,index,left-index-1);
+        }
+        if(saved!=null) saved[key]=Arrays.copyOf(scratchOrder,count);
+        return scratchOrder;
+    }
     int[] nextCursor(int[] scratch) {
         for(int i=n-1;i>=0;i--) if(rank(i)<limits[i]-1) {
             int[] answer=scratch==ranks && scratch.length==i+1?scratch:Arrays.copyOf(ranks,i+1);
@@ -87,18 +119,7 @@ public final class Choices {
             if(len==0) return EMPTY;
             if(len==1) return new int[]{offered[rank]};
         }
-        if(order.length<count) {
-            int cap=Math.max(count,10);
-            order=new int[cap]; free=new int[cap];
-        }
-        for(int i=0;i<count;i++) free[i]=i;
-        int needed=hand?count:len;
-        for(int i=0;i<needed;i++) {
-            int left=count-i,index=rank%left;
-            rank/=left;
-            order[i]=free[index];
-            if(index+1<left) System.arraycopy(free,index+1,free,index,left-index-1);
-        }
+        int[] order=decode(count,hand?count:len,rank,hand);
         int first=count;
         if(hand) {
             for(int i=len+1;i<count;i++) if(order[i-1]>order[i]) { first=i; break; }

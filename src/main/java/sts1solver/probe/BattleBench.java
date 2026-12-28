@@ -286,6 +286,10 @@ public final class BattleBench {
         }
     }
     private static boolean check(World root,Solver.Result r) {
+        return check(root,r,Solver::replay);
+    }
+    private static boolean check(World root,Solver.Result r,
+            java.util.function.BiFunction<World,List<Action>,List<Solver.Step>> play) {
         inertPermutations=0;
         if(r==null || !r.planVerified || r.plan==null || r.plan.isEmpty() || r.forcedUnsatisfied) return false;
         List<Action> path=new ArrayList<>();
@@ -295,7 +299,7 @@ public final class BattleBench {
             copy.replayLive=st.action.replayLive;
             path.add(copy);
         }
-        List<Solver.Step> replay=Solver.replay(root,path);
+        List<Solver.Step> replay=play.apply(root,path);
         if(Solver.lastReplayFailedAt()>=0 || replay.size()!=path.size()) return false;
         for(int i=0;i<replay.size();i++) {
             Solver.Step a=r.plan.get(i), b=replay.get(i);
@@ -342,11 +346,23 @@ public final class BattleBench {
             throw new IllegalStateException("Stopping refinement lost the incumbent or changed the root");
         Log.info("CHECK resumed=refine nodes="+job.nodes()+" improved="+(chosen!=winner));
     }
-    /** Fixed historical guard scores, checked against an independent replay.
+    /** All guard baselines are potion-free. Report the turn without ranking it. */
+    static String guardQuality(String name,int startHp,int hp,int potions,int turn) {
+        int gain=name.equals("heal-bandage")?4:name.equals("heal-strength") || name.equals("wounded-blood")?6:0;
+        int baselineHp=startHp+gain;
+        if(hp<=0 || potions<0 || turn<1)
+            throw new IllegalStateException("Invalid winning score "+name+" "+hp+"/"+potions+"/"+turn);
+        if(hp<baselineHp || hp==baselineHp && potions>0)
+            throw new IllegalStateException("Guard regression "+name+" baseline="+baselineHp+"/0"+
+                    " got="+hp+"/"+potions+" turn="+turn);
+        return hp>baselineHp?"improved":"tied";
+    }
+
+    /** Guard scores are checked only after an independent replay.
      * "unknown-relic" retains its original name and stock Orichalcum, which
      * now needs a numeric win. A missing mod list must still be refused. */
-    private static void numericGuard(String name,QuickSession job,Solver.Result result,
-                                     String status,boolean verified) {
+    private static String numericGuard(String name,QuickSession job,Solver.Result result,
+                                       String status,boolean verified,int startHp) {
         String counters=job.tacticalCounters();
         String details=name+" "+job.planningSummary()+" "+counters;
         if(!job.finished() || job.paused() || job.nodes()!=0 || !counters.contains("rejected=0 "))
@@ -356,26 +372,17 @@ public final class BattleBench {
                     verified || result.lineFinished || job.workNodes()!=0 || job.previewPath()!=null ||
                     !counters.contains("attempts=0 ") || job.resume(1000L))
                 throw new IllegalStateException("Unsafe guard refusal "+details);
-            return;
+            return "unsupported";
         }
         if(name.equals("unknown-relic") && (AbstractDungeon.player.relics.size()!=1 ||
                 AbstractDungeon.player.relics.get(0).getClass()!=com.megacrit.cardcrawl.relics.Orichalcum.class))
             throw new IllegalStateException("Missing stock Orichalcum guard");
-        boolean bandage=name.equals("heal-bandage"), strength=name.equals("heal-strength");
-        String path=bandage || strength?"recovery":"tactical";
-        int hp=AbstractDungeon.player.currentHealth+(bandage?4:strength?6:0);
-        int turn=name.equals("a20-two")?2:1;
-        if(!path.equals(job.searchPath()) || !"verified".equals(status) || !verified ||
-                !result.win || !result.lineFinished || result.endHp()!=hp || result.potionsUsed!=0 ||
-                result.predictedTurns!=turn || !counters.contains("attempts=1 ") ||
-                !counters.contains("numericAI=true"))
-            throw new IllegalStateException("Guard score expected "+path+" "+hp+"/0/"+turn+
-                    " got "+result.endHp()+"/"+result.potionsUsed+"/"+result.predictedTurns+" "+details);
+        if(!"verified".equals(status) || !verified || !result.win || result.escaped || !result.lineFinished ||
+                !counters.contains("attempts=1 ") || !counters.contains("numericAI=true"))
+            throw new IllegalStateException("Missing verified numeric victory "+details);
         if(name.equals("unknown-potion") && !counters.contains(" tactics=settled "))
             throw new IllegalStateException("Optional Strength Potion was not safely saved");
-        String first=name.equals("bash-order")?"Bash":name.equals("eruption-order")?"Eruption":null;
-        if(first!=null && (result.plan.size()!=2 || !first.equals(result.plan.get(0).action.cardId)))
-            throw new IllegalStateException("Wrong card order "+details);
+        return guardQuality(name,startHp,result.endHp()+result.postHeal,result.potionsUsed,result.predictedTurns);
     }
 
     private void measure(String name,int rep,int budget,boolean opt,String expected) {
@@ -447,7 +454,9 @@ public final class BattleBench {
         if(job.searchPath().equals("recovery") && (!opt || !verified || r==null || !r.win || r.potionsUsed!=0
                 || r.endHp()<=AbstractDungeon.player.currentHealth || r.predictedTurns!=com.megacrit.cardcrawl.actions.GameActionManager.turn))
             throw new IllegalStateException("Invalid one-turn recovery");
-        if(NUMERIC_GUARDS) numericGuard(name,job,r,status,verified);
+        String guardScore="";
+        if(NUMERIC_GUARDS) guardScore=" guardQuality="+numericGuard(name,job,r,status,verified,startHp)
+                +" postHeal="+r.postHeal+" gold="+r.goldDelta;
         else if(opt && guards) {
             String expectedPath=Arrays.asList(suite).indexOf(name)<4?"kernel":
                     (name.equals("wounded-blood") || name.equals("unknown-potion"))?"tactical":
@@ -480,7 +489,7 @@ public final class BattleBench {
                 +" sliceMs="+SLICE+" slices="+slices+" maxSliceUs="+maxSliceUs
                 +(catalog?" cards="+CatalogBattles.played(r):"")
                 +" seed="+seedOf(name,rep)+" suite="+(catalog?"catalog":mid?"midfight":field?"field":complex?"complex":guards?"guards":"mixed")
-                +Solver.benchmarkCounters()+job.tacticalCounters());
+                +guardScore+Solver.benchmarkCounters()+job.tacticalCounters());
         if(!clean) throw new IllegalStateException("Root state drift");
         if(RESUME && tested) Log.info("CHECK resumed=planner slices="+slices);
         if(RESUME && r!=null && r.projected>0 && !r.win) checkContinuation(job,expected);

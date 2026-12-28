@@ -11,6 +11,17 @@
 ./verify.ps1 -Suite quick -SolverJar dist/STS1-Solver.jar
 ```
 
+## 如何判断路线回归
+`quick` 比较 [192 个固定胜局](tests/guard-baselines.csv)。新路线通过原版独立重放后，依次比较结算后生命、资源消耗、金币净收益、生命上限增量、永久升级次数、仪式匕首伤害成长、遗传算法格挡成长和药水栏净增量。获胜回合只需与重放一致，不参与评分。`guardQuality` 用 `tied` 表示持平，用 `improved` 表示严格提升。两者都通过，退步则失败。缺失 Mod 列表的用例要求安全拒绝，记为 `unsupported`。
+
+通过回归只能说明达到该基准。若要声称全局最优，需要对同一起点和规则穷举，或证明没有更好的可行解。
+
+四组报告分别为 `guards.csv`、`native.csv`、`local-guards.csv` 和 `encounter-guards.csv`。本地组含 [15 个重建起点和 9 个收益用例](docs/benchmarks/local-guards.md)。运行 `./bench.ps1 -Mode local-guards` 可以只测这一组，追加 `-Only heart` 可以单测心脏。
+
+[150 场独立战斗](docs/benchmarks/encounter-guards.md)覆盖全部常规精英和首领。每场精英或首领战都有战士、猎手、观者各至少两套构筑。运行 `./bench.ps1 -Mode encounter-guards` 只测这一组，追加 `-Only heart-w-scry` 可复现单场。两个脚本默认用四个隔离的游戏进程并行验证本组，追加 `-Workers 1` 可串行复测。
+
+每次数值版发布运行 `./verify.ps1 -Suite numeric-release`。默认构建并跑压力测试，提供 `-SolverJar` 可跳过构建直接验证指定成品。全部通过后只更新严格改善的记录，附上版本号和 SHA-256。将更新后的 CSV 随版本提交。日常 `quick` 保持基准不变。
+
 ## 提交更改
 描述改动前后的行为，附上复现步骤、测试命令和结果。
 

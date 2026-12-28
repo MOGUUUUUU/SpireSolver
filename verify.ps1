@@ -5,9 +5,10 @@
 # with a frozen hybrid binary to reproduce the historical quick checks.
 [CmdletBinding()]
 param(
-    [ValidateSet('unit','stress','quick','legacy','belt','complex','coverage','extended','challenge','holdout','validation','crosscheck','shuffle','varied','catalog','defaults','full','release')][string]$Suite='quick',
+    [ValidateSet('unit','stress','quick','numeric-release','legacy','belt','complex','coverage','extended','challenge','holdout','validation','crosscheck','shuffle','varied','catalog','defaults','full','release')][string]$Suite='quick',
     [string]$SolverJar,
     [string]$BaselineJar,
+    [ValidateRange(1,8)][int]$Workers=4,
     [ValidateRange(1,900000000)][int]$ChallengeSeed=34385807,
     [switch]$SeparateProcesses,
     [string]$ReferenceDir,
@@ -16,7 +17,7 @@ param(
     [string]$WorkshopDir = "$SteamDir\steamapps\workshop\content\646570"
 )
 $ErrorActionPreference='Stop'
-if ($SolverJar -and $Suite -notin @('quick','legacy')) { throw 'SolverJar is only valid for quick and legacy checks. Release and full require a fresh build.' }
+if ($SolverJar -and $Suite -notin @('quick','numeric-release','legacy')) { throw 'SolverJar is only valid for quick, numeric-release and legacy checks. Release and full require a fresh build.' }
 if ($Suite -eq 'legacy' -and !$SolverJar) { throw '-Suite legacy requires -SolverJar pointing to a hybrid binary' }
 if ($SolverJar) { $SolverJar=(Resolve-Path -LiteralPath $SolverJar).ProviderPath }
 if ($BaselineJar) {
@@ -36,6 +37,11 @@ function Get-ExtendedRegressionPlan([string]$Directory) {
     return $plan
 }
 
+function Update-FixedVictories([string]$Run) {
+    & python -B "$PSScriptRoot\tools\guard_baselines.py" promote $Run
+    if ($LASTEXITCODE -ne 0) { throw 'Fixed victory baseline update failed.' }
+}
+
 function Invoke-CombatVerification {
     param([string]$Suite, [string]$Run, [string]$Jar, [int]$ChallengeSeed, [bool]$CustomSeed,
           [string]$ReferenceDir, [object]$ExtendedPlan)
@@ -52,9 +58,20 @@ function Invoke-CombatVerification {
                 Tee-Object -FilePath "$run\$mode.txt" | Write-Output
             if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
         }
+        # A winning route can legitimately save its bottles. Exercise each
+        # actual potion effect independently with and without Sacred Bark.
+        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Potion.' -Compiled -Jar "$run\solver.jar" |
+            Tee-Object -FilePath "$run\potions.txt" | Write-Output
+        if (!(Select-String -LiteralPath "$run\potions.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
+            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete potion checks or changed solver.' }
         & "$PSScriptRoot\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
             Tee-Object -FilePath "$run\guards.txt" | Write-Output
         if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during guards" }
+        foreach ($mode in 'local-guards','encounter-guards') {
+            & "$PSScriptRoot\bench.ps1" @locationArgs -Mode $mode -Workers $Workers -SolverJar "$run\solver.jar" -Report "$run\$mode.csv" |
+                Tee-Object -FilePath "$run\$mode.txt" | Write-Output
+            if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
+        }
         if ($BaselineJar) {
             & "$PSScriptRoot\tools\deep_bench.ps1" @locationArgs -Numeric -Set smoke -Rounds 1 -Baseline $BaselineJar -Jar "$run\solver.jar" -Output "$run\paired"
         } else {
@@ -250,7 +267,7 @@ try {
         & python -B -c "import sys; from tools import qualification as q; q.disjoint_batches(dict(challenge=int(sys.argv[1]),**{k:v[0] for k,v in q.FIXED_BATCHES.items()}))" $ChallengeSeed
         if ($LASTEXITCODE -ne 0) { throw 'Use a non-overlapping challenge grid.' }
     }
-    $stress = $Suite -in @('stress','release')
+    $stress = $Suite -in @('stress','release','numeric-release')
     if ($SolverJar) {
         Write-Host "Testing supplied binary without rebuilding or rerunning source unit tests: $SolverJar"
     } else {
@@ -263,6 +280,11 @@ try {
     if ($Suite -in @('unit','stress')) { return }
     $run = Join-Path $PSScriptRoot ('build\verify\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
     $outputJar=if ($SolverJar) { $SolverJar } else { Join-Path $PSScriptRoot 'dist\STS1-Solver.jar' }
+    if ($Suite -eq 'numeric-release') {
+        Invoke-CombatVerification -Suite quick -Run $run -Jar $outputJar
+        Update-FixedVictories $run
+        return
+    }
     if ($Suite -ne 'release') {
         Invoke-CombatVerification -Suite $Suite -Run $run -Jar $outputJar -ChallengeSeed $ChallengeSeed `
             -CustomSeed $customSeed -ReferenceDir $ReferenceDir -ExtendedPlan $extendedPlan
@@ -277,6 +299,7 @@ try {
     $digest=(Get-FileHash -LiteralPath $snapshot -Algorithm SHA256).Hash
     Set-Content -LiteralPath "$run\solver.sha256" -Encoding ASCII -Value "$digest  solver.jar"
     Write-Host "Release verification: $run | $digest"
+    Invoke-CombatVerification -Suite quick -Run "$run\fixed" -Jar $snapshot
     foreach ($stage in 'shuffle','crosscheck','validation','full','challenge','holdout','varied','catalog') {
         Write-Host "Paired suite: $stage"
         Invoke-CombatVerification -Suite $stage -Run "$run\$stage" -Jar $snapshot -ChallengeSeed $ChallengeSeed
@@ -295,6 +318,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Performance report validation failed.' }
     & python -B "$PSScriptRoot\tools\release.py" @reports --zip
     if ($LASTEXITCODE -ne 0) { throw 'Local package verification failed.' }
+    if ((Get-FileHash -LiteralPath "$run\fixed\solver.jar").Hash -ne $digest) { throw 'Fixed checks used another binary.' }
+    Update-FixedVictories "$run\fixed"
     Write-Host "Verified local release: $run"
 } finally {
     Pop-Location

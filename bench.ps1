@@ -12,7 +12,7 @@
 # Never use an existing player profile as a temporary benchmark directory.
 [CmdletBinding()]
 param(
-    [ValidateSet('cost-normal','cost-all','cost-fork','cost-repeat','cost-slime','cost-world','battle-bench','guards','complex','field','midfight','catalog','belt','execution-check','numeric-check','kernel-check')]
+    [ValidateSet('cost-normal','cost-all','cost-fork','cost-repeat','cost-slime','cost-world','battle-bench','guards','local-guards','encounter-guards','complex','field','midfight','catalog','belt','execution-check','numeric-check','kernel-check')]
     [string]$Mode = 'battle-bench',
     [ValidateRange(300, 600000)][int]$BudgetMs = 1500,
     [ValidateRange(0, 1000000)][int]$Nodes = 0,
@@ -20,6 +20,7 @@ param(
     [ValidateRange(0, 10000000)][int]$SeedStep = 0,
     [ValidateRange(1, 100)][int]$Repeats = 3,
     [ValidateRange(10, 7200)][int]$TimeoutSeconds = 300,
+    [ValidateRange(1,8)][int]$Workers = 4,
     [string]$SteamDir = "${env:ProgramFiles(x86)}\Steam",
     [string]$GameDir = "$SteamDir\steamapps\common\SlayTheSpire",
     [string]$WorkshopDir = "$SteamDir\steamapps\workshop\content\646570",
@@ -70,10 +71,27 @@ foreach ($f in @($java,$SolverJar)+$deps) {
     if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f" }
 }
 $Mode = $Mode.ToLowerInvariant()
+function Test-FixedVictories([string]$Group, [string]$File) {
+    $selection = @()
+    if ($Only) { $selection = @('--only', $Only) }
+    & python -B "$PSScriptRoot\tools\guard_baselines.py" check $Group $File @selection
+    if ($LASTEXITCODE -ne 0) { throw "Fixed victory check failed. See $File" }
+}
+$fixedBattles = $Mode -in @('local-guards','encounter-guards')
+if ($fixedBattles) {
+    if ($Legacy -or $Audit -or $Nodes -or $SeedOffset -or $SeedStep -or
+        ($Repeats -ne 1 -and $PSBoundParameters.ContainsKey('Repeats'))) {
+        throw 'Fixed battles use one numeric solve per opening. Use -Only to select a case.'
+    }
+    $Repeats=1
+    if (!$PSBoundParameters.ContainsKey('BudgetMs')) { $BudgetMs=30000 }
+    if (!$PSBoundParameters.ContainsKey('SliceMs')) { $SliceMs=10 }
+    if ($Mode -eq 'encounter-guards' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds=1200 }
+}
 $numericGuards=$Mode -eq 'guards' -and !$Legacy
 if ($numericGuards) {
     if ($Against -or $CheckResume -or $TimedResume -or $NumericPair) {
-        throw 'Numeric guards use their own fixed score and refusal checks'
+        throw 'Numeric guards use their own historical baselines and refusal checks'
     }
     $Audit=$true
 }
@@ -182,7 +200,7 @@ if ($TimedResume) {
         throw 'TimedResume requires a standalone field/midfight/complex/catalog audit'
     }
 }
-if ($TimedResume -or ($Mode -eq 'belt' -and $Audit) -or $Mode -in @('numeric-check','guards')) {
+if ($TimedResume -or ($Mode -eq 'belt' -and $Audit) -or $Mode -in @('numeric-check','guards') -or $fixedBattles) {
     # Use exactly the same probe class ahead of both JARs. Solver classes
     # still come from the selected binary. Report the actual starting HP
     # for both sides, including turn-two and optional-potion fixtures.
@@ -195,7 +213,15 @@ if ($Mode -eq 'numeric-check') {
 if ($Mode -eq 'belt' -or $referenceFire) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\BeltBenchmark.java'
 }
-if ($checkKernel) {
+if ($Mode -eq 'encounter-guards') {
+    Copy-Item -LiteralPath "$PSScriptRoot\tests\encounter-guards.tsv" -Destination $work
+    $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\EncounterGuards.java'
+}
+if ($fixedBattles) {
+    $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\LocalGuards.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\VanillaCheck.java'
+}
+if ($checkKernel -or $fixedBattles) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\ExecutionCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\KernelCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\KernelTiming.java'
@@ -241,6 +267,27 @@ if ($AuditGroups) { $argv = @("-Dsts1bench.groups=$AuditGroups") + $argv }
 if ($PhaseSafety) { $argv = @("-Dsts1bench.phaseSafety=$PhaseSafety") + $argv }
 if ($PhaseWidth) { $argv = @("-Dsts1bench.phaseWidth=$PhaseWidth") + $argv }
 if ($PhaseMs) { $argv = @("-Dsts1bench.phaseMs=$PhaseMs", "-Dsts1bench.phaseLimit=50000000") + $argv }
+function Write-FixedResults {
+    $rows = @(Import-Csv -LiteralPath "$work\$Mode.csv")
+    if (!$Report) { $Report = Join-Path $work ($Mode.Replace('-guards','-results.csv')) }
+    $rows | Select-Object *,@{Name='solverSha256';Expression={$solverHash}} |
+        Export-Csv -LiteralPath $Report -NoTypeInformation -Encoding UTF8
+    Test-FixedVictories $Mode $Report
+    $rows = @(Import-Csv -LiteralPath $Report)
+    $rows | Format-Table case,victoryHp,potions,passive,turn,gold,maxHpGain,upgrades,dagger,genetic,bottleDelta,guardQuality | Out-String | Write-Output
+    $improved = @($rows | Where-Object { $_.guardQuality -ceq 'improved' }).Count
+    $tied = @($rows | Where-Object { $_.guardQuality -ceq 'tied' }).Count
+    if (!$rows.Count -or ($improved + $tied) -ne $rows.Count) { throw "Invalid $Mode results. See $Report" }
+    Write-Host "$Mode victories verified=$($rows.Count) improved=$improved tied=$tied, $Report"
+}
+if ($Mode -eq 'encounter-guards') {
+    @{java=$java; args=$argv; workers=$Workers; timeout=$TimeoutSeconds; only=$Only} |
+        ConvertTo-Json -Depth 3 | Set-Content -Encoding UTF8 -LiteralPath "$work\workers.json"
+    & python -B "$PSScriptRoot\tools\encounter_workers.py" $work
+    if ($LASTEXITCODE -ne 0) { throw "Encounter regression failed, see $work" }
+    Write-FixedResults
+    return
+}
 $argv = $argv | ForEach-Object { '"' + $_ + '"' }
 $environment = @{USERPROFILE=$private; LOCALAPPDATA=$private; APPDATA=$private; TEMP=$temp; TMP=$temp}
 $orig = @{}
@@ -266,6 +313,11 @@ try {
     if ($child.ExitCode -ne 0 -or !(Test-Path $log) -or !(Select-String -LiteralPath $log -Pattern 'HARNESS complete' -Quiet)) {
         Get-Content -LiteralPath "$work\stderr.log" -Tail 28
         throw "Benchmark failed (exit $($child.ExitCode)), see $work"
+    }
+    if ($fixedBattles) {
+        Select-String -LiteralPath $log -Pattern 'LOCAL witness' | ForEach-Object { Write-Output $_.Line }
+        Write-FixedResults
+        return
     }
     # The upstream CostProbe always prints "passed=1", even when FTUE, a
     # missing class or an uninitialized game service prevented all search.
@@ -351,6 +403,16 @@ try {
                 throw "Unexpected numeric execution coverage (belt=$verified uncovered=$($uncovered.Count) optima=$beltOptima). See $log"
             }
             $execution['protocol']='numeric'
+            $folder = if ($Report) { Split-Path -Parent ([IO.Path]::GetFullPath($Report)) } else { $work }
+            $nativeReport = Join-Path $folder 'native.csv'
+            Select-String -LiteralPath $log -Pattern ' INFO Native regression case=' -CaseSensitive | ForEach-Object {
+                $row = [ordered]@{solverSha256=$solverHash}
+                foreach ($match in [regex]::Matches($_.Line,'(\w+)=([^ ]+)')) {
+                    $row[$match.Groups[1].Value] = $match.Groups[2].Value
+                }
+                [pscustomobject]$row
+            } | Export-Csv -LiteralPath $nativeReport -NoTypeInformation -Encoding UTF8
+            Test-FixedVictories native $nativeReport
             $execution['beltVerified']=$verified
             $execution['beltOptima']=$beltOptima
             $execution['beltUncovered']=$uncovered
@@ -514,10 +576,16 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Invalid audit, reference or quality regression. See $Report" }
         }
         if ($numericGuards) {
+            if ($Repeats -eq 1 -and !$SeedOffset) {
+                Test-FixedVictories guards $Report
+                $rows = @(Import-Csv -LiteralPath $Report)
+            }
             $wins=@($rows | Where-Object { $_.status -ceq 'verified' -and $_.win -ceq '1' -and $_.verified -ceq '1' }).Count
-            $refused=@($rows | Where-Object { $_.status -ceq 'unsupported' -and $_.win -ceq '0' -and $_.verified -ceq '0' }).Count
-            if ($wins+$refused -ne $expected) { throw "Unaccounted numeric guard result. See $Report" }
-            Write-Host "Numeric guards verified wins=$wins unsupported=$refused, $Report"
+            $refused=@($rows | Where-Object { $_.status -ceq 'unsupported' -and $_.win -ceq '0' -and $_.verified -ceq '0' -and $_.guardQuality -ceq 'unsupported' }).Count
+            $improved=@($rows | Where-Object { $_.guardQuality -ceq 'improved' }).Count
+            $tied=@($rows | Where-Object { $_.guardQuality -ceq 'tied' }).Count
+            if ($wins+$refused -ne $expected -or $improved+$tied -ne $wins) { throw "Unaccounted numeric guard result. See $Report" }
+            Write-Host "Numeric guards verified wins=$wins improved=$improved tied=$tied unsupported=$refused, $Report"
         } elseif ($NumericPair) { Write-Host "Recorded $expected runs for paired validation, $Report" }
         else { Write-Host "Validated $expected solver runs, $Report" }
         return

@@ -377,6 +377,9 @@ public final class Combat {
         flushDeaths();
     }
 
+    // A queued finish still permits draws. Actions that explicitly test
+    // isBattleEnding / areMonstersBasicallyDead must skip their selection.
+    boolean battleEnding() { return s.ended || delayedFinish; }
     void checkEnd() {
         if(s.ended || delayedFinish || s.enemies.length==0) return;
         for(Unit m:s.enemies) if(m.alive() || m.halfDead && !m.dead && !m.escaped) return;

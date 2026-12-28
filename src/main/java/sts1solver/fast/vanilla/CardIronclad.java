@@ -80,7 +80,7 @@ final class CardIronclad {
             case HAVOC: havoc(c); break;
             case HEADBUTT:
                 c.attack(m,d);
-                if (s.ended) break;
+                if (c.battleEnding()) break;
                 for (int serial:grid(c,s.discard,1)) if (s.discard.remove(serial)) c.addDraw(serial,false);
                 break;
             case HEAVY_BLADE: c.attack(m,d,k); break;

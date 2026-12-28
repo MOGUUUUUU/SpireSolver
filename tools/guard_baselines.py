@@ -1,0 +1,185 @@
+"""Compare replayed fixed battles and retain strictly better release scores."""
+import argparse
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+from zipfile import ZipFile
+
+
+BASELINES = Path(__file__).resolve().parents[1] / "tests" / "guard-baselines.csv"
+ENCOUNTERS = BASELINES.with_name("encounter-guards.tsv")
+GROUPS = {"guards": 9, "native": 9, "local-guards": 24, "encounter-guards": 150}
+BENEFIT_GROUPS = {"local-guards", "encounter-guards"}
+GROWTH = ("maxHpGain", "upgrades", "dagger", "genetic", "bottleDelta")
+FIELDS = ("hp", "postHeal", "resources", "gold", *GROWTH, "turn")
+
+
+def read_rows(path):
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def encounters():
+    with ENCOUNTERS.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    fixtures = {r["case"]: r for r in rows}
+    if len(rows) != len(fixtures) or len(rows) != GROUPS["encounter-guards"]:
+        raise ValueError("Incomplete or duplicate encounter fixtures")
+    return fixtures
+
+
+def write_rows(path, rows):
+    with path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def load(path):
+    rows = read_rows(path)
+    indexed = {(r["group"], r["case"]): r for r in rows}
+    counts = {group: sum(g == group for g, _ in indexed) for group in GROUPS}
+    if counts != GROUPS or len(rows) != sum(GROUPS.values()):
+        raise ValueError("Incomplete or duplicate guard baselines")
+    cases = {name: row["rootKey"] for (group, name), row in indexed.items() if group == "encounter-guards"}
+    if cases.keys() != encounters().keys() or len(set(cases.values())) != len(cases):
+        raise ValueError("Encounter baselines must have one distinct opening per fixture")
+    return indexed
+
+
+def score(row):
+    values = {k: int(row[k]) for k in FIELDS}
+    if (values["hp"] <= 0 or values["turn"] <= 0 or values["postHeal"] < 0
+            or values["resources"] < 0):
+        raise ValueError(f"Invalid win for {row['case']}")
+    return (values["hp"] + values["postHeal"], -values["resources"], values["gold"],
+            *(values[k] for k in GROWTH))
+
+
+def compare(baselines, group, rows, only=None, digest=None):
+    fixtures = encounters() if group == "encounter-guards" else {}
+    expected = {case for g, case in baselines if g == group}
+    if group == "guards":
+        expected.add("missing-mod-list")
+    if only:
+        expected &= {only}
+    if not expected or len(rows) != len(expected) or {r["case"] for r in rows} != expected:
+        raise ValueError(f"Missing, extra or duplicate cases in {group}")
+    better = {}
+    for row in rows:
+        name = row["case"]
+        if digest:
+            if row["solverSha256"].upper() != digest:
+                raise ValueError(f"Wrong solver binary for {name}")
+            if group in BENEFIT_GROUPS and (row["budgetMs"], row["sliceMs"]) != ("30000", "10"):
+                raise ValueError(f"Unexpected battle budget for {name}")
+            if group == "guards" and (row["budgetMs"], row["nodeLimit"], row["rep"]) != ("20000", "5200", "0"):
+                raise ValueError(f"Unexpected guard budget for {name}")
+        if name == "missing-mod-list":
+            if (row["status"], row["verified"], row["win"], row["guardQuality"]) != (
+                    "unsupported", "0", "0", "unsupported"):
+                raise ValueError("Unsafe missing-mod-list result")
+            continue
+        old = baselines[group, name]
+        if row["rootKey"] != old["rootKey"] or row["verified"] != "1":
+            raise ValueError(f"Changed opening or unverified replay for {name}")
+        if group == "guards" and (row["status"], row["win"], row["clean"], row["errors"]) != (
+                "verified", "1", "1", "0"):
+            raise ValueError(f"Invalid guard victory for {name}")
+        passive = int(row["passive"]) if group in BENEFIT_GROUPS else 0
+        drinks = int(row["potions"])
+        if min(passive, drinks) < 0:
+            raise ValueError(f"Negative resource count for {name}")
+        row["resources"] = drinks + passive
+        # The two older grids have no permanent deck or inventory rewards.
+        if group not in BENEFIT_GROUPS:
+            for field in GROWTH:
+                row[field] = 0
+        new_score, old_score = score(row), score(old)
+        if fixtures:
+            fixture = fixtures[name]
+            start = int(fixture["startHp"])
+            if int(row["startHp"]) != start:
+                raise ValueError(f"Changed starting HP for {name}")
+            if "Potion Belt" in fixture["relics"].split(",") and (
+                    drinks != 3 or passive or int(row["bottleDelta"]) != -3 or int(row["beltProofNodes"]) <= 0):
+                raise ValueError(f"Missing three-potion proof for {name}")
+            row["hpLoss"] = start - new_score[0]
+            row["highLoss"] = int(row["hpLoss"] >= 10 and 2 * row["hpLoss"] >= start)
+        if new_score < old_score:
+            raise ValueError(f"Guard regression {name}: {new_score} below {old_score}")
+        if new_score > old_score:
+            better[group, name] = {key: row[key] for key in FIELDS}
+        row["victoryHp"] = new_score[0]
+        row["baselineVictoryHp"] = old_score[0]
+        for field in FIELDS:
+            row["baseline" + field[0].upper() + field[1:]] = old[field]
+        row["guardQuality"] = "improved" if new_score > old_score else "tied"
+    return better
+
+
+def promote(run, path=BASELINES):
+    jar = run / "solver.jar"
+    digest = hashlib.sha256(jar.read_bytes()).hexdigest().upper()
+    if (run / "solver.sha256").read_text(encoding="ascii").split()[0].upper() != digest:
+        raise ValueError("Frozen solver changed")
+    with ZipFile(jar) as binary:
+        metadata = json.loads(binary.read("ModTheSpire.json"))
+    if metadata["modid"] != "sts1-battle-solver" or not metadata["version"]:
+        raise ValueError("Expected a versioned solver JAR")
+    for stage in ("execution-check", "numeric-check"):
+        report = json.loads((run / (stage + ".json")).read_text(encoding="utf-8-sig"))
+        if report["passed"] is not True or report["solverSha256"].upper() != digest:
+            raise ValueError(f"Failed or unrelated {stage}")
+    original = path.read_bytes()
+    baselines = load(path)
+    changes = {}
+    for group in GROUPS:
+        rows = read_rows(run / (group + ".csv"))
+        changes.update(compare(baselines, group, rows, digest=digest))
+    if changes:
+        for key, fields in changes.items():
+            baselines[key].update(fields, version=metadata["version"], solverSha256=digest)
+        # Replace the complete set once, after validating every report.
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+        try:
+            write_rows(tmp, list(baselines.values()))
+            if path.read_bytes() != original:
+                raise ValueError("Guard baselines changed while preparing the update")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return [name for _, name in changes]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check")
+    check.add_argument("group", choices=GROUPS)
+    check.add_argument("report", type=Path)
+    check.add_argument("--only")
+    commands.add_parser("promote").add_argument("run", type=Path)
+    args = parser.parse_args()
+    if args.command == "promote":
+        changed = promote(args.run)
+        print(f"Updated {len(changed)} fixed victories", *changed)
+    else:
+        rows = read_rows(args.report)
+        compare(load(BASELINES), args.group, rows, args.only)
+        if args.group == "encounter-guards":
+            fixtures = encounters()
+            rows = [{**fixtures[r["case"]], **r} for r in rows]
+            print(f"High loss: {sum(r['highLoss'] for r in rows)}/{len(rows)}; "
+                  f"three-potion proofs: {sum(int(r['beltProofNodes']) > 0 for r in rows)}")
+        # Unsupported rows have no score fields, even when listed first.
+        columns = dict.fromkeys(key for row in rows for key in row)
+        write_rows(args.report, [{**columns, **row} for row in rows])
+
+
+if __name__ == "__main__":
+    main()

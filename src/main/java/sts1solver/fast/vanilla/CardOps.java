@@ -111,6 +111,7 @@ final class CardOps {
     }
 
     static void discard(Combat c,int amount) {
+        if (c.battleEnding()) return;
         int[] picked=selectHand(c,amount,false);
         State s=c.s;
         // HandCardSelectScreen removes the entire selection before the

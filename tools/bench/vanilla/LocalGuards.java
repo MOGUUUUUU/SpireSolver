@@ -1,0 +1,481 @@
+package sts1solver.search;
+
+import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.cards.CardGroup;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
+import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.helpers.CardLibrary;
+import com.megacrit.cardcrawl.helpers.PotionHelper;
+import com.megacrit.cardcrawl.monsters.AbstractMonster;
+import com.megacrit.cardcrawl.potions.*;
+import com.megacrit.cardcrawl.powers.*;
+import com.megacrit.cardcrawl.random.Random;
+import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
+import java.io.PrintWriter;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import sts1solver.drive.Driver;
+import sts1solver.fast.vanilla.Move;
+import sts1solver.fast.vanilla.State;
+import sts1solver.mirror.Cloner;
+import sts1solver.mirror.Digest;
+import sts1solver.mirror.RngStamp;
+import sts1solver.mirror.World;
+import sts1solver.scenario.Synthetic;
+import sts1solver.util.Log;
+
+/** Self-contained reconstructions. No access to player files or the original reports. */
+public final class LocalGuards {
+    private static final long WATCHER=-5785806405763922018L, IRONCLAD=-6514534059209808824L;
+    private static final long SILENT=-716456677736894593L;
+    private static final String WATER="PureWater,Boot,Nunchaku,VioletLotus";
+    private static final String LATE=WATER+",Vajra,Bag of Preparation,Sundial,Blood Vial,Membership Card,Runic Pyramid,Meat on the Bone,Pen Nib";
+    private static final String EYE="Burning Blood,Bag of Preparation,Vajra,Snecko Eye";
+    private static final String SNAKE="Ring of the Snake,Meat on the Bone,Lizard Tail,Akabeko,CeramicFish,Pandora's Box,Dream Catcher,Orichalcum,The Specimen,Red Mask,HoveringKite,Medical Kit";
+
+    private static AbstractMonster enemy(int i) {
+        return AbstractDungeon.getMonsters().monsters.get(i);
+    }
+
+    private static void pile(CardGroup group,String cards,boolean confused) {
+        group.clear();
+        for(String name:cards.split(",")) {
+            AbstractCard card=CardLibrary.getCopy(name.replace("+",""));
+            if(name.endsWith("+")) card.upgrade();
+            if(confused && card.cost>=0)
+                card.cost=card.costForTurn=AbstractDungeon.cardRandomRng.random(3);
+            group.addToTop(card);
+        }
+    }
+
+    // Piles are listed in engine order, draw pile bottom first. The encounter
+    // seed advances by floor, with one shuffle and one intent per live enemy.
+    private static AbstractPlayer room(String hero,int asc,long seed,int hp,int max,String enemies,
+            String relics,String hand,String draw,AbstractPotion... belt) {
+        Synthetic.Spec spec=new Synthetic.Spec();
+        spec.seed=seed;
+        spec.ascension=asc;
+        spec.maxHealth=max;
+        spec.playerClass="com.megacrit.cardcrawl.characters."+hero;
+        spec.relics=relics.isEmpty()?new String[0]:relics.split(",");
+        if(enemies.contains(".")) {
+            spec.monsters=enemies.split(",");
+            for(int i=0;i<spec.monsters.length;i++)
+                spec.monsters[i]="com.megacrit.cardcrawl.monsters."+spec.monsters[i];
+        } else spec.encounterKey=enemies;
+        spec.deck=(hand+","+draw).replace("Miracle,","").split(",");
+        for(int i=0;i<spec.deck.length;i++) {
+            if(!spec.deck[i].endsWith("+")) continue;
+            spec.deck[i]=spec.deck[i].replace("+","");
+            int n=spec.upgradeIndices.length;
+            spec.upgradeIndices=java.util.Arrays.copyOf(spec.upgradeIndices,n+1);
+            spec.upgradeIndices[n]=i;
+        }
+        AbstractPlayer p=ExecutionCheck.room(spec,-1);
+        p.maxHealth=max;
+        p.currentHealth=hp;
+        p.isBloodied=hp<=max/2;
+        p.gameHandSize=p.masterHandSize=p.hasRelic("Snecko Eye")?7:5;
+        PotionHelper.potions=new ArrayList<>();
+        PotionHelper.initialize(p.chosenClass);
+        p.potionSlots=2;
+        p.potions.clear();
+        for(int i=0;i<2;i++) {
+            AbstractPotion item=i<belt.length?belt[i]:new PotionSlot(i);
+            p.potions.add(item);
+            if(i<belt.length) {
+                item.setAsObtained(i);
+                PotionPolicy.setMode(i,item.ID,PotionPolicy.Mode.SMART);
+            }
+        }
+        AbstractDungeon.cardRandomRng=new Random(seed);
+        AbstractDungeon.shuffleRng=new Random(seed);
+        AbstractDungeon.shuffleRng.randomLong();
+        AbstractDungeon.aiRng=new Random(seed);
+        for(AbstractMonster m:AbstractDungeon.getMonsters().monsters) AbstractDungeon.aiRng.random(99);
+        p.discardPile.clear();
+        p.exhaustPile.clear();
+        pile(p.hand,hand,p.hasRelic("Snecko Eye"));
+        pile(p.drawPile,draw,false);
+        return p;
+    }
+
+    private static void opening(String id) throws Exception {
+        AbstractPlayer p;
+        switch(id) {
+        case "sphere-turn2":
+            opening("sphere");
+            State sphere=VanillaCheck.capture();
+            for(Move m:new Move[]{Move.play(0,-1),Move.play(1,0),Move.play(4,-1),Move.play(5,-1,3),Move.END_TURN})
+                VanillaCheck.requireStep(sphere,m);
+            if(sphere.turn!=2 || sphere.player.hp!=52) throw new AssertionError(id);
+            return;
+        case "heart-turn3":
+            opening("heart");
+            State heart=VanillaCheck.capture();
+            for(String row:new String[]{HEART_FIRST,HEART_SECOND}) {
+                playTurn(heart,row);
+                VanillaCheck.requireStep(heart,Move.END_TURN);
+            }
+            if(heart.turn!=3 || heart.player.hp!=70 || heart.enemy(0).hp!=711) throw new AssertionError(id);
+            // The game shuffles simultaneous Ethereal triggers outside its seeded
+            // streams. Fix just this known batch before taking the turn-three root.
+            // All later comparisons, including restoration, remain order-sensitive.
+            java.util.List<AbstractCard> exhausted=AbstractDungeon.player.exhaustPile.group;
+            java.util.List<String> batch=java.util.Arrays.asList("Dazed","Void","AscendersBane");
+            if(exhausted.size()!=7) throw new AssertionError("Unexpected Heart exhaust pile");
+            exhausted.subList(4,7).sort(java.util.Comparator.comparingInt(c->batch.indexOf(c.cardID)));
+            for(int i=0;i<3;i++)
+                if(!batch.get(i).equals(exhausted.get(i+4).cardID)) throw new AssertionError("Unexpected Ethereal batch");
+            return;
+        case "sentries":
+            p=room("Watcher",12,WATCHER+7,75,84,"3 Sentries","PureWater",
+                    "Miracle,Defend_P,Strike_P,Strike_P,Vigilance,Defend_P",
+                    "Wallop+,AscendersBane,Defend_P,Strike_P,Eruption,Strike_P,Pray",
+                    new StrengthPotion(),new SpeedPotion());
+            for(int i=0;i<3;i++) {
+                AbstractMonster m=enemy(i);
+                m.currentHealth=m.maxHealth=i==0?40:45;
+                m.powers.add(new MetallicizePower(m,4));
+                m.applyPowers();
+            }
+            break;
+        case "guardian":
+            p=room("Watcher",12,WATCHER+16,35,84,"exordium.TheGuardian","PureWater,Boot,Nunchaku",
+                    "Miracle,Eruption+,Strike_P,FlurryOfBlows,Defend_P,Defend_P",
+                    "Strike_P,Strike_P,Strike_P,Defend_P,AscendersBane,Vigilance,Wallop+,Pray",
+                    new StrengthPotion(),new Ambrosia());
+            enemy(0).currentHealth=enemy(0).maxHealth=250;
+            break;
+        case "parasite":
+            p=room("Watcher",12,WATCHER+19,66,84,"city.ShelledParasite",WATER,
+                    "Miracle,Pray,Vault,Defend_P,Defend_P,Eruption+",
+                    "Strike_P,Strike_P,FlurryOfBlows,Vigilance,Strike_P,Defend_P,Wallop+,Strike_P,AscendersBane");
+            enemy(0).currentHealth=enemy(0).maxHealth=74;
+            enemy(0).currentBlock=14;
+            AbstractDungeon.aiRng=new Random(WATCHER+19);
+            Field first=enemy(0).getClass().getDeclaredField("firstMove");
+            first.setAccessible(true);
+            first.setBoolean(enemy(0),true);
+            enemy(0).rollMove();
+            enemy(0).createIntent();
+            break;
+        case "slavers":
+            p=room("Ironclad",20,IRONCLAD+23,43,82,"Slavers",EYE,
+                    "Strike_R,Bash,Dark Embrace,Pummel,AscendersBane,Defend_R,Strike_R,Defend_R,Disarm",
+                    "Ghostly Armor,Shrug It Off,Second Wind,Feel No Pain,Purity,Defend_R,Shrug It Off,Offering,"+
+                    "Defend_R,Spot Weakness+,True Grit+,Pommel Strike+,Double Tap+,Strike_R",
+                    new BlessingOfTheForge(),new AncientPotion());
+            p.gold=55;
+            for(int i=0;i<3;i++) enemy(i).currentHealth=enemy(i).maxHealth=i==1?63:49;
+            break;
+        case "sphere":
+            p=room("Ironclad",20,IRONCLAD+29,52,84,"Sentry and Sphere",EYE+",Toxic Egg 2,Singing Bowl",
+                    "Shrug It Off,Pummel,Bash,Strike_R,Defend_R,AscendersBane,Defend_R,Second Wind,Purity",
+                    "Defend_R,Pommel Strike+,Feel No Pain+,Spot Weakness+,Second Wind+,Ghostly Armor,Shrug It Off,"+
+                    "Strike_R,Dark Embrace,Disarm,Offering,True Grit+,Double Tap+,Strike_R,Defend_R",
+                    new CultistPotion(),new AncientPotion());
+            enemy(0).currentHealth=enemy(0).maxHealth=45;
+            break;
+        case "lagavulin":
+        case "lagavulin-force":
+        case "lagavulin-disabled":
+            p=room("TheSilent",20,8964379317831005466L+6,49,66,"Lagavulin","Ring of the Snake",
+                    "Survivor,Defend_G,Neutralize,Deadly Poison,Defend_G,AscendersBane,Strike_G",
+                    "Defend_G,Reflex,Strike_G,Strike_G,Strike_G,Strike_G,Acrobatics,Acrobatics,Defend_G",
+                    new BlessingOfTheForge(),new SteroidPotion());
+            enemy(0).currentHealth=enemy(0).maxHealth=115;
+            if(id.endsWith("-force")) PotionPolicy.setMode(0,p.potions.get(0).ID,PotionPolicy.Mode.FORCE);
+            if(id.endsWith("-disabled"))
+                for(int i=0;i<2;i++) PotionPolicy.setMode(i,p.potions.get(i).ID,PotionPolicy.Mode.DISABLED);
+            break;
+        case "heart":
+            p=room("Watcher",13,1392037041422416018L+55,77,77,"ending.CorruptHeart",
+                    "HolyWater,NeowsBlessing,Blood Vial,Dream Catcher,Sundial,Bottled Tornado,Pocketwatch,"+
+                    "Anchor,Sozu,OrangePellets,War Paint,Yang,Incense Burner,Lizard Tail,Torii",
+                    "Miracle,Miracle,Miracle,Adaptation+,WheelKick+,Wallop+,TalkToTheHand+,CrushJoints+",
+                    "FearNoEvil+,Vigilance+,Strike_P+,AscendersBane,Strike_P,Eruption+,Crescendo+,Strike_P,Adaptation+");
+            p.currentBlock=10;
+            enemy(0).currentHealth=800;
+            p.getRelic("NeowsBlessing").counter=-2;
+            p.powers.clear();
+            p.powers.add(new IntangiblePlayerPower(p,1));
+            p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=4;
+            p.getRelic("Sundial").counter=1;
+            p.getRelic("Incense Burner").counter=p.getRelic("Pocketwatch").counter=0;
+            break;
+        case "wish":
+            p=room("Watcher",12,WATCHER+47,58,84,"beyond.GiantHead",LATE,
+                    "Miracle,Defend_P,Tantrum+,Madness+,Strike_P,Halt,Wish+,Strike_P",
+                    "Wallop+,Eruption+,Strike_P,Vault+,FearNoEvil,Vigilance,FlurryOfBlows,Master of Strategy,AscendersBane",
+                    new SwiftPotion(),new DexterityPotion());
+            head();
+            break;
+        case "shapes":
+            p=room("Watcher",12,WATCHER+45,79,84,"beyond.Exploder,beyond.Spiker,city.SphericGuardian",LATE,
+                    "Miracle,AscendersBane,Strike_P,FlurryOfBlows,Madness+,Defend_P,Wish+,Strike_P",
+                    "Vault+,Eruption+,Master of Strategy,Tantrum+,Wallop+,Vigilance,FearNoEvil,Strike_P,Halt",
+                    new BlessingOfTheForge(),new DexterityPotion());
+            enemy(0).currentHealth=enemy(0).maxHealth=32;
+            enemy(1).currentHealth=enemy(1).maxHealth=48;
+            enemy(1).setMove((byte)1,AbstractMonster.Intent.ATTACK,9);
+            enemy(1).moveHistory.set(0,(byte)1);
+            enemy(1).createIntent();
+            break;
+        case "giant-head":
+            p=room("TheSilent",19,SILENT+41,60,77,"beyond.GiantHead",SNAKE,
+                    "Prepared,Reflex+,Crippling Poison+,Wraith Form v2+,Neutralize,Bandage Up,Eviscerate",
+                    "Wraith Form v2+,Survivor,Expertise+,Wraith Form v2+,Crippling Poison,Prepared+,Malaise,"+
+                    "Dodge and Roll,Night Terror,Calculated Gamble,Burst+,PiercingWail,AscendersBane,Deadly Poison,"+
+                    "Catalyst,Madness,Madness,Footwork,Dagger Spray+,Madness",
+                    new RegenPotion(),new SteroidPotion());
+            head();
+            break;
+        case "maw":
+            p=room("TheSilent",19,SILENT+45,77,77,"beyond.Maw",SNAKE+",HornCleat",
+                    "Footwork,Madness,Dagger Spray+,Burst+,Crippling Poison,Prepared,AscendersBane",
+                    "Dodge and Roll,Madness,Wraith Form v2+,Bandage Up,Neutralize,Prepared+,Deadly Poison,"+
+                    "Wraith Form v2+,Survivor,Calculated Gamble,Wraith Form v2+,Madness,Night Terror,PiercingWail,"+
+                    "Malaise,Crippling Poison+,Eviscerate,Reflex+,Catalyst,Expertise+",
+                    new RegenPotion(),new SteroidPotion());
+            break;
+        case "feed":
+            p=reward("Ironclad","Feed","Strike_R");
+            break;
+        case "hand-of-greed":
+            p=reward("Ironclad","Strike_R,HandOfGreed","Defend_R");
+            break;
+        case "lesson":
+            p=reward("Watcher","LessonLearned+","Strike_P");
+            break;
+        case "ritual":
+            p=reward("Ironclad","RitualDagger","Strike_R");
+            break;
+        case "genetic":
+            p=reward("Defect","Genetic Algorithm","Defend_B");
+            p.powers.add(new JuggernautPower(p,6));
+            break;
+        case "self-repair":
+            p=reward("Defect","Self Repair,Strike_B","Defend_B");
+            break;
+        case "wish-base":
+            p=reward("Watcher","Wish,Strike_P","Defend_P");
+            p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=4;
+            break;
+        case "alchemy":
+            p=room("TheSilent",0,79904,50,80,"exordium.Cultist","Letter Opener","Venomology","Defend_G");
+            p.getRelic("Letter Opener").counter=2;
+            enemy(0).currentHealth=5;
+            break;
+        case "thieves":
+            p=room("Ironclad",0,79903,50,80,"exordium.Looter,exordium.Looter","","Strike_R","Defend_R");
+            for(int i=0;i<2;i++) {
+                enemy(i).currentHealth=6;
+                enemy(i).setMove((byte)3,AbstractMonster.Intent.ESCAPE);
+                enemy(i).createIntent();
+                if(!sts1solver.reflect.Reflect.set(enemy(i).getClass(),"stolenGold",enemy(i),i==0?15:40))
+                    throw new AssertionError("missing stolenGold");
+            }
+            break;
+        default: throw new IllegalArgumentException(id);
+        }
+        p.hand.applyPowers();
+    }
+
+    private static AbstractPlayer reward(String hero,String hand,String draw) {
+        AbstractPlayer p=room(hero,0,79902,50,80,"exordium.Cultist","",hand,draw);
+        enemy(0).currentHealth=6;
+        // Permanent damage and block changes follow the master card UUID.
+        for(int i=0;i<p.hand.size();i++) {
+            AbstractCard card=p.hand.group.get(i);
+            for(AbstractCard master:p.masterDeck.group)
+                if(master.cardID.equals(card.cardID)) p.hand.group.set(i,master.makeSameInstanceOf());
+        }
+        return p;
+    }
+
+    private static void head() {
+        AbstractMonster m=enemy(0);
+        m.currentHealth=m.maxHealth=520;
+        m.setMove((byte)1,AbstractMonster.Intent.DEBUFF,-1);
+        m.moveHistory.clear();
+        m.moveHistory.add((byte)1);
+        m.createIntent();
+    }
+
+    private static String signature() {
+        return Digest.stable(Digest.ofCurrent())+RngStamp.of()+PotionPolicy.cacheTag();
+    }
+
+    private static final String HEART_FIRST="1 6* 3* 4* 5* 2 3", HEART_SECOND="5* 8* 1 7 1 9";
+    private static int playTurn(State s,String row) {
+        String[] tokens=row.split(" ");
+        for(String token:tokens)
+            VanillaCheck.requireStep(s,Move.play(token.charAt(0)-'0',token.endsWith("*")?0:-1));
+        return tokens.length;
+    }
+
+    private static void witness(int hp,int turn,String[] turns) throws Exception {
+        opening("heart");
+        State s=VanillaCheck.capture();
+        int steps=0;
+        for(int i=0;i<turns.length;i++) {
+            if(i>0) {
+                VanillaCheck.requireStep(s,Move.END_TURN);
+                steps++;
+            }
+            steps+=playTurn(s,turns[i]);
+        }
+        if(!s.won() || s.player.hp!=hp || s.turn!=turn || s.consumed!=0 || s.counter("Lizard Tail")!=-1)
+            throw new AssertionError("Heart witness failed "+s);
+        Log.info("LOCAL witness heart hp="+hp+" turn="+turn+" steps="+steps);
+    }
+
+    private static void witnesses() throws Exception {
+        // Each row is a turn. Zero-based hand slot, * targets the Heart.
+        witness(77,6,new String[]{
+                "3 5* 0",
+                "8* 0 1 5* 0 7* 7 3 8",
+                "2* 7* 4* 3* 4 1* 4 6* 6* 8* 7 8* 8* 8* 8 8* 8* 8* 8 7* 7* 7* 8* 8 7* 7*",
+                "2* 4*",
+                "3* 6* 5* 4* 8* 7* 0* 2 6* 7* 7* 9*",
+                "0* 1*"
+        });
+        witness(70,5,new String[]{
+                HEART_FIRST,HEART_SECOND,
+                "4* 0 2* 4* 4* 1* 9* 2* 4 6* 8* 8* 3 5* 7* 7* 7* 8 8* 8* 8* 8 7* 7* 7* 8* 3* 7 7* 1* 5*",
+                "3* 1* 4*",
+                "6* 6* 1* 4* 8* 7* 3* 7* 7*"
+        });
+    }
+
+    private final PrintWriter csv;
+    private final Method key,replay;
+    private final String only=System.getProperty("sts1bench.only","");
+    private int count;
+    private static final class Benefits {
+        final int maxHp, gold;
+        int upgrades, dagger, genetic, bottles;
+
+        Benefits() {
+            AbstractPlayer p=AbstractDungeon.player;
+            maxHp=p.maxHealth;
+            gold=p.gold;
+            for(AbstractCard card:p.masterDeck.group) {
+                upgrades+=card.timesUpgraded;
+                if("RitualDagger".equals(card.cardID)) dagger+=card.misc;
+                if("Genetic Algorithm".equals(card.cardID)) genetic+=card.misc;
+            }
+            for(AbstractPotion potion:p.potions) if(!(potion instanceof PotionSlot)) bottles++;
+        }
+    }
+
+    LocalGuards(PrintWriter csv,String extraColumns) throws Exception {
+        this.csv=csv;
+        csv.println("case,startHp,hp,potions,passive,turn,gold,price,witnessHp,witnessTurn,startTurn,budgetMs,"+
+                "sliceMs,rootKey,verified,postHeal,maxHpGain,upgrades,dagger,genetic,bottleDelta"+extraColumns);
+        Class<?> bench=Class.forName("sts1solver.probe.BattleBench");
+        key=bench.getDeclaredMethod("rootKey",String.class);
+        replay=bench.getDeclaredMethod("check",World.class,Solver.Result.class,java.util.function.BiFunction.class);
+        key.setAccessible(true);
+        replay.setAccessible(true);
+    }
+
+    private void check(String id) throws Exception {
+        if(!only.isEmpty() && !id.equals(only)) return;
+        opening(id);
+        verify(id,0,"");
+    }
+
+    void verify(String id,int beltProofNodes,String extra) throws Exception {
+        String before=signature();
+        int start=AbstractDungeon.player.currentHealth;
+        State opening=VanillaCheck.capture();
+        String fingerprint=(String)key.invoke(null,before+"|"+AbstractDungeon.ascensionLevel+"|"+opening.hash());
+        Benefits initial=new Benefits();
+        Log.info("LOCAL start "+id+" "+fingerprint+" "+Digest.stable(Digest.ofCurrent()));
+        Solver.clearExpandFailures();
+        World root=World.captureLive();
+        int budget=Integer.getInteger("sts1bench.budgetMs",30000);
+        QuickSession q=new QuickSession(root,budget,false);
+        int slice=Integer.getInteger("sts1bench.sliceMs",10);
+        while(!q.finished() && !q.paused()) q.advance(slice);
+        Solver.Result r=q.result();
+        if(!"verified".equals(q.numericStatus()) || q.nodes()!=0 || r==null || !r.win || !r.planVerified ||
+                !r.completeVictory || r.escaped || r.forcedUnsatisfied || !r.lineFinished || !Solver.expandFailures().isEmpty())
+            throw new AssertionError(id+" "+q.numericStatus()+" "+q.diagnostic()+" "+q.planningSummary()+" "+q.tacticalCounters());
+        Benefits[] end=new Benefits[1];
+        java.util.function.BiFunction<World,java.util.List<Action>,java.util.List<Solver.Step>> play=
+                (world,path)->Solver.replay(world,path,null,()->{
+                    end[0]=new Benefits();
+                    return r.postHeal==PostCombatHealing.bound() && r.endHp()==AbstractDungeon.player.currentHealth;
+                });
+        boolean old=Cloner.disableCloneOpt;
+        try {
+            Cloner.disableCloneOpt=true;
+            if(!(Boolean)replay.invoke(null,World.captureLive(),r,play)) throw new AssertionError(id+" replay failed");
+        } finally { Cloner.disableCloneOpt=old; }
+        String drift=VanillaCheck.mismatch(opening);
+        if(World.anyInstalled() || Driver.isInstalled() || !before.equals(signature()) || drift!=null)
+            throw new AssertionError(id+" changed the opening: "+drift);
+        if(r.plan.get(r.plan.size()-1).turnAfter!=r.predictedTurns)
+            throw new AssertionError(id+" incorrect victory turn");
+
+        Benefits last=end[0];
+        int gold=last.gold-initial.gold;
+        if(id.equals("thieves")) {
+            if(r.plan.get(0).monsterHp[1]!=0) throw new AssertionError("Missed larger stolen pile");
+            gold+=40+opening.vars.get("thiefRoomGold");
+        }
+        if(r.goldDelta!=gold) throw new AssertionError(id+" gold "+r.goldDelta+" vs "+gold);
+        int passive=0;
+        for(Solver.Step step:r.plan) passive+=step.passiveUsed;
+        if(beltProofNodes>0 && (opening.required!=0 || initial.bottles!=3 || last.bottles!=0 ||
+                r.potionsUsed!=3 || passive!=0))
+            throw new AssertionError(id+" expected three voluntary drinks on the verified route");
+        Log.info("LOCAL result "+id+" hp="+r.endHp()+" used="+r.potionsUsed+" price="+r.potionHpSpent+
+                " turn="+r.predictedTurns+" gold="+r.goldDelta+" ms="+q.measuredMs());
+        String witness=id.equals("heart")?"77,6":id.equals("heart-turn3")?"70,5":",";
+        csv.println(id+","+start+","+r.endHp()+","+(r.potionsUsed-passive)+","+
+                passive+","+r.predictedTurns+","+gold+","+r.potionHpSpent+","+witness+","+
+                opening.turn+","+budget+","+slice+","+fingerprint+",1,"+r.postHeal+","+(last.maxHp-initial.maxHp)+","+
+                (last.upgrades-initial.upgrades)+","+(last.dagger-initial.dagger)+","+(last.genetic-initial.genetic)+","+
+                (last.bottles-initial.bottles)+extra);
+        csv.flush();
+        count++;
+    }
+
+    public static void run() throws Exception {
+        try(PrintWriter out=new PrintWriter("local-guards.csv","UTF-8")) {
+            LocalGuards suite=new LocalGuards(out,"");
+            suite.check("feed");
+            suite.check("hand-of-greed");
+            suite.check("lesson");
+            suite.check("ritual");
+            suite.check("genetic");
+            suite.check("self-repair");
+            suite.check("wish-base");
+            suite.check("alchemy");
+            suite.check("thieves");
+            suite.check("sentries");
+            suite.check("guardian");
+            suite.check("parasite");
+            suite.check("slavers");
+            suite.check("sphere");
+            suite.check("sphere-turn2");
+            suite.check("lagavulin");
+            suite.check("lagavulin-force");
+            suite.check("lagavulin-disabled");
+            suite.check("wish");
+            suite.check("shapes");
+            suite.check("giant-head");
+            suite.check("maw");
+            suite.check("heart");
+            suite.check("heart-turn3");
+            if(suite.count!=(suite.only.isEmpty()?24:1) || out.checkError())
+                throw new AssertionError("Incomplete local results for "+suite.only);
+            if(suite.only.isEmpty() || suite.only.startsWith("heart")) witnesses();
+        }
+    }
+}

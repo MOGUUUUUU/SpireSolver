@@ -4,18 +4,19 @@ param(
     [string]$Cases='',
     [string[]]$Properties=@(),
     [string]$Table,
-    [switch]$Compiled, [switch]$RawDiscovery, [switch]$CompileOnly
+    [switch]$Compiled, [switch]$RawDiscovery, [switch]$CompileOnly,
+    [string]$GameDir="${env:ProgramFiles(x86)}\Steam\steamapps\common\SlayTheSpire",
+    [string]$WorkshopDir="${env:ProgramFiles(x86)}\Steam\steamapps\workshop\content\646570"
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/../../..").Path
 $artifact=(Resolve-Path -LiteralPath $Jar).Path
-$steam="${env:ProgramFiles(x86)}\Steam\steamapps"
-$game="$steam\common\SlayTheSpire"
+$game=$GameDir
 $work=(New-Item -ItemType Directory "$root/build/vanilla/$Entry/$([Guid]::NewGuid().ToString('N').Substring(0,10))").FullName
 $homeDir="$work\home"
 $tmpDir="$work\temp"
 New-Item -ItemType Directory $homeDir,$tmpDir | Out-Null
-$cp="$work;$artifact;$game\desktop-1.0.jar;$steam\workshop\content\646570\1605060445\ModTheSpire.jar;$steam\workshop\content\646570\1605833019\BaseMod.jar"
+$cp="$work;$artifact;$game\desktop-1.0.jar;$WorkshopDir\1605060445\ModTheSpire.jar;$WorkshopDir\1605833019\BaseMod.jar"
 Write-Output "Vanilla run $work"
 [IO.File]::WriteAllText("$work\run.json","{}")
 $exec=Get-Content -Raw -Encoding UTF8 "$root/tools/bench/ExecutionCheck.java"

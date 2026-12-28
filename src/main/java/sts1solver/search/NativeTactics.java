@@ -171,6 +171,9 @@ final class NativeTactics {
         return vanilla==null?finalPlannerCounts:" vanillaPass="+vanilla.pass()+" encounterPasses="+vanilla.tacticalPasses()
                 +" orderCandidates="+vanilla.orderWork()
                 +" potionCandidates="+vanilla.potionWork()
+                +" reuseActive="+vanilla.reuseActive()+" reuseAt="+vanilla.reuseAt()
+                +" reuseEntries="+vanilla.reuseEntries()+" reuseHits="+vanilla.reuseHits()
+                +" scoreHits="+vanilla.scoreHits()+" orderHits="+vanilla.orderHits()
                 +" invalid="+vanilla.invalid()
                 +" deferred="+vanilla.deferred();
     }

@@ -3,13 +3,13 @@
 [English](README.md) | 中文
 尖塔求解是一款《杀戮尖塔》单场战斗求解 Mod。它从当前回合开始寻找胜利路线，按回合列出出牌顺序、攻击目标和用药时机。
 
-[下载 Mod](https://github.com/MOGUUUUUU/sts1-solver/releases/download/v0.4.0-dev.d894f3b3/STS1-Solver.jar) · [版本说明](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3) · [玩家指南](docs/guide.zh-CN.md)
+[下载 Mod](https://github.com/MOGUUUUUU/sts1-solver/releases/download/v0.4.0/STS1-Solver.jar) · [版本说明](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0) · [玩家指南](docs/guide.zh-CN.md)
 
 ![战斗面板中的逐回合路线](docs/images/battle.png)
 
 ## 安装
 1. 在 Steam 创意工坊订阅 ModTheSpire 和 BaseMod。
-2. 退出游戏，将 [STS1-Solver.jar](https://github.com/MOGUUUUUU/sts1-solver/releases/download/v0.4.0-dev.d894f3b3/STS1-Solver.jar) 放入游戏目录下的 `mods` 文件夹。
+2. 退出游戏，将 [STS1-Solver.jar](https://github.com/MOGUUUUUU/sts1-solver/releases/download/v0.4.0/STS1-Solver.jar) 放入游戏目录下的 `mods` 文件夹。
 3. 从 Steam 选择带 Mod 启动，勾选 BaseMod 和「尖塔求解」，取消勾选旧版 STS1 Engine Solver。
 
 ## 使用

@@ -1,7 +1,9 @@
 # Changelog
 
 English | [中文](CHANGELOG.zh-CN.md)
-## Unreleased
+## 0.4.0
+- Improved combat search and potion choices, and added per-turn summaries to the battle panel.
+- Added replay checks for individual encounters and comparisons against fixed winning results.
 - Added English and Chinese documentation with language navigation.
 - Adopted [MITNC-1.0](LICENSE) for new maintainer-owned code.
 

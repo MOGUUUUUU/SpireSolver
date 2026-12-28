@@ -1,0 +1,151 @@
+case,hero,encounter,ascension,rootKey,deckSize,attacks,skills,powers,common,uncommon,rare,startHp,hp,postHeal,victoryHp,hpLoss,highLoss,potions,passive,resources,turn,gold,maxHpGain,upgrades,dagger,genetic,bottleDelta,beltProofNodes
+nob-g-discard,TheSilent,Gremlin Nob,10,O8iOcAkUKOEInUhUvWC4Fbq1JIhFBWeAhwH5lAZ8mE0,32,15,14,3,14,15,3,57,57,0,57,0,0,0,0,0,4,0,0,0,0,0,0,0
+nob-w-wrath,Watcher,Gremlin Nob,20,KWvlaC9Vt1HFMIEyZzqtR1_GcyEMWJkygJ_oJlkA-rQ,29,13,13,3,13,13,3,22,9,0,9,13,1,0,0,0,5,0,0,0,0,0,0,0
+nob-r-strength,Ironclad,Gremlin Nob,0,9iRFO1c7M8hcFEmjD1Z5CfLKby8YU6_zTLY0Y7qsz8U,27,12,12,3,12,12,3,56,56,0,56,0,0,0,0,0,3,0,0,0,0,0,0,0
+nob-r-whirlwind,Ironclad,Gremlin Nob,20,_ABPnjp8mneNU_5LbyBV3diARKQxTvFw2PIeGtGU4zI,23,10,11,2,11,10,2,20,10,0,10,10,1,0,0,0,4,0,0,0,0,0,0,0
+nob-g-envenom,TheSilent,Gremlin Nob,17,GDrRLaexiflWiCjaAK1TSIKY6LTtwAlYVTvHCFWNTHI,23,11,10,2,10,11,2,30,15,0,15,15,1,0,0,0,4,0,0,0,0,0,0,0
+nob-b-lightning,Defect,Gremlin Nob,19,kLlBXoXNmmhINzHE7_TWOYiGSy1_CAUY2xFTBcQJNdY,27,12,12,3,12,12,3,24,11,0,11,13,1,0,0,0,5,0,0,0,0,0,0,0
+nob-w-stance,Watcher,Gremlin Nob,18,JYDO5--aBQw9OLCzsPHoYObFbZT3OwdZFg7oXZdGW_w,32,14,15,3,15,14,3,29,12,0,12,17,1,0,0,0,4,0,0,0,0,0,0,0
+laga-g-skewer,TheSilent,Lagavulin,18,w_o6XrNyJvVZeyRByOuCuTF8AssIX5B-Ygg8Cjpp9_0,28,13,12,3,12,13,3,42,42,0,42,0,0,0,0,0,3,0,0,0,0,0,0,0
+laga-w-mantra,Watcher,Lagavulin,19,7_jPQqD3s2werN-Q7iPB_zYTGfUc35UhayUorGLt73A,24,11,11,2,11,11,2,49,49,0,49,0,0,0,0,0,4,0,0,0,0,0,0,0
+laga-w-pressure,Watcher,Lagavulin,18,DTaV-Ay5BYXcZwMRf4sb9u1x1F0i1lBdMzNLdJaNdGI,29,13,13,3,13,13,3,54,54,0,54,0,0,0,0,0,5,0,0,0,0,0,0,0
+laga-r-wounds,Ironclad,Lagavulin,17,W3wI46Iyt_gy8S3N2uGbw_ca-GuyHkcIlWCT94I_xTk,30,13,14,3,14,13,3,42,42,0,42,0,0,0,0,0,6,0,0,0,0,0,0,0
+laga-r-fortress,Ironclad,Lagavulin,4,xCUffg5VqVJ3OkDpeKIik_gmAsslT9Nk3mEsrsyi-sE,25,11,11,3,11,11,3,49,49,0,49,0,0,0,0,0,3,0,0,0,0,0,0,0
+laga-g-glass,TheSilent,Lagavulin,12,yJ5Rl6t74q-aSg37O2P4lSe3HIdqGhWdrUfqN9OjsyA,28,13,12,3,12,13,3,41,41,0,41,0,0,0,0,0,7,0,0,0,0,0,0,0
+sentries-g-venom,TheSilent,3 Sentries,19,lnupkHwGsQNvQIugarxHLjs--3tYTtVa2RC-krPcPzQ,27,12,12,3,12,12,3,20,10,0,10,10,1,0,0,0,4,0,0,0,0,0,0,0
+sentries-g-fumes,TheSilent,3 Sentries,15,iPUUIOR04DuSx9UayLv_h7cBTafLOmRDg-hYjbaaNts,32,15,14,3,14,15,3,53,49,0,49,4,0,0,0,0,3,0,0,0,0,0,0,0
+sentries-b-zero,Defect,3 Sentries,0,zKRQQaod4Frr9HHhvSLSUhwyQ2mgcVWKLosJwau1qcI,27,12,12,3,12,12,3,50,50,0,50,0,0,0,0,0,5,0,0,0,0,0,0,0
+sentries-r-vulnerable,Ironclad,3 Sentries,18,nUO-luOw6tPCmjB8y4h4ovXxP47XnvIlHM3svPPZz38,22,10,10,2,10,10,2,53,53,0,53,0,0,0,0,0,6,0,0,0,0,0,0,0
+sentries-r-exhaust,Ironclad,3 Sentries,20,2M9ELRGtmerHrguABbBZCHpHnIBDVCw2ogpw2hlHiak,28,12,13,3,13,12,3,20,10,0,10,10,1,0,0,0,4,0,0,0,0,0,0,0
+sentries-w-scry,Watcher,3 Sentries,20,JuRv0tL-JqPSAsZtJhW-Wje6YEncWhm_Qyb1sL55Vx4,35,16,16,3,16,16,3,57,57,0,57,0,0,0,0,0,3,0,0,0,0,0,0,0
+sentries-w-flurry,Watcher,3 Sentries,19,65uoCTUWMLx-9wwgyLVVPVwroIbslxqosQ8RNeP5yHI,21,9,10,2,10,9,2,52,51,0,51,1,0,0,0,0,3,0,0,0,0,0,0,0
+guardian-w-stance,Watcher,The Guardian,20,Afi_ats_9moJ4495wF0zIrYKjLIKGMOmrwnTYqb0zOA,25,11,11,3,11,11,3,22,2,0,2,20,1,0,0,0,9,0,0,0,0,0,0,0
+guardian-r-whirlwind,Ironclad,The Guardian,20,V9-dM6eYhJhEAPxzKG04-yZkZUPdJFaOgiz_d33z8ho,28,13,12,3,12,13,3,22,7,0,7,15,1,0,0,0,12,0,0,0,0,0,0,0
+guardian-r-blood,Ironclad,The Guardian,19,eIf1yZc6OGowGI5ahwE59V8sM_O_ly_nuWr_KGl7l54,26,12,12,2,12,12,2,24,1,0,1,23,1,0,0,0,10,0,0,0,0,0,0,0
+guardian-w-retain,Watcher,The Guardian,17,ZIuGD-W_npDeIXN1GrHLIP4HPuoEj8yH7DuXCo1twgc,32,14,15,3,15,14,3,29,12,0,12,17,1,0,0,0,8,0,0,0,0,0,0,0
+guardian-g-shiv,TheSilent,The Guardian,20,mI4w9MQL6ouFAIljO87GvR3jqxwNZ3UnjjAnftvc5S0,27,12,12,3,12,12,3,54,53,0,53,1,0,0,0,0,7,0,0,0,0,0,0,0
+guardian-g-envenom,TheSilent,The Guardian,17,XEtciAQHDIOBSO4-nW5a8sVCu_XXhg7FQ_5G52_87HE,25,11,11,3,11,11,3,46,46,0,46,0,0,0,0,0,8,0,0,0,0,0,0,0
+hexa-b-frost,Defect,Hexaghost,7,sOsh-wLoC3W10f5K5zs8UyY-whddjSjkBquhL9LqJbs,24,11,11,2,11,11,2,44,44,0,44,0,0,0,0,0,9,0,0,0,0,0,0,0
+hexa-w-wrath,Watcher,Hexaghost,18,8US_6GFGNYWfyAqd72fPOpyzKrQQ5iDrrnu_Jv5Y0_A,22,10,10,2,10,10,2,57,56,0,56,1,0,0,0,0,4,0,0,0,0,0,0,0
+hexa-w-mantra,Watcher,Hexaghost,0,wkiPXHrHwSsEtvtiTQumv-dbDbKN6himm50T1Wpt_sE,28,13,12,3,12,13,3,43,40,0,40,3,0,0,0,0,6,0,0,0,0,0,0,0
+hexa-r-wounds,Ironclad,Hexaghost,12,UAaSTOO2zPQYwLvqnjFjSsx_CPO1Ont7bSOkjNgZ5Xo,24,11,11,2,11,11,2,41,38,0,38,3,0,0,0,0,9,0,0,0,0,0,0,0
+hexa-r-strength,Ironclad,Hexaghost,20,p7V7FLei8jnSpGOLs7PgIKDbJNEeHTzdX2ZmELhJhEs,28,12,13,3,13,12,3,49,45,0,45,4,0,0,0,0,6,0,0,0,0,0,0,0
+hexa-g-discard,TheSilent,Hexaghost,20,r1HaG0aM9AmbJ2LkFnH5x9CIYLfE4jYUF2WEv_Gqstk,30,14,13,3,13,14,3,24,6,0,6,18,1,0,0,0,11,0,0,0,0,0,0,0
+hexa-g-skewer,TheSilent,Hexaghost,18,96LqW4SlFFmeJG3GKlqXNbJccDI-dFW4fZ_PpoiQFk4,18,8,8,2,8,8,2,57,54,0,54,3,0,0,0,0,5,0,0,0,0,0,0,0
+slime-g-glass,TheSilent,Slime Boss,18,bkQND4mnIZj9lYJZvfcSBRM-fp79NMJf1Zl8WCCjqiM,27,12,12,3,12,12,3,60,60,0,60,0,0,0,0,0,8,0,0,0,0,0,0,0
+slime-r-vulnerable,Ironclad,Slime Boss,15,LNbYwk3Vm7DGCF4YS8A96gk0M7HOEmuwNWJMI9881Ik,27,12,12,3,12,12,3,52,52,0,52,0,0,0,0,0,5,0,0,0,0,0,0,0
+slime-w-scry,Watcher,Slime Boss,4,fMyFVie-OeUm63A9Qq66xEArKGt-tHjyvuanMtkAXUk,24,11,11,2,11,11,2,43,43,0,43,0,0,0,0,0,4,0,0,0,0,0,0,0
+slime-r-fortress,Ironclad,Slime Boss,20,d0YhicNYYP7yqDBFOoEIPkqqzoj7U1XoyZQTCmXreRs,21,9,10,2,10,9,2,20,10,0,10,10,1,0,0,0,9,0,0,0,0,0,0,0
+slime-w-pressure,Watcher,Slime Boss,20,fCIJJbDilDW9tpumXtYm-pq_y5auuS0ys9OqcXbdoKk,23,11,10,2,10,11,2,24,12,0,12,12,1,0,0,0,7,0,0,0,0,0,0,0
+slime-g-venom,TheSilent,Slime Boss,19,Yo0drsQbcLP7XbxLMgxBYb0U4pPncg_gTVmf9PhO2WQ,24,11,11,2,11,11,2,41,41,0,41,0,0,0,0,0,5,0,0,0,0,0,0,0
+book-r-blood,Ironclad,Book of Stabbing,17,cWK99-a1hv8TbicZrczOuOTzEvG4SueWy6WZYBqMGhg,23,10,11,2,11,10,2,32,11,0,11,21,1,0,0,0,7,0,0,0,0,0,0,0
+book-w-flurry,Watcher,Book of Stabbing,20,uJb5oKR8yMi3VZMTci44pHm-6xMcJ97828ZH1DxYmGk,29,13,13,3,13,13,3,40,23,0,23,17,0,0,0,0,7,0,0,0,0,0,0,0
+book-g-fumes,TheSilent,Book of Stabbing,19,x_-bFuIP639p7lAUV3czWCmRqzWEugjMij3pz8ofCwE,26,12,12,2,12,12,2,32,2,0,2,30,1,0,0,0,5,0,0,0,0,0,0,0
+book-w-retain,Watcher,Book of Stabbing,7,CNd2uhtG4KDmumPaPt4WJZceSI_cko8x4mSxTDEIrtQ,30,13,14,3,14,13,3,51,51,0,51,0,0,0,0,0,5,0,0,0,0,0,0,0
+book-r-exhaust,Ironclad,Book of Stabbing,18,s4kPdtPeWn3P5WLA-AHeTMRGN8SQt5RJGzS_yGkobrw,28,13,12,3,12,13,3,28,12,0,12,16,1,0,0,0,4,0,0,0,0,0,0,0
+book-g-shiv,TheSilent,Book of Stabbing,20,enZ1-6wO6Ji4JEJSwxCtJr_hzXnvXb7daT3S9E5zeZ8,30,14,13,3,13,14,3,32,12,0,12,20,1,0,0,0,5,0,0,0,0,0,0,0
+leader-r-whirlwind,Ironclad,Gremlin Leader,19,E1zzOSnsjWSrRkmqAo7p41QWMy6-hvZNWxLermvXpp4,28,12,13,3,13,12,3,32,13,0,13,19,1,0,0,0,8,0,0,0,0,0,0,0
+leader-g-discard,TheSilent,Gremlin Leader,0,Yy7k_AskNaPEkc3NonCvlabyIoHe48SJEyF_L13K-1k,25,11,11,3,11,11,3,74,74,0,74,0,0,0,0,0,3,0,0,0,0,0,0,0
+leader-w-wrath,Watcher,Gremlin Leader,20,Zp2OLsFuoKUhObmbT6VkArwj6oVkxXjAppRsz72GHRU,30,14,13,3,13,14,3,35,16,0,16,19,1,1,0,1,5,0,0,0,0,0,-1,0
+leader-r-strength,Ironclad,Gremlin Leader,18,r2fxQIpwDZ59jaD_g6spK7BUc8S2hmknjqoW8Iuz9Lk,30,13,14,3,14,13,3,41,41,0,41,0,0,0,0,0,7,0,0,0,0,0,0,0
+leader-w-stance,Watcher,Gremlin Leader,20,I7BK9AgfUVkcAwQTZBFA_x31fPGG8qQiz3AcaWcl-NI,31,14,14,3,14,14,3,32,13,0,13,19,1,0,0,0,7,0,0,0,0,0,0,0
+leader-g-envenom,TheSilent,Gremlin Leader,20,2LY2XLx9VZr_U6VAd2CZOXu80sBDQ9if2oIyAEUHQDg,30,14,13,3,13,14,3,32,15,0,15,17,1,0,0,0,7,0,0,0,0,0,0,0
+leader-b-dark,Defect,Gremlin Leader,17,CSVbf-MePIxRcvCQy9PjQV-XTFwRFS79Af7OAYI4nlw,23,10,11,2,11,10,2,20,10,0,10,10,1,0,0,0,5,0,0,0,0,0,0,0
+slavers-r-fortress,Ironclad,Slavers,19,A96IHfB7cmNlcSfA7bjkJdfmpm4MVqm7BmxEB-ZH9D4,26,12,12,2,12,12,2,30,13,0,13,17,1,0,0,0,7,0,0,0,0,0,0,0
+slavers-r-wounds,Ironclad,Slavers,20,kJcB73XOo2189qk94Zk7U0-nW-4dwrRonhB2Lhhz65s,23,10,11,2,11,10,2,32,6,0,6,26,1,0,0,0,4,0,0,0,0,0,0,0
+slavers-w-pressure,Watcher,Slavers,20,bej5mBqBnVIlZ7NerwQMcJhqOj5cqDdYBQJgmEgNJIM,28,13,12,3,12,13,3,32,15,0,15,17,1,0,0,0,4,0,0,0,0,0,0,0
+slavers-w-mantra,Watcher,Slavers,18,b2Pc_0AaoN22YvWmgYJgrZlX0WBOUZm53krEaBDrzPQ,31,14,14,3,14,14,3,36,18,0,18,18,1,0,0,0,5,0,0,0,0,0,0,0
+slavers-g-skewer,TheSilent,Slavers,17,U0Rbo0zv51DRrKPSEgLfWSxVWnI_SPDbKL_wvFK9g4c,28,13,12,3,12,13,3,42,11,0,11,31,1,0,0,0,8,0,0,0,0,0,0,0
+slavers-g-glass,TheSilent,Slavers,20,yFoIs2g0CbgopydAF0IoD1sOvdULUHP2lgduwXOHEIo,29,13,13,3,13,13,3,35,6,0,6,29,1,0,0,0,5,0,0,0,0,0,0,0
+champ-r-exhaust,Ironclad,Champ,20,eTxxh8VSduWxXPV6sK7jaRvcOEeZRt4o5AMvgYwJ2N4,22,10,10,2,10,10,2,84,83,0,83,1,0,0,0,0,8,0,0,0,0,0,0,0
+champ-w-scry,Watcher,Champ,17,Zpa-pd1M96GGmO_JQsh9yGQ6Cr7LVMiwuikaVRRID-I,26,12,12,2,12,12,2,42,6,0,6,36,1,0,0,0,17,0,0,0,0,0,0,0
+champ-g-fumes,TheSilent,Champ,7,95n8Iqa6U6UThWaB3_SlUvKDp0wVqjmyz9UrjdU5Ihc,27,12,12,3,12,12,3,40,9,0,9,31,1,0,0,0,8,0,0,0,0,0,0,0
+champ-r-vulnerable,Ironclad,Champ,17,esyCUu4x2nVYK-P3xcny_Lfzjw3VndCTyfVtwxy5QOA,30,13,14,3,14,13,3,84,84,0,84,0,0,0,0,0,4,0,0,0,0,0,0,0
+champ-g-venom,TheSilent,Champ,20,ffYb84mZZBCxJsJg7Y6t45QZ3ME73HJPw_vlAtvud8Y,31,14,14,3,14,14,3,32,12,0,12,20,1,0,0,0,7,0,0,0,0,0,0,0
+champ-b-plasma,Defect,Champ,18,aSC2Ni-6BTlIoe9pSsjt010puPnEZlpGDmZHK5OATFo,30,14,13,3,13,14,3,40,16,0,16,24,1,0,0,0,10,0,0,0,0,0,0,0
+champ-w-flurry,Watcher,Champ,15,Ll5vXsQtJLT2oNUV8W3Qk-vcCJwMBPR755BB7Abss6s,24,11,11,2,11,11,2,32,13,0,13,19,1,1,0,1,10,0,0,0,0,0,-1,0
+auto-w-retain,Watcher,Automaton,17,qrsBfzVGVg3bjI6PvbqF4qdQ_JN_GgW7_15yv_iFRyI,25,11,11,3,11,11,3,42,9,0,9,33,1,0,0,0,11,0,0,0,0,0,0,0
+auto-g-shiv,TheSilent,Automaton,19,2T7kKzZPzsQ1cmvSW4nRq3i49zrIrzoM_AV3vbysdos,26,12,12,2,12,12,2,74,74,0,74,0,0,0,0,0,6,0,0,0,0,0,0,0
+auto-w-stance,Watcher,Automaton,17,DeKwAreOUPWJhGPgcscccU65Jxi2qfS76AfF7-EdrzQ,25,11,11,3,11,11,3,76,68,0,68,8,0,0,0,0,8,0,0,0,0,0,0,0
+auto-r-blood,Ironclad,Automaton,18,mL-UHF4gjI8owscbccPfSqKpix2krU2-GO6S-KDJz-Y,24,11,11,2,11,11,2,84,79,0,79,5,0,0,0,0,6,0,0,0,0,0,0,0
+auto-r-whirlwind,Ironclad,Automaton,0,kLhH7QBMLfgpzheNZLnm_RUyzXKd9Bqf6V0LZGeq9k4,29,13,13,3,13,13,3,32,5,0,5,27,1,1,0,1,10,0,5,0,0,0,-1,0
+auto-g-envenom,TheSilent,Automaton,10,d-M5raAAsmdB_GqkaQYSaklKV5F4qE-6Ys8lSOE1m3U,31,14,14,3,14,14,3,31,13,0,13,18,1,0,0,0,6,0,0,0,0,0,0,0
+collector-b-lightning,Defect,Collector,20,0VPUxtP5_tQDT7uHDUvOCYUOkj4je81CyVnXC79ewC8,26,12,12,2,12,12,2,32,13,0,13,19,1,0,0,0,17,0,0,0,0,0,0,0
+collector-w-wrath,Watcher,Collector,17,SGvu2BZI7glTD0O0Iqh9bqdb2okT52N5f8vAwljhIJc,27,12,12,3,12,12,3,42,2,0,2,40,1,1,0,1,8,0,0,0,0,0,-1,0
+collector-g-discard,TheSilent,Collector,20,mv1i-e_-w-ljTfJr-PHzJUDdzY3dwdfIimYNhsgBCxM,27,12,12,3,12,12,3,74,74,0,74,0,0,0,0,0,5,0,0,0,0,0,0,0
+collector-r-wounds,Ironclad,Collector,4,0DxxbokrE8BwjcfMe3QIyq0d1OA9ZDl-vTBY2GZy4P0,29,13,13,3,13,13,3,23,2,0,2,21,1,1,0,1,12,0,0,0,0,0,-1,0
+collector-r-strength,Ironclad,Collector,17,YX4s28n0Wqp5d03hZb8oqkA_LIMoR7viQJdz0wUzkgE,27,12,12,3,12,12,3,42,21,0,21,21,1,0,0,0,12,0,0,0,0,0,0,0
+collector-w-mantra,Watcher,Collector,17,K8ROnmE0I00b0SzU0FM4RNjbvxqmq6n1dJf1-loQyZ8,21,9,10,2,10,9,2,42,16,0,16,26,1,0,0,0,7,0,0,0,0,0,0,0
+collector-g-skewer,TheSilent,Collector,12,UiF_SIOQas-eUmfnQztgYfo3we25Yz6_H7exDRT7WGU,25,11,11,3,11,11,3,32,4,0,4,28,1,0,0,0,14,0,0,0,0,0,0,0
+head-r-vulnerable,Ironclad,Giant Head,7,SvV8-n5aWHdVzmJG9JJzJdC9s_RqmnkBdHNwFnqbV9g,26,12,12,2,12,12,2,88,88,0,88,0,0,0,0,0,5,0,0,0,0,0,0,0
+head-b-frost,Defect,Giant Head,0,P1I5k5YOI2ZrUpDFpEx5p3neMWHfoNwv0_TsPiDe7-w,25,11,11,3,11,11,3,83,83,0,83,0,0,0,0,0,10,0,0,0,0,0,0,0
+head-g-glass,TheSilent,Giant Head,17,r4OpJoQA9mkWffx84fGd7ioSOx31zxemiXae7aW7Cw4,29,13,13,3,13,13,3,78,78,0,78,0,0,0,0,0,7,0,0,0,0,0,0,0
+head-w-pressure,Watcher,Giant Head,18,1tgaapG9zbukCa8vHYj-6lyxbjoqvOOSvg29X7DF2SY,23,11,10,2,10,11,2,44,12,0,12,32,1,1,0,1,7,0,0,0,0,0,-1,0
+head-r-fortress,Ironclad,Giant Head,20,v65tyug4P2ojKBr0pNRH4CzUnU4Bj7lZ9OtopsFgE2E,20,9,9,2,9,9,2,88,88,0,88,0,0,0,0,0,6,0,0,0,0,0,0,0
+head-g-venom,TheSilent,Giant Head,15,jzgqK1E62OV42ecAGsHCSQnjY-Ye6potVICx7ibstDU,28,13,12,3,12,13,3,78,77,0,77,1,0,0,0,0,8,0,0,0,0,0,0,0
+head-w-scry,Watcher,Giant Head,19,CjdBpNtmQaUYGnrynh0Kx3Bix3FcoWFDTmaIqYfVDEo,21,9,10,2,10,9,2,44,19,0,19,25,1,0,0,0,8,0,0,0,0,0,0,0
+nemesis-g-shiv,TheSilent,Nemesis,17,bLENE_MrIjAmcP4s9nPWz17n1km__mynBKd0jk7QvuY,26,12,12,2,12,12,2,50,1,0,1,49,1,0,0,0,7,0,0,0,0,0,0,0
+nemesis-r-blood,Ironclad,Nemesis,20,K73HHBV1ngkMuxlQVfwdI9rMvMq--6MaQg3kcRdu-4o,28,12,13,3,13,12,3,48,18,0,18,30,1,0,0,0,7,0,0,0,0,0,0,0
+nemesis-w-retain,Watcher,Nemesis,20,tq0o_eo0pd9nCn0sdjfEN_gRO2jSBmJBJRxs_tS3JYM,27,12,12,3,12,12,3,50,24,0,24,26,1,0,0,0,11,0,0,0,0,0,0,0
+nemesis-w-flurry,Watcher,Nemesis,19,AbauMhKHjczBK8EII_wyxAKrYDJCepDCf1T9ZzrjyHw,28,12,13,3,13,12,3,31,8,0,8,23,1,0,0,0,11,0,0,0,0,0,0,0
+nemesis-r-exhaust,Ironclad,Nemesis,17,-39of4xob9WNzwMtvRrXjNIqAp4O10_vcgBPtlGcTfA,26,12,12,2,12,12,2,38,18,0,18,20,1,0,0,0,13,0,0,0,0,0,0,0
+nemesis-g-fumes,TheSilent,Nemesis,18,qT1DMiSxx7HwX5EdnqVFjw4j67i0MiegzPfBEOeIbOE,21,10,9,2,9,10,2,50,14,0,14,36,1,0,0,0,7,0,0,0,0,0,0,0
+repto-g-envenom,TheSilent,Reptomancer,19,-WS-0o6dUmPnrThinKb7U8Sz2rPVvx4PSyzsPRalUUI,30,14,13,3,13,14,3,54,24,0,24,30,1,0,0,0,6,0,0,0,0,0,0,0
+repto-w-stance,Watcher,Reptomancer,20,rXswYeCGDsb8iiFNBGBsvLDooAvbgpNMpqwj8AxRpXQ,25,11,11,3,11,11,3,50,6,0,6,44,1,0,0,0,7,0,0,0,0,0,0,0
+repto-g-discard,TheSilent,Reptomancer,17,vWsjFk7u-rtOyuk5yEGn8dXoj5KHup4eB3Jl1ENHbB0,27,12,12,3,12,12,3,59,25,0,25,34,1,0,0,0,7,0,0,0,0,0,0,0
+repto-r-whirlwind,Ironclad,Reptomancer,18,9bhyhRj28FTBAk1s2K2NuD3A2PCLuSvuXHy7ksT8oSQ,32,14,15,3,15,14,3,44,16,0,16,28,1,0,0,0,5,0,0,0,0,0,0,0
+repto-r-strength,Ironclad,Reptomancer,12,Q2KsKtHH2CzP-cd2DQBT9BP9jommtUUEH6dSC7Tu4SM,30,14,13,3,13,14,3,44,16,0,16,28,1,0,0,0,5,0,0,0,0,0,0,0
+repto-w-wrath,Watcher,Reptomancer,0,Cr59zQVXfVqhJlZ8-h1hgEMk_WFKPlV66YyY3F2Mf3U,24,11,11,2,11,11,2,20,9,0,9,11,1,0,0,0,12,0,0,0,0,0,0,0
+repto-b-zero,Defect,Reptomancer,17,Qh_ygh__ktn-koeGIkkMZcUVq1vfaqiVwnaUWxMwmJA,27,12,12,3,12,12,3,59,15,0,15,44,1,0,0,0,12,0,0,0,0,0,0,0
+time-g-skewer,TheSilent,Time Eater,20,UusKg3Xu9HEsbf9YJtLaFUQ4p3O-VrHRAD1As-juzOw,29,13,13,3,13,13,3,44,15,0,15,29,1,1,0,1,7,0,0,0,0,0,-1,0
+time-r-wounds,Ironclad,Time Eater,19,9kvUN8BLMxMW1OYcrqXTiDi1kkaH4JU3Nx7U8PGHQ-c,34,15,15,4,15,15,4,27,2,0,2,25,1,0,0,0,9,0,0,0,0,0,0,0
+time-g-glass,TheSilent,Time Eater,19,3BoCSxzKqitPcenrsiIqfCFBiTUYtDjBwGjJ_qnaWjQ,20,9,9,2,9,9,2,43,17,0,17,26,1,0,0,0,11,0,0,0,0,0,0,0
+time-w-mantra,Watcher,Time Eater,17,yeBsbNSjAry1hnHv-ro_nlEDrMBAUgGNzgDkBnR7K9U,27,12,12,3,12,12,3,80,80,0,80,0,0,0,0,0,6,0,0,0,0,0,0,0
+time-r-fortress,Ironclad,Time Eater,15,XHtCE4fGtcnKR-8gIHuQ7ybMX0MoDiEgFQSVz0YIL6s,24,11,11,2,11,11,2,50,11,0,11,39,1,0,0,0,8,0,0,0,0,0,0,0
+time-w-pressure,Watcher,Time Eater,4,ObftAF4tFVEVxpjiVX1ZJqEvRswmhzGtogtq1fZTnZw,25,11,11,3,11,11,3,44,4,0,4,40,1,0,0,0,14,0,0,0,0,0,0,0
+awakened-r-vulnerable,Ironclad,Awakened One,20,Ufek4UZdn4YzzZPLcs-RZSNRVo57nZVtCPS_kgMPMSc,25,11,11,3,11,11,3,32,15,0,15,17,1,0,0,0,8,0,0,0,0,0,0,0
+awakened-w-scry,Watcher,Awakened One,18,keAOtpr5Y6VLKLYJ3Hc6FyEZcJysV-v6yH8cVWwuM7M,25,11,11,3,11,11,3,24,12,0,12,12,1,0,0,0,12,0,0,0,0,0,0,0
+awakened-g-fumes,TheSilent,Awakened One,20,vDjikpxJ4-uhkGOg4iMHzdmuHvaVcQ2ci_Ejy-T3AA8,26,12,12,2,12,12,2,78,73,0,73,5,0,0,0,0,15,0,0,0,0,0,0,0
+awakened-g-venom,TheSilent,Awakened One,17,Ue4IQ7WcgZ8bGrgQhyloFuwS5Eg9S0NxzyHuwF8mcBM,33,15,15,3,15,15,3,44,21,0,21,23,1,0,0,0,20,0,0,0,0,0,0,0
+awakened-w-flurry,Watcher,Awakened One,7,MWAHwA3mzcYv8QvDD2crgauL2HtUJKX46aKo9sjhTTU,23,10,11,2,11,10,2,30,13,0,13,17,1,0,0,0,21,0,0,0,0,0,0,0
+awakened-r-exhaust,Ironclad,Awakened One,17,Bt1eGbIbH_ZFqsZCcvFHZC0nsmfOdB_qpUostNVkxBg,24,11,11,2,11,11,2,43,14,0,14,29,1,0,0,0,8,0,0,0,0,0,0,0
+twins-r-blood,Ironclad,Donu and Deca,17,6KAwz2bTO5VEbWRMbhTlNgL4f_-zO_WXIYqtKHPXDLY,29,13,13,3,13,13,3,88,75,0,75,13,0,0,0,0,7,0,0,0,0,0,0,0
+twins-w-retain,Watcher,Donu and Deca,19,3BX-Rn0Inqtro4SFA0xl7Tvehd2F982W0yBl6geTqZ0,22,10,10,2,10,10,2,59,7,0,7,52,1,0,0,0,15,0,0,0,0,0,0,0
+twins-w-stance,Watcher,Donu and Deca,10,4Ambig7Nk1ddHkSyqddBUoilgC8sfj_uAzdmvk8vjhk,26,12,12,2,12,12,2,80,80,0,80,0,0,0,0,0,6,0,0,0,0,0,0,0
+twins-b-dark,Defect,Donu and Deca,15,Xs7YDtq9YL2XfCTxt35WgEdmX9RSNdGy6s42m4ehh5A,33,15,15,3,15,15,3,37,15,0,15,22,1,0,0,0,4,0,0,0,0,0,0,0
+twins-r-whirlwind,Ironclad,Donu and Deca,18,ZoXDh2xaz47CLbcDS3_w51NFv3HqaWbYd8CqzN86V8c,27,12,12,3,12,12,3,30,13,0,13,17,1,0,0,0,5,0,0,0,0,0,0,0
+twins-g-envenom,TheSilent,Donu and Deca,0,zSLtO65WIq1V2vMrA1sMfL4m0OR1_A15xWuiwh89pxU,27,12,12,3,12,12,3,78,78,0,78,0,0,0,0,0,8,0,0,0,0,0,0,0
+twins-g-shiv,TheSilent,Donu and Deca,18,Uwtbywcs4pdD7JugSWcABLmOO7dN1A1aB6mCwLf73_g,25,11,11,3,11,11,3,44,5,0,5,39,1,0,0,0,7,0,0,0,0,0,0,0
+duo-r-wounds,Ironclad,Shield and Spear,19,N6CyfbXX4FvsjnhmOjweFzKzLWQpIk0nBMWagQ-Z6zU,24,11,11,2,11,11,2,79,35,0,35,44,1,0,0,0,4,0,0,0,0,0,0,0
+duo-r-strength,Ironclad,Shield and Spear,18,NqF3SvQN--vrwRFt8Iy3noWFBJjaucxCEUwLshQb6WQ,27,12,12,3,12,12,3,21,9,0,9,12,1,0,0,0,4,0,0,0,0,0,0,0
+duo-w-wrath,Watcher,Shield and Spear,20,_XtWrzpTZ-Ol5G3d_EGo3QwJt-YWh2B9fRqd91gzZcg,30,14,13,3,13,14,3,84,40,0,40,44,1,0,0,0,6,0,0,0,0,0,0,0
+duo-w-mantra,Watcher,Shield and Spear,12,X5bvP8pliPcL5luLJsc0WHh6fTxpJ9UYbqLM_AZbK1E,28,13,12,3,12,13,3,84,78,0,78,6,0,0,0,0,4,0,0,0,0,0,0,0
+duo-g-discard,TheSilent,Shield and Spear,19,O3zs6R8VRWp4J2YtMUWvRgSD1_YWtv3cUPrCxKl2JTY,19,8,9,2,9,8,2,57,37,0,37,20,0,0,0,0,8,0,0,0,0,0,0,0
+duo-g-skewer,TheSilent,Shield and Spear,4,NEKAVB43l9NpL7lIRyEcxUPWRotPK24pv9UnF0cUkDw,27,12,12,3,12,12,3,20,10,0,10,10,1,0,0,0,4,0,0,0,0,0,0,0
+heart-w-pressure,Watcher,The Heart,17,pbNGfcgew5gbi-qB1G_kswAYVoNB3WJN_8Ff665DxiE,24,11,11,2,11,11,2,64,17,0,17,47,1,0,0,0,9,0,0,0,0,0,0,0
+heart-g-glass,TheSilent,The Heart,20,o5hx699T4URPuWrNIsMJ4FwlDTZuUn7FTfUmY0Xoqlo,20,9,9,2,9,9,2,72,35,0,35,37,1,0,0,0,14,0,0,0,0,0,0,0
+heart-g-venom,TheSilent,The Heart,7,nuBlqJhQvpg6btTciRlDRCvVKEIKIypsH2PnmvUCcFc,26,12,12,2,12,12,2,32,14,0,14,18,1,0,0,0,8,0,0,0,0,0,0,0
+heart-r-fortress,Ironclad,The Heart,19,SIp16JOEl-rCYLH9MvSADUbtVu5OZqAdKtpq-tMkMzo,28,12,13,3,13,12,3,79,16,0,16,63,1,0,0,0,8,0,0,0,0,0,0,0
+heart-r-vulnerable,Ironclad,The Heart,20,FGvelBUPnFumR3jwyt6nMeTYzIRVEgxG0bmQicmD6Bo,23,10,11,2,11,10,2,92,34,0,34,58,1,0,0,0,6,0,0,0,0,0,0,0
+heart-w-scry,Watcher,The Heart,15,lyGLNBC9okIrb8o2xiuJifKM2rkIVZc2gKW7EgL9bJo,28,13,12,3,12,13,3,39,1,0,1,38,1,0,0,0,11,0,0,0,0,0,0,0
+heart-b-lightning,Defect,The Heart,18,GMoC9F45jN70cLpwCHv3UFbwLnJK8-8z-VjuPX5Dm2A,25,11,11,3,11,11,3,50,22,0,22,28,1,0,0,0,15,0,0,0,0,0,0,0
+belt-r-blue-slaver,Ironclad,Blue Slaver,20,ODVuUqrKJmbZz76vp01YMtOmGU1E4nWjDC8_YaU15sk,23,11,10,2,10,11,2,9,9,0,9,0,0,3,0,3,1,0,0,0,0,0,-3,71110
+belt-g-2-fungi-beasts,TheSilent,2 Fungi Beasts,20,-rF8esuLxFBVqMPxlEMfXmQjiZ4oe0IMvUWZDPSX1RI,31,14,14,3,14,14,3,5,5,0,5,0,0,3,0,3,1,0,0,0,0,0,-3,10870
+darklings-w-scry,Watcher,3 Darklings,20,AtoO0hBkftUez-KmYKAvoOglFx0IdyhCI9boUlO2BSU,27,12,12,3,12,12,3,48,21,0,21,27,1,0,0,0,7,0,0,0,0,0,0,0
+belt-b-gremlin-gang,Defect,Gremlin Gang,20,2T42wql6PrvtTK5mE_k4wKqKiDBSfMRc6X9AIvC60Wk,26,12,12,2,12,12,2,1,1,0,1,0,0,3,0,3,1,0,0,0,0,0,-3,54298
+slavers-event-w-wrath,Watcher,Colosseum Slavers,20,dLSfunbzflFsU4mtRF75JrEC9DOmxQZFedEq_bf1hlY,27,12,12,3,12,12,3,22,9,0,9,13,1,0,0,0,6,0,0,0,0,0,0,0
+arena-r-vulnerable,Ironclad,Colosseum Nobs,20,oua_GvXTFZrcBOwsckwBa340ER8hX7GIkG14GAL8oqM,22,10,10,2,10,10,2,35,7,0,7,28,1,0,0,0,5,0,0,0,0,0,0,0
+sphere-g-skewer,TheSilent,Mysterious Sphere,8,46ZNQW2RbeA3ohfPMZHo67yOEzLq7XJpYfLMqlFY_ec,29,13,13,3,13,13,3,27,12,0,12,15,1,0,0,0,4,0,0,0,0,0,0,0
+byrds-b-dark,Defect,3 Byrds,12,GFhlw0GYu5gxTHz6e4Y0NY8zqK-Ez4co8nvx-DTqwGk,22,10,10,2,10,10,2,38,38,0,38,0,0,0,0,0,5,0,0,0,0,0,0,0
+belt-w-red-slaver,Watcher,Red Slaver,20,b7C3oxRcAN9Hq2ao87S-MKElUjA5HBTAI3wGJp8fgrM,31,14,14,3,14,14,3,8,8,0,8,0,0,3,0,3,1,0,0,0,0,0,-3,5614
+fungi-r-blood,Ironclad,The Mushroom Lair,20,d_xHzTA5Hhep8upaUXST_iJe8wF575Sh1R3v-Yc0FOs,29,13,13,3,13,13,3,57,51,0,51,6,0,0,0,0,3,0,0,0,0,0,0,0
+belt-r-jaw-worm,Ironclad,Jaw Worm,20,G5VarPI6zR3VbBRVLO-DQ38SrLMY9qNdxyDKFOwkAJQ,28,12,13,3,13,12,3,4,4,0,4,0,0,3,0,3,1,0,0,0,0,0,-3,71110
+shapes-b-frost,Defect,4 Shapes,20,hGtkl5wkCG5FkZNfbqo0hJ7qG10qLTpZybcDULgTlvo,34,15,15,4,15,15,4,48,17,0,17,31,1,0,0,0,12,0,0,0,0,0,0,0
+healer-g-envenom,TheSilent,Centurion and Healer,12,4TH6HcnbkMwS8LcXL2v0GaNCdNQRlWJtoegPTd0ZaZs,25,11,11,3,11,11,3,30,13,0,13,17,1,0,0,0,4,0,0,0,0,0,0,0
+parasite-w-flurry,Watcher,Shelled Parasite and Fungi,17,QY0seeDb8Fi6SpfNm9tGnEVFlATFFkaoJQ54s_WpRyo,28,13,12,3,12,13,3,24,10,0,10,14,1,0,0,0,4,0,0,0,0,0,0,0
+sentry-b-plasma,Defect,Sentry and Sphere,20,lT4ILK6KWen8HoLuruoktD2ig9YzC11CIkiuQTXTJnw,22,10,10,2,10,10,2,20,9,0,9,11,1,0,0,0,4,0,0,0,0,0,0,0
+growth-feed,Ironclad,2 Louse,0,CVD69TIynBhkCd65EYxVWRhUscQZhqMyxvzqXqSETHk,28,12,13,3,13,12,3,75,79,0,79,-4,0,0,0,0,1,0,4,0,0,0,0,0
+growth-repair,Defect,Small Slimes,0,coZzqphQOwa-j5JaxBr9QZcCjtPU1lXqwiBxUIpm5sQ,25,11,11,3,11,11,3,55,55,10,65,-10,0,0,0,0,2,0,0,0,0,0,0,0
+growth-gold,TheSilent,2 Fungi Beasts,0,qaaxLyhDyBQw1jg9sUjucMNMHwPI8Oz4x8yryhGpcAs,24,11,11,2,11,11,2,75,75,0,75,0,0,0,0,0,1,25,0,0,0,0,0,0
+growth-potion,TheSilent,3 Louse,0,v-MN0IrYE5J5Mn7onzSoW6b19V5hzqT4jtcggWQqaKc,26,12,12,2,12,12,2,75,75,0,75,0,0,0,0,0,2,0,0,0,0,0,1,0
+growth-upgrade,Watcher,Jaw Worm,0,rp_t8rEswh-11ZJUF54pXrGUpPyURQNVPKNzqstW4I0,25,11,11,3,11,11,3,75,75,0,75,0,0,0,0,0,1,0,0,1,0,0,0,0

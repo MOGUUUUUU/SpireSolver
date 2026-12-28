@@ -11,6 +11,17 @@ For the mod, install Slay the Spire, ModTheSpire and BaseMod through Steam. Inst
 ./verify.ps1 -Suite quick -SolverJar dist/STS1-Solver.jar
 ```
 
+## How route regression checks work
+`quick` compares 192 independently replayed wins with [historical scores](tests/guard-baselines.csv). It ranks HP after victory healing first, then fewer resources used, net gold, max HP gained, permanent upgrades, Ritual Dagger damage growth, Genetic Algorithm block growth and net potion inventory change. Victory turn is recorded and checked against replay but does not affect the score. Both `tied` and `improved` pass. A worse score fails. The missing-mod-list case must safely refuse the request and reports `unsupported`.
+
+Passing establishes that the route meets this baseline. Claiming global optimality requires exhaustive search or a proof that no better legal route exists under the same opening and rules.
+
+The four reports are `guards.csv`, `native.csv`, `local-guards.csv` and `encounter-guards.csv`. The local group covers 15 [reconstructed battles](docs/benchmarks/local-guards.md) and 9 reward fixtures. Run `./bench.ps1 -Mode local-guards` for this group alone, or add `-Only heart` for the Heart opening and its two independent replay checks.
+
+The [150 encounter fixtures](tests/encounter-guards.tsv) include every elite and boss, with at least two builds per fight for each of Ironclad, Silent and Watcher. Run `./bench.ps1 -Mode encounter-guards` for this group or add `-Only heart-w-scry` for a single opening. Both scripts use four isolated game processes for this group by default. Pass `-Workers 1` for a serial run. The [coverage notes](docs/benchmarks/encounter-guards.md) describe the deck quotas, initial losses and five three-potion checks.
+
+Run `./verify.ps1 -Suite numeric-release` for each numeric release. It builds with stress tests by default. Supply `-SolverJar` to check a frozen artifact without rebuilding. Once all checks pass, it updates only strictly improved scores and records the version and SHA-256. Include the updated CSV in the release commit. Ordinary `quick` runs leave baselines unchanged.
+
 ## Submit a change
 Describe the observed behavior and provide a reproducible example. Include the commands you ran and their results.
 
