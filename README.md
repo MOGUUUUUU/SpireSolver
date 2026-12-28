@@ -23,4 +23,4 @@ The solver tracks individual cards, pile order and random streams across turns. 
 [Search architecture](SEARCH.md) · [Build and contribute](CONTRIBUTING.md)
 
 ## License
-[MITNC-1.0](LICENSE) applies to new code owned by the maintainer after the [0.4.0 development release](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3). See [license scope and credits](THIRD-PARTY-NOTICES.md).
+This project uses the [MIT License](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md) for other licenses and credits.

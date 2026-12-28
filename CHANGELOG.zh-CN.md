@@ -1,6 +1,9 @@
 # 版本记录
 
 [English](CHANGELOG.md) | 中文
+## 未发布
+- 将维护者拥有版权的代码改为采用标准 [MIT 许可证](LICENSE)。
+
 ## 0.4.1
 - 找到高战损胜局后，求解器会利用剩余时间继续寻找结算生命更高的路线。新路线须通过原版重放。
 
@@ -8,7 +11,7 @@
 - 改进战斗搜索和药水选择，在战斗面板展示逐回合摘要。
 - 新增独立遭遇重放检查，逐场对比固定胜局成绩。
 - 提供独立的中文和英文文档，可在页面顶部切换语言。
-- 维护者拥有版权的新增代码采用 [MITNC-1.0](LICENSE)。
+- 维护者拥有版权的新增代码采用 [MITNC-1.0](https://github.com/MOGUUUUUU/sts1-solver/blob/v0.4.0/LICENSE)。
 
 ## [0.4.0-dev.d894f3b3](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3)
 - 支持跨回合数值搜索、药水决策和手牌重排。

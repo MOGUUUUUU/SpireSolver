@@ -4,9 +4,7 @@ English | [中文](THIRD-PARTY-NOTICES.zh-CN.md)
 
 ## License scope
 
-[MITNC-1.0](LICENSE) applies only to original code added after commit `5a27bc1` in which the repository owner MOGUUUUUU holds copyright. In mixed files this covers only those additions. Existing MIT code, documentation and independent contributions remain under the MIT terms below unless separately licensed. Third-party materials retain their original terms. Earlier grants remain unchanged.
-
-[MITNC-1.0 source](https://github.com/the-shop/mitnc/blob/5230ebdd3ca877695d18482a0c079fd1074df595/LICENSE)
+Unless otherwise noted, the code and documentation in this project use the [MIT License](LICENSE). Third-party materials retain their original licenses and copyright notices.
 
 ## STS1 Engine Solver
 

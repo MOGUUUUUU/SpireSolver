@@ -23,4 +23,4 @@
 [搜索架构](SEARCH.md) · [构建与贡献](CONTRIBUTING.zh-CN.md)
 
 ## 许可
-[0.4.0 开发版](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3)之后由维护者拥有版权的新增代码采用 [MITNC-1.0](LICENSE)。详见[许可范围与致谢](THIRD-PARTY-NOTICES.zh-CN.md)。
+本项目采用 [MIT 许可证](LICENSE)。第三方材料的许可和版权声明见[第三方声明](THIRD-PARTY-NOTICES.zh-CN.md)。
