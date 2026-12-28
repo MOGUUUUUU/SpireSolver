@@ -195,6 +195,14 @@ public final class PassReuseTest {
         assert job.best()!=null && !job.reuseActive() && job.reuseHits()==0 && job.reuseEntries()==0;
         assert job.scoreHits()==0 && job.orderHits()==0;
         orders();
+        // Three attacks per turn still require two costly enemy turns.
+        // Exercise extra rankings and manual continuation with split slices.
+        State deep=room(49,"Strike_G");
+        deep.player.hp=22;
+        deep.player.set("Strength",1);
+        deep.hand.n=3;
+        deep.belt(0);
+        hard(deep,false);
         refineLossyWin();
         potionOnly();
         activation(40,1);

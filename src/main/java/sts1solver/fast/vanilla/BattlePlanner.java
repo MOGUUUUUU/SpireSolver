@@ -409,13 +409,13 @@ public final class BattlePlanner {
         int[] ranks;
         boolean truncated,passDone;
 
-        final boolean local;
+        final boolean requireHpGain;
         final boolean trackProgress;
         long progress=Long.MIN_VALUE;
         Beam(Mode mode,int pass,int width) { this(mode,pass,width,null); }
         Beam(Mode mode,int pass,int width,TurnStart anchor) {
-            local=anchor!=null;
-            trackProgress=extension instanceof Recovery && pass==PILOT_PASS;
+            requireHpGain=anchor!=null || extension instanceof FollowUp;
+            trackProgress=extension!=null && anchor==null && pass==PILOT_PASS;
             this.mode=mode;
             this.pass=pass;
             this.width=width;
@@ -642,7 +642,7 @@ public final class BattlePlanner {
                     int loss=root.player.hp-ItemRules.victoryHp(scratch);
                     // A refinement must improve settlement HP as well as
                     // the selected objective before replacing a complete win.
-                    if(best==null || (!local || loss<best.victoryLoss) && order.compare(loss,scratch.potionPrice,
+                    if(best==null || (!requireHpGain || loss<best.victoryLoss) && order.compare(loss,scratch.potionPrice,
                             scratch.consumed,gold,scratch.turn,best.victoryLoss,best.price,best.used,best.goldDelta,best.turn)<0) {
                         best=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
                         if(avoidableLoss()>0) enableReuse();
@@ -874,12 +874,24 @@ public final class BattlePlanner {
     private Extension extension;
     private abstract class Extension {
         Beam branch;
+        private int branchWork;
+
+        // Two extensions can take turns. Charge each only for its own
+        // candidates, including across pauses in the middle of a picker.
+        final boolean runBranch(int limit) {
+            int before=generated;
+            branch.advanceOne();
+            branchWork+=generated-before;
+            if(!branch.passDone && branchWork<limit) return false;
+            branchWork=0;
+            return true;
+        }
         abstract boolean advance();
     }
 
     // Replay the incumbent once to locate the most costly non-opening
-    // turn and the turn before it. Both searches
-    // keep the original path up to that turn, including selection ranks.
+    // turn and the turn before it. Preserve the corresponding prefixes,
+    // including selection ranks, for every ranking used at those turns.
     // Each replay step and each new candidate respects the slice budget.
     private final class Refinement extends Extension {
         final Result original=best;
@@ -913,16 +925,19 @@ public final class BattlePlanner {
                     throw new IllegalStateException("Replayed prefix does not match winner");
                 return false;
             }
-            if(branch==null) {
-                if(phase==2 || lossTurn==null || avoidableLoss()==0) return true;
-                TurnStart anchor=phase==0?lossTurn:previous;
-                if(anchor==null || anchor.prefix==null) return true;
-                Mode mode=phase==0?Mode.PROTECT:Mode.BURST;
-                phase++;
-                branch=new Beam(mode,2,WIDTH[2],anchor);
+            while(branch==null) {
+                if(lossTurn==null || avoidableLoss()==0 || phase==REFINE_MODES.length) return true;
+                // Keep the two existing passes. If the incumbent is still
+                // costly, vary the ordering at the same decision points.
+                // FollowUp already splits its allowance with a restart.
+                if(phase==2 && (extension!=this || (finished && !regular.truncated) ||
+                        !critical() || avoidableLoss()<10)) return true;
+                int slot=phase++;
+                TurnStart anchor=slot==1 || slot>=4?previous:lossTurn;
+                if(anchor==null || anchor.prefix==null) continue;
+                branch=new Beam(REFINE_MODES[slot],2,WIDTH[2],anchor);
             }
-            branch.advanceOne();
-            if(branch.passDone || generated-branch.start>=branch.width*1200) branch=null;
+            if(runBranch(phase<=2?LOCAL_LIMIT:LOCAL_LIMIT/2)) branch=null;
             return false;
         }
     }
@@ -955,18 +970,60 @@ public final class BattlePlanner {
                 int level=pilot?PILOT_PASS:WIDE_PASS;
                 branch=new Beam(RECOVERY_MODES[slot],level,WIDTH[level]);
             }
-            branch.advanceOne();
-            if(!branch.passDone && generated-branch.start<branch.width*TACTICAL_WORK_PER_SLOT) return false;
+            if(!runBranch(branch.width*TACTICAL_WORK_PER_SLOT)) return false;
             if(pilot) progress[attempt]=branch.progress;
             branch=null;
             attempt++;
-            return best!=null || attempt==RECOVERY_MODES.length*2;
+            return (best!=null && extension==this) || attempt==RECOVERY_MODES.length*2;
         }
+    }
+
+    private static final Mode[] REFINE_MODES={
+        Mode.PROTECT,Mode.BURST,      // Original pair at the loss turn and its predecessor.
+        Mode.SAVE,Mode.SYNERGY,       // Alternate orderings on the loss turn.
+        Mode.SAVE,Mode.SYNERGY        // Same orderings one turn earlier.
+    };
+    private static final int LOCAL_LIMIT=WIDTH[2]*1200;
+    private static final int FOLLOW_BLOCK=4096;
+
+    // After a recovery win, preserve its winning prefix in one search
+    // while continuing the remaining rankings from the root in the other.
+    private final class FollowUp extends Extension {
+        private final Refinement local=new Refinement();
+        private final Recovery restart;
+        private int localWork,restartWork;
+
+        FollowUp(Recovery saved) {
+            restart=saved;
+            if(saved.attempt==RECOVERY_MODES.length*2) restartWork=LOCAL_LIMIT;
+        }
+        @Override boolean advance() {
+            boolean useLocal=localWork<LOCAL_LIMIT && (restartWork>=LOCAL_LIMIT ||
+                    localWork/FOLLOW_BLOCK<=restartWork/FOLLOW_BLOCK);
+            Extension task=useLocal?local:restart;
+            int before=generated;
+            boolean done=task.advance();
+            // An exhausted search leaves its remaining budget unused.
+            int used=generated-before;
+            if(useLocal) localWork=done?LOCAL_LIMIT:localWork+used;
+            else restartWork=done?LOCAL_LIMIT:restartWork+used;
+            branch=task.branch;
+            return avoidableLoss()==0 || localWork>=LOCAL_LIMIT && restartWork>=LOCAL_LIMIT;
+        }
+    }
+
+    private boolean shouldRefine() {
+        return !refined && !requested && best!=null && best.turns>0 && critical() && avoidableLoss()>=10;
     }
 
     private boolean step() {
         if(extension!=null) {
             if(!extension.advance()) return false;
+            if(extension instanceof Recovery && shouldRefine()) {
+                refined=true;
+                extension=new FollowUp((Recovery)extension);
+                return false;
+            }
             extension=null;
             return true;
         }
@@ -975,7 +1032,7 @@ public final class BattlePlanner {
             if(!finished || !regular.truncated || generated<REUSE_CANDIDATES) return true;
             extension=new Recovery();
         } else {
-            if(refined || requested || best.turns<1 || !critical() || avoidableLoss()<10) return true;
+            if(!shouldRefine()) return true;
             refined=true;
             extension=new Refinement();
         }

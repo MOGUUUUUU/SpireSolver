@@ -1,6 +1,9 @@
 # Changelog
 
 English | [中文](CHANGELOG.zh-CN.md)
+## 0.4.1
+- After finding a costly win, the solver can use the remaining time to look for a route that preserves more HP. Replacement routes must pass native replay.
+
 ## 0.4.0
 - Improved combat search and potion choices, and added per-turn summaries to the battle panel.
 - Added replay checks for individual encounters and comparisons against fixed winning results.
