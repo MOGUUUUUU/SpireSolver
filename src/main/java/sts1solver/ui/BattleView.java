@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 import sts1solver.Gameplay.Bottle;
 import sts1solver.search.PotionPolicy;
+import sts1solver.fast.vanilla.GrowthPolicy;
+import sts1solver.fast.vanilla.GrowthPolicy.Source;
 
 /**
  * Game-independent renderer. Positions and hit regions are both in top-left pixels.
@@ -18,7 +20,14 @@ final class BattleView {
         MUTED=0x858f9f, GOLD=0xd6a34c, RED=0xe26666, GREEN=0x69b77d,
         ATTACK=0xd96363, SKILL=0x5b91d1, POWER=0xd7a84f, POTION=0x55b9a5, CHOICE=0xff8533;
     static final int GAP=12, SIDE=272+GAP;
+    private static final Source[] SOURCES=Source.values();
     static class State {
+        GrowthPolicy growth=GrowthPolicy.DEFAULT;
+        int owned;
+        void own(String id) {
+            for(Source source:SOURCES) if(source.id.equals(id)) owned|=1<<source.ordinal();
+        }
+        boolean owns(Source source) { return (owned & (1<<source.ordinal()))!=0; }
         int width=820, height=440, scroll, sideScroll, current, memory, limit, opacity=96;
         boolean collapsed, search, play, settling, ready, autoSearch, autoPlay, won, paused, refine, hasPlan, canCopy, copied, guide;
         String side="", hover="", outcome="", status="", message="", details="", notice="", speed="";
@@ -400,9 +409,12 @@ final class BattleView {
     }
     static boolean selector(String id) {
         return id.equals("seconds") || id.equals("pace") || id.equals("opacity")
-                || bottleSelector(id);
+                || id.startsWith("growth.") || bottleSelector(id);
     }
     static String choiceLabel(String id,int value) {
+        if(id.startsWith("growth.")) {
+            for(Source source:SOURCES) if(!source.card() && source.key(false).equals(id)) return "遗物   "+value+" HP";
+        }
         if(id.equals("seconds")) return value==0?"不限":value+" 秒";
         if(id.equals("pace")) return value+" ms";
         if(id.equals("opacity")) return value+"%";
@@ -435,7 +447,9 @@ final class BattleView {
         if(top<8) {
             // Compact panels can fit all presets when the list opens beside the control.
             top=Math.max(8,Math.min(h-height-8,anchorY-height/2));
-            anchorX=anchorX>=menuWidth+16?anchorX-menuWidth-5:anchorX+menuWidth+5;
+            if(anchorX>=menuWidth+16) anchorX-=menuWidth+5;
+            else if(anchorX+2*menuWidth+5<=SIDE-GAP-8) anchorX+=menuWidth+5;
+            // A wide relic menu can overlap its selector, but must stay inside the sidebar.
         }
         int index=0;
         for(int i=0;i<choices.length;i++) if(choices[i]==selected) index=i;
@@ -499,29 +513,56 @@ final class BattleView {
         text(s.dropdown.startsWith("hp")?"滚轮选择 0 至 99 HP":maxSide>0?
                 "滚轮查看更多药水    "+(start+1)+" / "+s.bottles.size():"修改后请重新搜索。",14,h-15,w-28,13,MUTED,0);
     }
-    private void growth(int w) {
-        text("盗贼战优先级",16,81,w-32,15,WHITE,0);
+    private void growth(int w,int h) {
         boolean editable=!s.play && !s.settling;
-        button("hpFirst","血量优先",16,101,115,editable);
-        button("goldFirst","金币优先",w-131,101,115,editable);
-        text(s.goldFirst?"先保住金币，可能多掉血或用药。":"先减少战损，同等战损多拿金币。",16,161,w-32,14,GOLD,0);
-        text("两种模式都优先获胜。金币包括",16,193,w-32,14,SOFT,0);
-        text("追回的赃款和盗贼战的金币奖励。",16,216,w-32,14,SOFT,0);
-        box(16,241,w-32,1,0,LINE,LINE);
-        text("其他战斗",16,267,w-32,15,WHITE,0);
-        text("血量和用药成本相同时，优先用",16,295,w-32,14,SOFT,0);
-        text("许愿等卡牌赚取更多金币。",16,318,w-32,14,SOFT,0);
+        int count=Integer.bitCount(s.owned);
+        text("已持有 "+count+" / "+SOURCES.length,96,29,103,13,count>0?GREEN:MUTED,1);
+        text("盗贼战优先级",16,74,w-32,14,WHITE,0);
+        button("hpFirst","血量优先",16,92,115,editable);
+        button("goldFirst","金币优先",w-131,92,115,editable);
+        text("成长来源",16,148,90,13,SOFT,0);
+        text("普通",105,148,72,13,SOFT,1);
+        text("升级 +",183,148,72,13,SOFT,1);
+        int rows=Math.max(1,(h-206)/46);
+        maxSide=Math.max(0,SOURCES.length-rows);
+        int start=Math.min(s.sideScroll,maxSide),index=0;
+        // Keep owned cards and relics visible first, without binding settings to row indices.
+        for(int group=0;group<2;group++) for(Source source:SOURCES) {
+            boolean owned=s.owns(source);
+            if(owned!=(group==0)) continue;
+            int row=index++-start;
+            if(row<0 || row>=rows) continue;
+            int y=162+row*46;
+            box(10,y,w-22,43,6,owned?0x192f2a:SURFACE,owned?0x38634e:LINE);
+            if(owned) box(11,y+6,3,31,1,GREEN,GREEN);
+            text(source.label,19,y+13,84,14,owned?0x91e0ad:SOFT,0);
+            text(source.effect,19,y+31,84,11,owned?0x9bbfac:MUTED,0);
+            if(source.card()) {
+                select(source.key(false),s.growth.hp(source,false),HP,105,y+5,72,editable);
+                select(source.key(true),s.growth.hp(source,true),HP,183,y+5,72,editable);
+            } else {
+                select(source.key(false),s.growth.hp(source,false),HP,105,y+5,150,editable);
+            }
+        }
+        if(maxSide>0) {
+            int track=rows*46-3,thumb=track*rows/SOURCES.length;
+            box(w-7,162,3,track,1,LINE,LINE);
+            box(w-7,162+(track-thumb)*start/maxSide,3,thumb,1,MUTED,MUTED);
+        }
+        text("每次成长都累加预算，包括重复触发。",14,h-31,w-28,12,SOFT,0);
+        text(!s.dropdown.isEmpty()?"滚轮选择 0 至 99 HP":maxSide>0?
+                "绿色为已持有   ·   滚轮查看更多":"绿色为已持有",14,h-13,w-28,12,MUTED,0);
     }
     private void sidebar(int w,int h) {
         panel(w,h);
         hit("sidebar",0,0,w,h);
         boolean pot=s.side.equals("potion");
         boolean config=s.side.equals("settings");
-        text(config?"设置":pot?"药水策略":"成长收益",14,29,172,16,WHITE,0);
+        text(config?"设置":pot?"药水策略":"局外成长",14,29,172,16,WHITE,0);
         button("close","关闭",w-66,12,54,true);
         box(12,55,w-24,1,0,BORDER,BORDER);
         if(config) settings(w,h);
         else if(pot) potions(w,h);
-        else growth(w);
+        else growth(w,h);
     }
 }

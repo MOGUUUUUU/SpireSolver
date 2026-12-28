@@ -23,7 +23,7 @@ public final class ItemRules {
 
     public static boolean canDrink(Combat c,int slot) { return ItemPotions.canDrink(c,slot); }
     public static void drink(Combat c,int slot,Unit target) { ItemPotions.drink(c,slot,target); }
-    public static void obtainPotion(Combat c) { ItemPotions.obtain(c); }
+    public static void obtainPotion(Combat c) { ItemPotions.obtain(c,null); }
 
     public static boolean canPlay(Combat c,Face f) {
         return c.s.counter(VELVET_CHOKER.id)<6;
@@ -128,9 +128,15 @@ public final class ItemRules {
             return false;
         }
         for(int i=0;i<c.s.relics.n;i++) switch(ItemIndex.relic(c.s.relics.keys[i])) {
-            case DARKSTONE_PERIAPT: c.maxHp(6); break;
-            case CERAMIC_FISH: c.gainGold(9); break;
-            case DU_VU_DOLL: c.s.counter(DU_VU_DOLL.id,c.s.vars.add(ItemFlags.CURSES,1)); break;
+            case DARKSTONE_PERIAPT:
+                c.maxHp(6);
+                c.s.award(GrowthPolicy.Source.PERIAPT,false);
+                break;
+            case CERAMIC_FISH: c.gainGold(9,GrowthPolicy.Source.FISH,false); break;
+            case DU_VU_DOLL:
+                c.s.counter(DU_VU_DOLL.id,c.s.vars.add(ItemFlags.CURSES,1));
+                c.s.award(GrowthPolicy.Source.DOLL,false);
+                break;
             default: break;
         }
         return true;
@@ -317,6 +323,7 @@ public final class ItemRules {
             c.heal(n);
             s.consumed++; s.potionPrice+=s.price[i];
             s.potions[i]=null;
+            s.brewed&=~(1<<i); s.brewedPlus&=~(1<<i);
             s.potency[i]=s.price[i]=s.policy[i]=0;
             return s.player.hp>0;
         }

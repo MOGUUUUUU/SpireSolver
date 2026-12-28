@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 import sts1solver.scenario.Synthetic;
 import sts1solver.fast.vanilla.Combat;
+import sts1solver.fast.vanilla.GrowthPolicy;
 import sts1solver.fast.vanilla.Move;
 import sts1solver.fast.vanilla.State;
 import sts1solver.util.Log;
@@ -163,6 +164,28 @@ public final class EncounterGuards {
         }
     }
 
+    // Compare the historical HP objective with all allowances set to zero.
+    // Reward fixtures also get an independent solve, native replay and restoration
+    // check under the player defaults, before the scored run on the same opening.
+    private static GrowthPolicy zeroBudget() {
+        java.util.Properties prices=new java.util.Properties();
+        GrowthPolicy.DEFAULT.save(prices);
+        prices.replaceAll((key,value)->"0");
+        return new GrowthPolicy(prices);
+    }
+
+    private static String defaultGrowth(LocalGuards suite,String[] row) throws Exception {
+        if(!"reward".equals(row[10])) return ",,,";
+        Solver.Result result=suite.verify(row[0],0,"",false);
+        int hp=result.endHp()+result.postHeal;
+        int expected="repair".equals(row[12])?0:"gold".equals(row[12])?6:3;
+        if(result.growthHp!=expected)
+            throw new AssertionError(row[0]+" default growth "+result.growthHp+" expected "+expected);
+        if("gold".equals(row[12]) && (result.goldDelta!=50 || hp<74 || result.potionsUsed!=0))
+            throw new AssertionError("Expected two upgraded Hand of Greed kills with at least 74 HP");
+        return ","+hp+","+result.goldDelta+","+result.growthHp;
+    }
+
     public static void run() throws Exception {
         String only=System.getProperty("sts1bench.only","");
         List<String> lines=Files.readAllLines(Paths.get("encounter-guards.tsv"));
@@ -171,7 +194,9 @@ public final class EncounterGuards {
         // Initialize it outside the scored rooms so -Only has the same opening.
         ExecutionCheck.room(new Synthetic.Spec(),-1);
         try(PrintWriter csv=new PrintWriter("encounter-guards.csv","UTF-8")) {
-            LocalGuards suite=new LocalGuards(csv,",deckSize,attacks,skills,powers,common,uncommon,rare,beltProofNodes");
+            LocalGuards suite=new LocalGuards(csv,",deckSize,attacks,skills,powers,common,uncommon,rare,beltProofNodes"+
+                    ",defaultVictoryHp,defaultGold,defaultGrowthHp");
+            GrowthPolicy zero=zeroBudget();
             int count=0;
             List<String> failures=new ArrayList<>();
             for(String line:lines.subList(1,lines.size())) {
@@ -187,7 +212,16 @@ public final class EncounterGuards {
                         proof.visit(VanillaCheck.capture());
                         Log.info("BELT PROOF "+id+" nodes="+proof.nodes);
                     }
-                    suite.verify(id,proof.nodes,deck+","+proof.nodes);
+                    GrowthPolicy saved=CombatObjective.growth();
+                    try {
+                        CombatObjective.setGrowth(GrowthPolicy.DEFAULT);
+                        String player=defaultGrowth(suite,row);
+                        CombatObjective.setGrowth(zero);
+                        Solver.Result fixed=suite.verify(id,proof.nodes,deck+","+proof.nodes+player,true);
+                        if(fixed.growthHp!=0) throw new AssertionError("Nonzero growth allowance in HP regression");
+                    } finally {
+                        CombatObjective.setGrowth(saved);
+                    }
                     count++;
                 } catch(Exception | AssertionError e) {
                     Log.warn("Encounter failed "+id+" "+e);

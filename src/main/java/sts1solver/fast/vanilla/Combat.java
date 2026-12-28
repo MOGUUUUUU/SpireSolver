@@ -86,6 +86,11 @@ public final class Combat {
     }
     public void forceEnd() { forceEnd=true; }
     public void energy(int n) { s.energy=Math.max(0,s.energy+n); }
+    void gainGold(int n,GrowthPolicy.Source source,boolean plus) {
+        int before=s.gold;
+        gainGold(n);
+        if(s.gold>before) s.award(source,plus);
+    }
     public void gainGold(int n) {
         if(n<=0 || s.relic("Ectoplasm")) return;
         int amount=Math.min(n,99999-s.gold);

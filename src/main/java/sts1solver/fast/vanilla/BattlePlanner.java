@@ -48,11 +48,12 @@ public final class BattlePlanner {
     }
     public static final class Result {
         // hp/loss describe the replayed combat action. victoryLoss includes room healing.
-        public final int hp,turns,price,used,loss,victoryLoss,turn,goldDelta;
+        public final int hp,turns,price,used,loss,victoryLoss,turn,goldDelta,growthHp;
         private final int maxHp,repair;
         public final VictoryOrder order;
         public final List<Move> moves;
         private Result(State root,State state,Path path,int goldDelta,VictoryOrder order) {
+            growthHp=GrowthPolicy.credit(root,state);
             this.goldDelta=goldDelta; this.order=order;
             hp=state.player.hp; loss=root.player.hp-hp; turn=state.turn;
             victoryLoss=root.player.hp-ItemRules.victoryHp(state);
@@ -63,7 +64,7 @@ public final class BattlePlanner {
             moves=Collections.unmodifiableList(Arrays.asList(route));
         }
         public TurnPlanner.Estimate estimate() {
-            return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order,maxHp,repair);
+            return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order,maxHp,repair,growthHp,price);
         }
     }
 
@@ -303,11 +304,13 @@ public final class BattlePlanner {
         boolean growth=false,earn=false;
         for(int i=1;i<=root.count();i++) {
             int kind=root.card(i).kind;
-            if(kind==CardIndex.FEED) growth=true;
+            if(kind==CardIndex.FEED || root.growth.canGrow(root.card(i))) growth=true;
             if(kind==CardIndex.WISH || kind==CardIndex.HAND_OF_GREED) earn=true;
         }
         for(int i=0;i<root.potions.length;i++)
             if(root.policy[i]>=0 && "Fruit Juice".equals(root.potions[i])) growth=true;
+        for(Unit u:root.enemies) if("WrithingMass".equals(u.id) && (root.relic("Darkstone Periapt") ||
+                root.relic("CeramicFish") || root.relic("Du-Vu Doll"))) growth=true;
         canGrow=growth;
         int pool=0;
         boolean theft=false;
@@ -507,7 +510,8 @@ public final class BattlePlanner {
             }
             // Reward setting up Repair and crossing the Meat threshold. Keep danger
             // and survival checks on current HP: a dead player cannot collect healing.
-            int value=(repair || s.relic("Meat on the Bone") ? ItemRules.victoryHp(s) : p.hp)-s.potionPrice;
+            int value=(repair || s.relic("Meat on the Bone") ? ItemRules.victoryHp(s) : p.hp)-s.potionPrice
+                    +GrowthPolicy.credit(root,s);
             int required=Integer.bitCount(s.required&~s.used);
             int weight=shorten || goldPass?16:setup?(scalingPasses==1?16:31):(pass%3==0?16:pass%3==1?31:23);
             int position=debuff+growth+orbDamage
@@ -640,10 +644,10 @@ public final class BattlePlanner {
                     if(this==regular && !rescue) primaryWin=true;
                     int gold=goldDelta(scratch);
                     int loss=root.player.hp-ItemRules.victoryHp(scratch);
-                    // A refinement must improve settlement HP as well as
-                    // the selected objective before replacing a complete win.
-                    if(best==null || (!requireHpGain || loss<best.victoryLoss) && order.compare(loss,scratch.potionPrice,
-                            scratch.consumed,gold,scratch.turn,best.victoryLoss,best.price,best.used,best.goldDelta,best.turn)<0) {
+                    int credit=GrowthPolicy.credit(root,scratch);
+                    if(best==null || (!requireHpGain || credit!=best.growthHp || loss<best.victoryLoss) &&
+                            order.compare(loss,scratch.potionPrice,scratch.consumed,gold,scratch.turn,credit,
+                                    best.victoryLoss,best.price,best.used,best.goldDelta,best.turn,best.growthHp)<0) {
                         best=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
                         if(avoidableLoss()>0) enableReuse();
                     }

@@ -76,7 +76,7 @@ final class CardWatcher {
             case JUST_LUCKY: c.scry(k); c.block(b); c.attack(m,d); break;
             case LESSON_LEARNED:
                 c.attack(m,d);
-                if (m.hp<=0 && !m.halfDead && !m.minion && !m.has("Minion")) lesson(s);
+                if (m.hp<=0 && !m.halfDead && !m.minion && !m.has("Minion")) lesson(s,f);
                 break;
             case LIKE_WATER: c.apply(p,"LikeWaterPower",k); break;
             case MASTER_REALITY: c.apply(p,"MasterRealityPower",-1); break;
@@ -185,9 +185,11 @@ final class CardWatcher {
 
     /** Lesson Learned upgrades the permanent deck, never a combat card. Only
      * the ordered set of repeatable vs single upgrades affects subsequent rolls. */
-    private static void lesson(State s) {
+    private static void lesson(State s,Face source) {
         int n=s.vars.get("card.lessons");
         if (n==0) return;
+        s.vars.add("master.upgrades",1);
+        s.award(GrowthPolicy.Source.LESSON,source.upgraded);
         int index=s.misc.random(n-1);
         if (s.vars.has("card.searing."+index)) return;
         for (int i=index+1;i<n;i++) if (s.vars.has("card.searing."+i)) {

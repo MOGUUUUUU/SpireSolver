@@ -15,6 +15,8 @@ import sts1solver.diag.BugReport;
 import sts1solver.search.Action;
 import sts1solver.search.CombatObjective;
 import sts1solver.fast.VictoryOrder;
+import sts1solver.fast.vanilla.GrowthPolicy;
+import sts1solver.fast.vanilla.GrowthPolicy.Source;
 import sts1solver.search.Limits;
 import sts1solver.search.Solver;
 import sts1solver.util.Log;
@@ -67,6 +69,7 @@ public final class BattlePanel {
         Properties p=new Properties();
         try(InputStream in=new FileInputStream(prefs())) {
             p.load(in);
+            CombatObjective.setGrowth(new GrowthPolicy(p));
             geometry.preferredX=number(p,"x",24); geometry.preferredY=number(p,"y",24);
             geometry.preferredWidth=number(p,"width",0); geometry.preferredHeight=number(p,"height",440);
             s.opacity=clamp(number(p,"opacity",96),60,100);
@@ -82,6 +85,7 @@ public final class BattlePanel {
         p.setProperty("x",""+geometry.preferredX); p.setProperty("y",""+geometry.preferredY);
         p.setProperty("width",""+geometry.preferredWidth); p.setProperty("height",""+geometry.preferredHeight);
         p.setProperty("opacity",""+s.opacity);
+        CombatObjective.growth().save(p);
         p.setProperty("guide",""+s.guide);
         p.setProperty("thiefGoldFirst",""+(CombatObjective.thiefOrder()==VictoryOrder.GOLD_FIRST));
         p.setProperty("collapsed",""+s.collapsed);
@@ -177,6 +181,14 @@ public final class BattlePanel {
             case "seconds": Budget.write(value,Budget.nodes()); break;
             case "pace": AutoPace.write(value); break;
             default:
+                if(id.startsWith("growth.")) {
+                    if(Gameplay.selectGrowth(id,value)) {
+                        changedPolicy="成长预算";
+                        noticeUntil=System.currentTimeMillis()+3500;
+                        save();
+                    }
+                    break;
+                }
                 boolean hp=id.startsWith("hp");
                 int row=Integer.parseInt(id.substring(hp?2:4));
                 if(Gameplay.selectPotion(row,expectedId,hp,value)) {
@@ -264,6 +276,19 @@ public final class BattlePanel {
             s.turns.add(t);
         }
     }
+    private static void growth() {
+        s.growth=CombatObjective.growth();
+        s.owned=0;
+        com.megacrit.cardcrawl.characters.AbstractPlayer p=com.megacrit.cardcrawl.dungeons.AbstractDungeon.player;
+        if(p==null) return;
+        for(Source source:Source.values())
+            if(!source.card() && p.hasRelic(source.id)) s.own(source.id);
+        // Include generated cards while they exist. Exhausting a card never
+        // removes its permanent copy or makes the highlight depend on success.
+        for(com.megacrit.cardcrawl.cards.CardGroup pile:new com.megacrit.cardcrawl.cards.CardGroup[]{
+                p.masterDeck,p.hand,p.drawPile,p.discardPile,p.exhaustPile,p.limbo})
+            for(AbstractCard card:pile.group) s.own(card.cardID);
+    }
     private static void refresh(long now) {
         Solver.Result r=Gameplay.currentPlan();
         s.search=Gameplay.searching(); s.play=Gameplay.executing();
@@ -321,7 +346,7 @@ public final class BattlePanel {
             s.status=s.paused?"已暂停":"等待搜索";
             s.message=Gameplay.battleStatus().replace("计算","搜索");
             if(s.message.isEmpty()) s.message="从当前局面搜索整场战斗";
-            s.details=s.goldFirst?"优先获胜，盗贼战优先保住金币":"优先获胜，战损和用药相同时多拿金币";
+            s.details=s.goldFirst?"优先获胜，盗贼战优先保住金币":"优先获胜，按成长预算和用药策略比较战损";
         }
         if(s.settling) {
             s.status="等待结算";
@@ -341,6 +366,10 @@ public final class BattlePanel {
         }
         s.bottles.clear();
         switch(s.side) {
+            case "growth":
+                growth();
+                if(s.play || s.settling) s.closeMenu();
+                break;
             case "potion":
                 s.potionsAllowed=Limits.potionsOffered();
                 for(int i=0;i<Gameplay.potionMenuRows()-1;i++) s.bottles.add(Gameplay.bottle(i));

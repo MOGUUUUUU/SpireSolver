@@ -1571,6 +1571,15 @@ public final class Gameplay {
         }
     }
 
+    public static boolean selectGrowth(String key,int value) {
+        if (pending != null || executing() || deep != null) return false;
+        sts1solver.fast.vanilla.GrowthPolicy policy=CombatObjective.growth().with(key,value);
+        if (policy==CombatObjective.growth()) return false;
+        CombatObjective.setGrowth(policy);
+        afterPolicyChange("成长预算");
+        return true;
+    }
+
     public static boolean selectGoldFirst(boolean enabled) {
         if (pending != null || executing() || deep != null ||
                 enabled == (CombatObjective.thiefOrder() == sts1solver.fast.VictoryOrder.GOLD_FIRST)) return false;

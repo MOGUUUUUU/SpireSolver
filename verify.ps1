@@ -64,6 +64,14 @@ function Invoke-CombatVerification {
             Tee-Object -FilePath "$run\potions.txt" | Write-Output
         if (!(Select-String -LiteralPath "$run\potions.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
             (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete potion checks or changed solver.' }
+        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Enemy.parasite.' -Compiled -Jar "$run\solver.jar" |
+            Tee-Object -FilePath "$run\growth-relics.txt" | Write-Output
+        if (!(Select-String -LiteralPath "$run\growth-relics.txt" -Pattern 'ITEM GROUP relic passed=2 failed=0 steps=4' -Quiet) -or
+            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete growth relic checks or changed solver.' }
+        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Victory.' -Compiled -Jar "$run\solver.jar" |
+            Tee-Object -FilePath "$run\victory-relics.txt" | Write-Output
+        if (!(Select-String -LiteralPath "$run\victory-relics.txt" -Pattern 'ITEM GROUP victory passed=16 failed=0 steps=16' -Quiet) -or
+            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete victory checks or changed solver.' }
         & "$PSScriptRoot\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
             Tee-Object -FilePath "$run\guards.txt" | Write-Output
         if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during guards" }

@@ -17,12 +17,14 @@ public final class Face {
     /** The last Spirit Shield display value before retained cards left the hand. */
     public int priorRetainBlock;
     public boolean upgraded,exhaust,exhaustOnce,ethereal,retain,selfRetain,free,purge,innate;
+    public boolean master; // Set on the UUID family root only when the permanent deck owns it.
     public boolean strike,starterStrike,starterDefend,healing;
     public Face() {}
     public Face copy() { Face f=new Face(); f.copyFrom(this); return f; }
     public void copyFrom(Face o) {
         fadedAt=o.fadedAt; flightCost=o.flightCost; shuffleBlock=o.shuffleBlock;
         priorRetainBlock=o.priorRetainBlock;
+        master=o.master;
         serial=o.serial; uuid=o.uuid; kind=o.kind; upgrades=o.upgrades;
         cost=o.cost; turnCost=o.turnCost; baseCost=o.baseCost;
         damage=o.damage; block=o.block; magic=o.magic; misc=o.misc;
@@ -35,7 +37,7 @@ public final class Face {
     }
     public boolean aimed() { return target==ENEMY || target==SELF_AND_ENEMY; }
     public boolean same(Face o) {
-        return this==o || o!=null && serial==o.serial && uuid==o.uuid && kind==o.kind && upgrades==o.upgrades &&
+        return this==o || o!=null && serial==o.serial && uuid==o.uuid && master==o.master && kind==o.kind && upgrades==o.upgrades &&
                 cost==o.cost && turnCost==o.turnCost && baseCost==o.baseCost &&
                 fadedAt==o.fadedAt && flightCost==o.flightCost && shuffleBlock==o.shuffleBlock &&
                 priorRetainBlock==o.priorRetainBlock &&

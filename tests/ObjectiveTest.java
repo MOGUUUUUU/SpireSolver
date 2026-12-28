@@ -39,6 +39,17 @@ public final class ObjectiveTest {
         Solver.Result heal = line(true, false, 31, 5, true);
         Solver.Result zero = line(true, false, 30, 1, false);
         Solver.Result escape = line(true, true, 35, 1, false);
+        Solver.Result stacked=line(true,false,25,5,false);
+        stacked.growthHp=2+3;
+        check(Solver.betterForTest(stacked,zero) && !Solver.betterForTest(zero,stacked),"Inclusive stacked budget");
+        check(sts1solver.ui.RouteMetrics.replay(stacked).improves(sts1solver.ui.RouteMetrics.replay(zero)) &&
+                sts1solver.ui.RouteMetrics.replay(stacked).loss==5,"Preview keeps actual loss");
+        stacked.growthHp=4;
+        check(!Solver.betterForTest(stacked,zero),"One HP outside the budget");
+        Solver.Result doubleFatal=line(true,false,24,2,false);
+        doubleFatal.growthHp=6;
+        check(Solver.betterForTest(doubleFatal,zero),"Two upgraded triggers cover six HP");
+        check(!Solver.betterForTest(doubleFatal,line(true,false,31,1,false)),"Seven HP exceeds six");
         Solver.Result gold = line(true, false, 30, 5, false);
         gold.goldDelta = 30;
         check(Solver.betterForTest(gold, zero), "Gold beats faster lethal on equal HP");

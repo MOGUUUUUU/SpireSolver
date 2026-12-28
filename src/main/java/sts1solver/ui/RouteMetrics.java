@@ -14,7 +14,7 @@ public final class RouteMetrics {
     public final String potionNames;
     private final int expected;
     private int currentDelta;
-    private int goldDelta;
+    private int goldDelta, growthHp;
     private VictoryOrder order=VictoryOrder.HP_FIRST;
     private boolean passive;
 
@@ -41,6 +41,7 @@ public final class RouteMetrics {
                 result.potionsUsed == 0 ? "" : PotionNames.replay(steps));
         if(result.startHp>=0 && liveHp>=0) metrics.currentDelta=liveHp-result.startHp;
         metrics.goldDelta=result.goldDelta;
+        metrics.growthHp=result.growthHp;
         metrics.order=result.order;
         for(Solver.Step step:steps) if(step.passiveUsed>0) { metrics.passive=true; break; }
         return metrics;
@@ -53,7 +54,8 @@ public final class RouteMetrics {
     public static RouteMetrics projected(TurnPlanner.Estimate estimate, int startHp, String potionName, int healing) {
         if (estimate == null) return null;
         RouteMetrics metrics=new RouteMetrics(estimate.round + 1, estimate.loss-healing, estimate.potions,
-                startHp - estimate.loss + healing, 0, potionName);
+                startHp - estimate.loss + healing, estimate.price, potionName);
+        metrics.growthHp=estimate.growthHp;
         metrics.goldDelta=estimate.goldDelta;
         metrics.order=estimate.order;
         return metrics;
@@ -84,8 +86,8 @@ public final class RouteMetrics {
     }
 
     public boolean improves(RouteMetrics prior) {
-        return prior == null || order.compare(loss, expected, potions, goldDelta, turns,
-                prior.loss, prior.expected, prior.potions, prior.goldDelta, prior.turns) < 0;
+        return prior == null || order.compare(loss, expected, potions, goldDelta, turns, growthHp,
+                prior.loss, prior.expected, prior.potions, prior.goldDelta, prior.turns, prior.growthHp) < 0;
     }
 
     public String budget() {

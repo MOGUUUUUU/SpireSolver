@@ -52,6 +52,7 @@ public final class VanillaItemTest {
         Potion p=s.itemPool.generate(rng),q=s.itemPool.generate(rng);
         s.itemPool.generate(rng);
         new Combat(a).step(Move.drink(1,-1));
+        assert GrowthPolicy.credit(s,a)==0; // Entropic Brew is not Alchemize.
         assert Arrays.equals(a.potions,new String[]{FIRE_POTION.id,p.id,q.id});
         assert a.potency[0]==40 && a.potency[1]==p.potency(3,true) && a.potency[2]==q.potency(3,true);
         assert a.price[0]==6 && a.policy[1]==0 && a.potionRng.same(rng);
@@ -104,10 +105,29 @@ public final class VanillaItemTest {
         State s=duel(OMAMORI,DARKSTONE_PERIAPT,CERAMIC_FISH,BLOODY_IDOL);
         Combat c=new Combat(s);
         s.counter(OMAMORI.id,1);
-        assert !ItemRules.obtainCurse(c);
+        assert !ItemRules.obtainCurse(c) && s.growthHp==0;
         assert s.gold==0 && s.player.hp==40 && s.player.maxHp==80 && s.counter(OMAMORI.id)==0;
         assert ItemRules.obtainCurse(c);
-        assert s.gold==9 && s.player.hp==51 && s.player.maxHp==86;
+        assert s.gold==9 && s.player.hp==51 && s.player.maxHp==86 && s.growthHp==4;
+        assert ItemRules.obtainCurse(c) && s.growthHp==8;
+        State root=duel();
+        State brew=root.copy();
+        Face card=CardIndex.create("Venomology",true);
+        ItemPotions.obtain(new Combat(brew),card);
+        assert GrowthPolicy.credit(root,brew)==3;
+        State batch=brew.copy();
+        ItemPotions.obtain(new Combat(batch),card);
+        assert GrowthPolicy.credit(root,batch)==6;
+        ItemPotions.obtain(new Combat(batch),CardIndex.create("Venomology",false));
+        assert GrowthPolicy.credit(root,batch)==8;
+        ItemPotions.obtain(new Combat(batch),card);
+        assert GrowthPolicy.credit(root,batch)==8; // No empty slot.
+        brew.counter(SOZU.id,-1);
+        ItemPotions.obtain(new Combat(brew),card);
+        assert GrowthPolicy.credit(root,brew)==3;
+        give(brew,0,FAIRY_POTION,0,0);
+        new Combat(brew).loseHp(200);
+        assert GrowthPolicy.credit(root,brew)==0;
     }
     private static void limits() {
         State s=duel(VELVET_CHOKER);

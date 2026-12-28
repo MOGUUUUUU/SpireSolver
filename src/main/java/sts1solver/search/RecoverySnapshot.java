@@ -25,6 +25,7 @@ import com.megacrit.cardcrawl.stances.NeutralStance;
 import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
 import sts1solver.drive.Driver;
 import sts1solver.fast.RecoveryFinish;
+import sts1solver.fast.vanilla.GrowthPolicy;
 import sts1solver.fast.RecoveryFinish.Card;
 import sts1solver.fast.RecoveryFinish.State;
 import sts1solver.mirror.CardPrint;
@@ -44,6 +45,15 @@ final class RecoverySnapshot {
     private final RecoveryFinish plan;
     private final int hp,turn;
     private int victoryHeal;
+    private final GrowthPolicy growth=CombatObjective.growth();
+    int growthHp() {
+        int total=0;
+        for(int i=0;i<plan.length();i++) {
+            int gain=plan.at(i+1).maxHp-plan.at(i).maxHp;
+            if(gain>0) total+=growth.hp(GrowthPolicy.Source.FEED,gain==4);
+        }
+        return total;
+    }
     private final String[] uuids,prints,enemies;
     private final String rng,reason;
     private boolean attempted;
@@ -154,6 +164,9 @@ final class RecoverySnapshot {
                 if(pile==p.exhaustPile) continue;
                 switch(k) {
                     case FEED:
+                        // An inverted price invalidates the largest-Feed shortcut.
+                        if(CombatObjective.growth().hp(GrowthPolicy.Source.FEED,false)>
+                                CombatObjective.growth().hp(GrowthPolicy.Source.FEED,true)) return null;
                         // At most one Feed per non-reviving enemy. Keep the
                         // largest n rewards across all still-reachable copies.
                         recovery=true;
@@ -255,6 +268,7 @@ final class RecoverySnapshot {
         for(int remaining:last.monsterHp) if(remaining>0) return null;
         Solver.Result result=new Solver.Result(steps,true,0,turn,0,0,System.currentTimeMillis()-startedAt,
                 reason,0,0,Collections.<String>emptyList(),false,0,0,0,size,0,false);
+        result.growthHp=growthHp();
         result.startHp=hp; result.netHpValue=hp-last.hp;
         result.projected=plan.generated; result.planRequested=size;
         result.planVerified=result.lineFinished=result.terminal=true;

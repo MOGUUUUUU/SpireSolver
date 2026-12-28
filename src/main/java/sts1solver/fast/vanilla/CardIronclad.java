@@ -62,7 +62,10 @@ final class CardIronclad {
             case EXHUME: exhume(c); break;
             case FEED:
                 c.attack(m,d);
-                if (m.hp<=0 && !m.halfDead && !m.minion && !m.has("Minion")) c.maxHp(k);
+                if (m.hp<=0 && !m.halfDead && !m.minion && !m.has("Minion")) {
+                    c.maxHp(k);
+                    s.award(GrowthPolicy.Source.FEED,f.upgraded);
+                }
                 break;
             case FEEL_NO_PAIN: c.apply(p,"Feel No Pain",k); break;
             case FIEND_FIRE: {

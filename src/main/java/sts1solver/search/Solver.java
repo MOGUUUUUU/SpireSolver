@@ -847,8 +847,8 @@ public final class Solver {
         if (result.planVerified != result2.planVerified) return result.planVerified;
         if (result.win && !result.escaped && result2.win && !result2.escaped)
             return result.order.compare(netValueOf(result), result.potionHpSpent, result.potionsUsed,
-                    result.goldDelta, result.predictedTurns, netValueOf(result2), result2.potionHpSpent,
-                    result2.potionsUsed, result2.goldDelta, result2.predictedTurns) < 0;
+                    result.goldDelta, result.predictedTurns, result.growthHp, netValueOf(result2), result2.potionHpSpent,
+                    result2.potionsUsed, result2.goldDelta, result2.predictedTurns, result2.growthHp) < 0;
         return CombatObjective.compare(result.win, result.escaped, netValueOf(result), result.potionHpSpent,
                 result.potionsUsed, result.predictedTurns, result2.win, result2.escaped,
                 netValueOf(result2), result2.potionHpSpent, result2.potionsUsed, result2.predictedTurns) < 0;
@@ -3495,7 +3495,7 @@ public final class Solver {
         public final List<Step> plan;
         public final boolean win;
         public final int hpLoss;
-        public int goldDelta;
+        public int goldDelta, growthHp;
         public sts1solver.fast.VictoryOrder order = sts1solver.fast.VictoryOrder.HP_FIRST;
         public final int potionsUsed;
         /** Sum of the SMART expectations, kept separate from actual HP loss. */

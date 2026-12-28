@@ -51,6 +51,7 @@ public final class VanillaSnapshot {
         if(!p.blights.isEmpty()) throw unknown("灾厄",p.blights.get(0).blightID);
         if(p.hand.size()>10) throw unknown("手牌数量",p.hand.size());
         State start=capture();
+        start.growth=CombatObjective.growth();
         // BronzeOrb.takeTurn always looks up the automaton for its block
         // action. A synthetic orphan would give the engine a null target.
         boolean orb=false,automaton=false;
@@ -214,6 +215,8 @@ public final class VanillaSnapshot {
         group(s.playedCards,a.cardsPlayedThisCombat); group(s.playedThisTurn,a.cardsPlayedThisTurn);
         for(AbstractCard f:p.masterDeck.group) {
             stock(f,"cards","牌库");
+            Integer family=families.get(f.uuid);
+            if(family!=null && f.cardID.equals(s.card(family).id)) s.edit(family).master=true;
             if("Parasite".equals(f.cardID)) s.vars.add("master.Parasite",1);
         }
         s.played=s.playedThisTurn.n;

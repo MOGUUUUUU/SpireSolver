@@ -17,6 +17,13 @@ public final class State {
     public int turn=1,ascension,energy=3,recharge=3,handSize=5,gold,orbSlots,orbCount,stanceTurns,mantra;
     public int played,attacks,skills,powers,discarded,playedCombat,consumed,potionPrice;
     public int required,used;
+    public GrowthPolicy growth=GrowthPolicy.DEFAULT;
+    public int growthHp,brewed,brewedPlus;
+
+    void award(GrowthPolicy.Source source,boolean plus) {
+        growthHp+=growth.hp(source,plus);
+    }
+
     public String stance="Neutral";
     public boolean playerTurn=true,ended,escaped,fastConfirm;
     public final Unit player=new Unit();
@@ -141,6 +148,7 @@ public final class State {
         played=o.played; attacks=o.attacks; skills=o.skills; powers=o.powers;
         discarded=o.discarded; playedCombat=o.playedCombat;
         consumed=o.consumed; potionPrice=o.potionPrice; required=o.required; used=o.used;
+        growth=o.growth; growthHp=o.growthHp; brewed=o.brewed; brewedPlus=o.brewedPlus;
         playerTurn=o.playerTurn; ended=o.ended; escaped=o.escaped; fastConfirm=o.fastConfirm;
         player.copyFrom(o.player);
         if(enemies.length!=o.enemies.length) enemies=new Unit[o.enemies.length];
@@ -192,6 +200,7 @@ public final class State {
     public boolean same(State o) {
         if(this==o) return true;
         if(o==null || turn!=o.turn || energy!=o.energy || played!=o.played || count!=o.count ||
+                growthHp!=o.growthHp || brewed!=o.brewed || brewedPlus!=o.brewedPlus ||
                 consumed!=o.consumed || required!=o.required || used!=o.used || potionPrice!=o.potionPrice ||
                 attacks!=o.attacks || skills!=o.skills || powers!=o.powers || discarded!=o.discarded ||
                 playedCombat!=o.playedCombat || ascension!=o.ascension ||

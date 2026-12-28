@@ -25,6 +25,11 @@ final class CardOps {
     }
 
     static void increaseMisc(State s,Face f,int amount) {
+        if(s.card(f.uuid).master) {
+            boolean dagger=f.kind==RITUAL_DAGGER;
+            s.vars.add(dagger?"master.dagger":"master.genetic",amount);
+            s.award(dagger?GrowthPolicy.Source.DAGGER:GrowthPolicy.Source.GENETIC,f.upgraded);
+        }
         for (int i=1;i<=s.count();i++) if (s.card(i).uuid==f.uuid) {
             Face h=s.edit(i);
             h.misc+=amount;

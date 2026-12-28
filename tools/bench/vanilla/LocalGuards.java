@@ -389,6 +389,10 @@ public final class LocalGuards {
     }
 
     void verify(String id,int beltProofNodes,String extra) throws Exception {
+        verify(id,beltProofNodes,extra,true);
+    }
+
+    Solver.Result verify(String id,int beltProofNodes,String extra,boolean record) throws Exception {
         String before=signature();
         int start=AbstractDungeon.player.currentHealth;
         State opening=VanillaCheck.capture();
@@ -423,6 +427,17 @@ public final class LocalGuards {
             throw new AssertionError(id+" incorrect victory turn");
 
         Benefits last=end[0];
+        switch(id) {
+            case "feed": case "hand-of-greed": case "ritual": case "genetic": case "wish-base": case "alchemy":
+                if(r.growthHp!=2) throw new AssertionError(id+" growth budget "+r.growthHp);
+                break;
+            case "lesson": case "wish":
+                if(r.growthHp!=3) throw new AssertionError(id+" upgraded growth budget "+r.growthHp);
+                break;
+            case "self-repair": case "thieves":
+                if(r.growthHp!=0) throw new AssertionError(id+" unexpected growth");
+                break;
+        }
         int gold=last.gold-initial.gold;
         if(id.equals("thieves")) {
             if(r.plan.get(0).monsterHp[1]!=0) throw new AssertionError("Missed larger stolen pile");
@@ -436,6 +451,7 @@ public final class LocalGuards {
             throw new AssertionError(id+" expected three voluntary drinks on the verified route");
         Log.info("LOCAL result "+id+" hp="+r.endHp()+" used="+r.potionsUsed+" price="+r.potionHpSpent+
                 " turn="+r.predictedTurns+" gold="+r.goldDelta+" ms="+q.measuredMs());
+        if(!record) return r;
         String witness=id.equals("heart")?"77,6":id.equals("heart-turn3")?"70,5":",";
         csv.println(id+","+start+","+r.endHp()+","+(r.potionsUsed-passive)+","+
                 passive+","+r.predictedTurns+","+gold+","+r.potionHpSpent+","+witness+","+
@@ -444,6 +460,7 @@ public final class LocalGuards {
                 (last.bottles-initial.bottles)+extra);
         csv.flush();
         count++;
+        return r;
     }
 
     public static void run() throws Exception {

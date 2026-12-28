@@ -3,6 +3,7 @@ package sts1solver.ui;
 import javax.imageio.ImageIO;
 import java.io.File;
 import sts1solver.Gameplay.Bottle;
+import sts1solver.fast.vanilla.GrowthPolicy.Source;
 import sts1solver.search.PotionPolicy.Mode;
 import static sts1solver.ui.BattleView.*;
 
@@ -190,12 +191,33 @@ public class BattleViewTest {
               "No action or auto-play toggle can bypass an outstanding settlement");
         check("close".equals(view.at(s.width+SIDE-42,28)),"A stopped execution does not lock the sidebar");
         s.side="growth";
+        s.own("Wish"); s.own("CeramicFish");
+        check(s.owns(Source.WISH) && s.owns(Source.FISH) && !s.owns(Source.FEED),"Ownership before a win");
+        check(!selector(new BattleView(s).at(left+125,185)),"No budget change while settling");
         check(!"goldFirst".equals(new BattleView(s).at(left+180,115)),"No priority change while settling");
         s.settling=false;
         view=new BattleView(s);
         check("hpFirst".equals(view.at(left+70,115)) && "goldFirst".equals(view.at(left+180,115)),
                 "Both thief priorities are clickable");
         save(view,"growth");
+        check(Source.WISH.key(false).equals(view.at(left+125,185)) &&
+              Source.WISH.key(true).equals(view.at(left+214,185)),"Owned card has two independent budgets");
+        check(Source.FISH.key(false).equals(view.at(left+214,231)),"Owned relic has one budget");
+        check((view.image.getRGB(left+12,182)&0xffffff)==GREEN,"Highlight ownership before growth");
+        s.dropdown=Source.FISH.key(false);
+        view=new BattleView(s);
+        check("pick:growth.FISH:0".equals(view.at(left+145,112)),"Wide relic dropdown stays inside the panel");
+        s.closeMenu();
+        s.dropdown=Source.WISH.key(true);
+        s.menuScroll=92;
+        view=new BattleView(s);
+        check(view.maxMenu==92 && "pick:growth.WISH.plus:99".equals(view.at(left+140,265)),
+                "Growth menu reaches 99 HP");
+        s.closeMenu();
+        s.sideScroll=view.maxSide;
+        view=new BattleView(s);
+        check(Source.DOLL.key(false).equals(view.at(left+214,369)),"All growth sources reachable");
+        s.sideScroll=0;
         s.side="settings"; s.seconds=10; s.pace=450;
         view=new BattleView(s);
         save(view,"settings");

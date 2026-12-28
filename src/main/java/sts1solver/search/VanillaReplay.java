@@ -27,6 +27,14 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
     private final List<List<Choices.Window>> choices=new ArrayList<>();
     private String reason="";
     private boolean attempted;
+    private int upgrades,dagger,genetic;
+    private void deckDelta(int sign) {
+        for(AbstractCard card:AbstractDungeon.player.masterDeck.group) {
+            upgrades+=sign*card.timesUpgraded;
+            if("RitualDagger".equals(card.cardID)) dagger+=sign*card.misc;
+            if("Genetic Algorithm".equals(card.cardID)) genetic+=sign*card.misc;
+        }
+    }
     private Script opening;
     String reason() { return reason; }
 
@@ -51,6 +59,7 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         return null;
     }
     @Override public Action apply(int i) {
+        if(i==0) deckDelta(-1);
         State before=states.get(i);
         String error=VanillaCompare.mismatch(before,physical);
         if(error!=null) return refuse(i,"起点 "+error);
@@ -178,7 +187,14 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         }
     }
     @Override public boolean getAsBoolean() {
-        String diff=VanillaCompare.mismatch(states.get(states.size()-1),physical);
+        State end=states.get(states.size()-1);
+        deckDelta(1);
+        if(upgrades!=end.vars.get("master.upgrades") || dagger!=end.vars.get("master.dagger")
+                || genetic!=end.vars.get("master.genetic")) {
+            refuse(route.moves.size()-1,"永久牌组成长不一致");
+            return false;
+        }
+        String diff=VanillaCompare.mismatch(end,physical);
         if(diff!=null) { refuse(route.moves.size()-1,"终局 "+diff); return false; }
         return true;
     }
@@ -246,6 +262,7 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
             steps.get(i).fadedBatches=ReplayEquivalence.batches(states.get(i+1));
         result.startHp=states.get(0).player.hp;
         result.goldDelta=route.goldDelta;
+        result.growthHp=route.growthHp;
         result.order=route.order;
         result.netHpLoss=Math.max(0,route.victoryLoss);
         result.netHpValue=route.loss;

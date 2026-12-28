@@ -1279,7 +1279,8 @@ final class NativeTactics {
     private boolean plan(long deadline,long timeLeft) {
         long grantEnd=timeLeft==Long.MAX_VALUE?Long.MAX_VALUE:System.nanoTime()+timeLeft;
         if(finish!=null) {
-            if(finish.solve()) finishWin=new Estimate(in.hp-finish.finalHp(),0,0);
+            if(finish.solve()) finishWin=new Estimate(in.hp-finish.finalHp(),0,0,0,
+                    sts1solver.fast.VictoryOrder.HP_FIRST,-1,-1,finish.growthHp(),0);
             generated=finish.generated();
             expanded=finish.expanded();
             in.kernelSteps=finish.kernelSteps();
@@ -1415,9 +1416,9 @@ final class NativeTactics {
         Estimate win=candidate();
         if(win==null || retained!=null && win.order.compare(
                 vanilla!=null?vanilla.best().victoryLoss:finish!=null?finish.victoryLoss():in.victoryLoss(win.loss),
-                potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,
+                potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,win.growthHp,
                 Solver.netValueOf(retained),retained.potionHpSpent,
-                retained.potionsUsed,retained.goldDelta,retained.predictedTurns)>=0) {
+                retained.potionsUsed,retained.goldDelta,retained.predictedTurns,retained.growthHp)>=0) {
             pending=false;
             outcome=proved?"proved":win==null?"incomplete":"retained";
             if(win==null && finish!=null) outcome="unsupported";
