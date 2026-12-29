@@ -73,13 +73,72 @@ public final class RevisitTest {
         Result cheaper=play(s,Move.END_TURN,Move.play(0,0));
         assert line.hp==30 && line.used==1 && cheaper.hp==22 && cheaper.used==0;
         assert cheaper.victoryLoss+cheaper.price<line.victoryLoss+line.price;
-        BattlePlanner p=new BattlePlanner(s);
-        BattlePlanner.Revisit follow=p.new Revisit();
-        while(follow.pending(line)) {
-            if(follow.advance(line)!=line) throw new AssertionError("Sacrificed health to save a potion");
+        for(ActionHistory history:new ActionHistory[]{null,new ActionHistory()}) {
+            BattlePlanner p=new BattlePlanner(s);
+            BattlePlanner.Revisit follow=p.new Revisit(history);
+            while(follow.pending(line)) {
+                if(follow.advance(line)!=line) throw new AssertionError("Sacrificed health to save a potion");
+            }
+            assert follow.work>line.moves.size() && follow.improvements==0;
+            assert p.invalid()==0 && p.guideWin()==null;
         }
-        assert follow.work>line.moves.size() && follow.improvements==0;
-        assert p.invalid()==0 && p.guideWin()==null;
+    }
+
+    private static void evidence() {
+        State s=room(80,8);
+        s.hand.add(s.create("Inflame",false));
+        s.hand.add(s.create("Strike_R",false));
+        s.hand.add(s.create("Strike_R",true));
+        s.belt(2);
+        s.potions[0]="Block Potion";
+        s.potions[1]="Dexterity Potion";
+        s.playedThisTurn.add(s.create("Defend_R",false));
+        State original=s.copy();
+        Move play=Move.play(1,0),power=Move.play(0,-1),drink=Move.drink(0,-1);
+        ActionHistory h=new ActionHistory();
+        h.begin();
+        h.remember(s,play);
+        int one=h.bonus(s,play);
+        assert one>0 && one==h.bonus(s,Move.play(2,0));
+        assert h.bonus(s,Move.play(1,1))<one;
+        assert h.bonus(s,drink)==0 && h.bonus(s,power)==0 && h.bonus(s,Move.select(1))==0;
+        h.remember(s,play);
+        assert one==h.bonus(s,play);
+        h.remember(s,power);
+        h.remember(s,drink);
+        assert h.bonus(s,Move.drink(1,-1))==0;
+        State later=s.copy();
+        later.turn++;
+        assert h.bonus(later,power)<h.bonus(s,power) && h.bonus(later,drink)<h.bonus(s,drink);
+        later.turn--;
+        later.playedThisTurn.clear();
+        assert h.bonus(later,play)<one;
+        for(int i=0;i<12;i++) {
+            h.begin();
+            h.remember(s,play);
+        }
+        assert h.bonus(s,play)==4*one && s.same(original);
+        assert new ActionHistory().bonus(s,play)==0;
+    }
+
+    private static void learned() {
+        State s=room(6,8);
+        s.handSize=1;
+        s.hand.add(s.create("Defend_R",false));
+        s.draw.add(s.create("Strike_R",false));
+        s.draw.add(s.create("Defend_R",false));
+        Result line=play(s,Move.END_TURN,Move.END_TURN,Move.play(0,0));
+        BattlePlanner p=new BattlePlanner(s);
+        BattlePlanner.Revisit follow=p.new Revisit(new ActionHistory());
+        while(follow.pending(line)) {
+            int work=p.generated();
+            line=follow.advance(line);
+            assert p.generated()-work<=1 && p.generated()==follow.work;
+            if(p.generated()>10000) throw new AssertionError("Repeated a learned pass");
+        }
+        assert line.hp==24 && follow.improvements>0 && follow.reviews>=2 && follow.history.hits>0;
+        assert play(s,line.moves.toArray(new Move[0])).hp==24;
+        assert p.guideWin()==null && p.invalid()==0;
     }
 
     private static void lateLoss() {
@@ -107,7 +166,7 @@ public final class RevisitTest {
         for(int i=0;i<5;i++) s.hand.add(s.create("Strike_R",false));
         State initial=s.copy();
         BattlePlanner whole=new BattlePlanner(s).searchToLimit(),sliced=new BattlePlanner(s).searchToLimit();
-        int cap=500000;
+        int cap=1200000;
         whole.advanceTo(cap);
         for(int stop=0;stop<cap && !sliced.finished();) {
             stop=Math.min(stop+317,cap);
@@ -119,15 +178,26 @@ public final class RevisitTest {
         }
         assert whole.best()!=null && whole.invalid()==0;
         assert whole.depthCounters().contains(" reviews=1 "):whole.depthCounters();
+        assert whole.depthCounters().contains(" historyLines=1 ") &&
+                !whole.depthCounters().contains(" historyHits=0 "):whole.depthCounters();
         assert whole.depthCounters().equals(sliced.depthCounters());
         assert whole.best().moves.toString().equals(sliced.best().moves.toString());
         assert whole.generated()==sliced.generated() && whole.steps()==sliced.steps();
         assert whole.expanded()==sliced.expanded() && initial.same(s);
+
+        // Same fight, enough HP that the opener's lone win is below the
+        // high-loss threshold. Leave this first DFS window undisturbed.
+        s.player.hp=s.player.maxHp=60;
+        BattlePlanner early=new BattlePlanner(s).searchToLimit();
+        assert !early.advanceTo(cap) && early.best().hp==36;
+        assert early.depthCounters().contains(" historyLines=0 "):early.depthCounters();
     }
 
     public static void main(String[] args) {
         retarget();
         priceGuard();
+        evidence();
+        learned();
         lateLoss();
         combined();
     }

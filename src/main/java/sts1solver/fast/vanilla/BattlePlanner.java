@@ -479,6 +479,8 @@ public final class BattlePlanner {
         // The DFS follow-up compares against the live winner, without
         // replacing the ordinary beam's independent SMART price reference.
         Result localBest;
+        ActionHistory hints;
+        int historyScale;
         boolean early;
         final ArrayList<Move> moves=new ArrayList<>();
         Frontier layer,next,ends;
@@ -747,7 +749,9 @@ public final class BattlePlanner {
                     }
                 } else if(!scratch.ended && !scratch.lost()) {
                     boolean boundary=scratch.turn!=parent.state.turn;
-                    Admission admission=(boundary?ends:next).offer(scratch,parent.path,base,ranks,rank(boundary,parent.state,base,apply),child);
+                    long score=rank(boundary,parent.state,base,apply);
+                    if(hints!=null) score+=historyScale*hints.bonus(parent.state,base);
+                    Admission admission=(boundary?ends:next).offer(scratch,parent.path,base,ranks,score,child);
                     if(trace!=null) trace.candidate(beamId,parent.state,base,ranks,scratch,admission);
                 }
             } catch(Combat.Invalid | CombatRng.Unavailable invalidBranch) {
@@ -1162,8 +1166,10 @@ public final class BattlePlanner {
     private static final class Retry {
         final Anchor anchor;
         final Mode mode;
-        final int width;
-        Retry(Anchor anchor,Mode mode,int width) {
+        final int width,scale;
+        Retry(Anchor anchor,Mode mode,int width) { this(anchor,mode,width,0); }
+        Retry(Anchor anchor,Mode mode,int width,int scale) {
+            this.scale=scale;
             this.anchor=anchor;
             this.mode=mode;
             this.width=width;
@@ -1192,15 +1198,52 @@ public final class BattlePlanner {
         new Retry(Anchor.LOSS,Mode.GROWTH,192)
     };
 
+    // Combine light, medium and strong action bonuses with complementary
+    // rankings. Keep a full independent DFS cursor for all displaced moves.
+    private static final Retry[] HISTORY_RETRIES={
+        new Retry(Anchor.OPENING,Mode.NEXT_HAND,96,128),
+        new Retry(Anchor.PREVIOUS,Mode.FLEXIBLE,96,16),
+        new Retry(Anchor.LOSS,Mode.BURST,96,48),
+        new Retry(Anchor.EARLIER,Mode.FLEXIBLE,32,128),
+        new Retry(Anchor.OPENING,Mode.PROTECT,96,48),
+        new Retry(Anchor.PREVIOUS,Mode.NEXT_HAND,32,128),
+        new Retry(Anchor.SECOND,Mode.PROTECT,96,16),
+        new Retry(Anchor.OPENING,Mode.PROTECT,96,128),
+        new Retry(Anchor.LOSS,Mode.FLEXIBLE,32,48),
+        new Retry(Anchor.OPENING,Mode.FLEXIBLE,32,48),
+        new Retry(Anchor.PREVIOUS,Mode.SYNERGY,32,48),
+        new Retry(Anchor.SECOND,Mode.FLEXIBLE,32,128),
+        new Retry(Anchor.LOSS,Mode.BURST,96,16),
+        new Retry(Anchor.PREVIOUS,Mode.BURST,96,128),
+        new Retry(Anchor.OPENING,Mode.SYNERGY,96,16),
+        new Retry(Anchor.OPENING,Mode.NEXT_HAND,96,16),
+        new Retry(Anchor.EARLIER,Mode.FLEXIBLE,96,16),
+        new Retry(Anchor.LOSS,Mode.NEXT_HAND,96,128),
+        new Retry(Anchor.PREVIOUS,Mode.PROTECT,96,128),
+        new Retry(Anchor.OPENING,Mode.NEXT_HAND,32,48)
+    };
+
     // The guide has stopped. Review the combined winner (including DFS)
-    // at beam boundaries. Replays and retries all spend the same fixed cap.
+    // at beam boundaries. Each sweep shares one cap across all its winners,
+    // including the work of replaying their exact prefixes.
     final class Revisit {
-        private final State[] tried=new State[RETRIES.length];
+        final ActionHistory history;
+        private final Retry[] retries;
+        private final State[] tried;
         private TurnReview review;
         private Result completed;
         private Beam branch;
         private int phase,limit;
         int work,reviews,passes,skipped,improvements;
+
+        Revisit() { this(null); }
+        Revisit(ActionHistory history) {
+            this.history=history;
+            retries=history==null?RETRIES:HISTORY_RETRIES;
+            // A new winner changes the learned ranking even at an identical
+            // opening. Only the ordinary retries can skip repeated anchors.
+            tried=history==null?new State[retries.length]:null;
+        }
 
         boolean pending(Result line) {
             return line!=null && line!=completed && work<LOCAL_BUDGET;
@@ -1209,7 +1252,7 @@ public final class BattlePlanner {
             completed=line;
             review=null;
             branch=null;
-            if(work==LOCAL_BUDGET || line==null) Arrays.fill(tried,null);
+            if(tried!=null && (work==LOCAL_BUDGET || line==null)) Arrays.fill(tried,null);
         }
         void clear() {
             finish(null);
@@ -1224,16 +1267,20 @@ public final class BattlePlanner {
             }
         }
         private boolean nextBeam() {
-            while(phase<RETRIES.length) {
+            while(phase<retries.length) {
                 int slot=phase++;
-                Retry retry=RETRIES[slot];
+                Retry retry=retries[slot];
                 if(!longFight && retry.width>WIDTH[2] && retry.anchor==Anchor.OPENING) continue;
                 TurnStart start=anchor(retry.anchor);
                 if(start==null && retry.anchor!=Anchor.OPENING) continue;
-                State state=start==null?root:start.state;
-                if(state.same(tried[slot])) { skipped++; continue; }
-                tried[slot]=state;
+                if(tried!=null) {
+                    State state=start==null?root:start.state;
+                    if(state.same(tried[slot])) { skipped++; continue; }
+                    tried[slot]=state;
+                }
                 branch=new Beam(retry.mode,2,retry.width,start);
+                branch.hints=history;
+                branch.historyScale=retry.scale;
                 limit=Math.min(OPENING_LIMIT,retry.width*600);
                 // A late loss may still require several turns to recover.
                 branch.round=0;
@@ -1242,17 +1289,28 @@ public final class BattlePlanner {
             }
             return false;
         }
+        private boolean eligible(Result line) {
+            if(line.turns==0 || resourceLoss(line)<=0) return false;
+            if(history==null) return reviews>0 || highResourceLoss(line);
+            // Leave room for a full training line. Smaller losses can also
+            // justify a learned pass after the initial DFS exploration.
+            if(line.moves.size()>LOCAL_BUDGET-work) return false;
+            int threshold=Math.min(10,Math.max(4,root.player.hp/4));
+            return reviews>0 || resourceLoss(line)>=threshold;
+        }
         Result advance(Result line) {
             if(branch==null && (review==null || review.original!=line)) {
-                if(line.turns==0 || resourceLoss(line)<=0 || reviews==0 && !highResourceLoss(line)) {
+                if(!eligible(line)) {
                     finish(line);
                     return line;
                 }
+                if(history!=null) history.begin();
                 review=new TurnReview(line,Integer.MAX_VALUE);
                 reviews++;
                 phase=0;
             }
             if(!review.complete()) {
+                if(history!=null) history.remember(review.replay.s,review.original.moves.get(review.offset));
                 work++;
                 if(!review.step() || work==LOCAL_BUDGET) finish(line);
                 return line;

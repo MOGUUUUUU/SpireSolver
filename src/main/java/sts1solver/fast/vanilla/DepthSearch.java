@@ -15,8 +15,9 @@ import sts1solver.fast.vanilla.SearchMemory.Snapshot;
  */
 final class DepthSearch {
     private static final int WARM_WORK=BattlePlanner.REUSE_CANDIDATES, BLOCK=2048;
+    private static final int HISTORY_WARMUP=1<<20;
     private final BattlePlanner guide;
-    private final BattlePlanner.Revisit revisit;
+    private final BattlePlanner.Revisit revisit,recall;
     private BattlePlanner opening;
     private final State root;
     private final VictoryOrder order;
@@ -26,7 +27,7 @@ final class DepthSearch {
     private final ArrayList<Frame> stack=new ArrayList<>();
     private int top=-1,depthLimit=128,discrepancies=1;
     private int blockLeft=BLOCK;
-    private boolean guiding,guideDone,started,restart;
+    private boolean guiding,guideDone,started,restart,improved;
     private long pollAt;
     long handoff;
     private Result priorGuide;
@@ -89,6 +90,7 @@ final class DepthSearch {
     DepthSearch(BattlePlanner guide,State root,VictoryOrder order,SearchMemory memory,boolean guided) {
         this.guide=guide;
         revisit=guided?guide.new Revisit():null;
+        recall=guided?guide.new Revisit(new ActionHistory()):null;
         this.root=root;
         this.order=order;
         this.memory=memory;
@@ -119,7 +121,9 @@ final class DepthSearch {
                 " archiveBytes="+memory.bytes+" archivePeak="+memory.highWater+" archiveLimit="+memory.budget+
                 " ceiling="+ceiling+" exhausted="+exhausted+" priceConflict="+priceConflict+" dfsRounds="+rounds+
                 (revisit==null?"":" reviews="+revisit.reviews+" revisitPasses="+revisit.passes+" revisitSkipped="+revisit.skipped+
-                        " revisitWork="+revisit.work+" revisitWins="+revisit.improvements);
+                        " revisitWork="+revisit.work+" revisitWins="+revisit.improvements+
+                        " historyLines="+recall.reviews+" historyPasses="+recall.passes+" historyHits="+recall.history.hits+
+                        " historyWork="+recall.work+" historyWins="+recall.improvements);
     }
 
     private void push(State s,int hash,Path path,int left) {
@@ -283,6 +287,7 @@ final class DepthSearch {
         return -1;
     }
     private void accept(Result result,int index) {
+        Result previous=winner;
         if(priced==null) {
             if(!better(result,winner)) return;
             winner=result;
@@ -301,6 +306,7 @@ final class DepthSearch {
             }
             priceConflict=better(unrestricted,winner);
         }
+        if(started && previous!=null && winner!=previous && better(winner,previous)) improved=true;
         if(bound.excludes(root,winner)) done=ceiling=true;
     }
     private void guideStep() {
@@ -354,6 +360,10 @@ final class DepthSearch {
         int hash=s.hash();
         if(memory.closed(s,hash)) return;
         long score=guide.priority(simulation,f.state,base);
+        // Transfer the ordering to finishing tasks only after a learned
+        // beam has actually improved a line. Keep ordinary DFS independent.
+        if(recall!=null && recall.improvements>0 && active==pending.finish)
+            score+=20L*recall.history.bonus(f.state,base);
         int at=f.size;
         Edge e=f.edges[f.size++];
         while(at>0 && f.edges[at-1].score<score) {
@@ -450,6 +460,12 @@ final class DepthSearch {
         pop(f);
     }
 
+    private boolean historyReady() {
+        // Wins from the opener alone are weak evidence. Give DFS more
+        // time if there has been no improvement since the handoff.
+        return generated>=(improved || revisit.reviews>0?HISTORY_WARMUP:4*HISTORY_WARMUP);
+    }
+
     boolean advance(long slice,long grant,long limit) {
         if(limit<guide.work()) throw new IllegalArgumentException("Cannot rewind search");
         long end=Math.min(slice,grant);
@@ -468,10 +484,14 @@ final class DepthSearch {
                     }
                     continue;
                 }
-                if(guideDone && revisit!=null && revisit.pending(winner)) {
-                    Result next=revisit.advance(winner);
-                    if(next!=winner) accept(next,bucket(next.price));
-                    continue;
+                if(guideDone && revisit!=null) {
+                    BattlePlanner.Revisit pass=revisit.pending(winner)?revisit:
+                            historyReady() && recall.pending(winner)?recall:null;
+                    if(pass!=null) {
+                        Result next=pass.advance(winner);
+                        if(next!=winner) accept(next,bucket(next.price));
+                        continue;
+                    }
                 }
                 if(guiding) {
                     guideStep();
@@ -497,7 +517,7 @@ final class DepthSearch {
             active=null;
             replay=null;
             opening=null;
-            if(revisit!=null) revisit.clear();
+            if(revisit!=null) { revisit.clear(); recall.clear(); }
             memory.clear();
         }
         return done || winner!=null && grant!=Long.MAX_VALUE && System.nanoTime()>=grant;
