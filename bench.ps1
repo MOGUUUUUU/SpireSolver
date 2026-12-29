@@ -12,7 +12,7 @@
 # Never use an existing player profile as a temporary benchmark directory.
 [CmdletBinding()]
 param(
-    [ValidateSet('cost-normal','cost-all','cost-fork','cost-repeat','cost-slime','cost-world','battle-bench','guards','local-guards','encounter-guards','complex','field','midfight','catalog','belt','execution-check','numeric-check','kernel-check')]
+    [ValidateSet('cost-normal','cost-all','cost-fork','cost-repeat','cost-slime','cost-world','battle-bench','guards','local-guards','encounter-guards','loss-study','complex','field','midfight','catalog','belt','execution-check','numeric-check','kernel-check')]
     [string]$Mode = 'battle-bench',
     [ValidateRange(300, 600000)][int]$BudgetMs = 1500,
     [ValidateRange(0, 1000000)][int]$Nodes = 0,
@@ -55,7 +55,10 @@ param(
     [ValidateRange(1,10000)][int]$PhaseSafety,
     [ValidateRange(1,60000)][int]$PhaseMs,
     [string]$SolverJar,
-    [string]$Report
+    [string]$Report,
+    [ValidateRange(1,1000000000)][int]$Candidates,
+    [switch]$ReplayChecks,
+    [switch]$InstalledDiscovery
 )
 $ErrorActionPreference='Stop'
 if (!$SolverJar) { $SolverJar=Join-Path $PSScriptRoot 'dist\STS1-Solver.jar' }
@@ -78,6 +81,24 @@ function Test-FixedVictories([string]$Group, [string]$File) {
     if ($LASTEXITCODE -ne 0) { throw "Fixed victory check failed. See $File" }
 }
 $fixedBattles = $Mode -in @('local-guards','encounter-guards')
+$study = $Mode -eq 'loss-study'
+if ($ReplayChecks -and (!$study -or $Candidates -or $SeedOffset -or $VaryDecks -or $Trace -or $InstalledDiscovery)) {
+    throw 'Use -Mode loss-study -ReplayChecks with the fixed seeds, decks and budgets.'
+}
+if ($InstalledDiscovery -and (!$study -or !$SeedOffset)) {
+    throw '-InstalledDiscovery is only for a separate seeded loss study.'
+}
+if ($study) {
+    if ((!$Candidates -and !$ReplayChecks) -or $Nodes -or $Legacy -or $Audit -or $SeedStep -or
+            $PSBoundParameters.ContainsKey('BudgetMs') -or $PSBoundParameters.ContainsKey('SliceMs')) {
+        throw 'Use -Mode loss-study -Candidates N with no time or native node budget.'
+    }
+    if ($SeedOffset -and $Trace) { throw 'Seeded studies have no reference moves to trace.' }
+    if ($VaryDecks -and !$SeedOffset) { throw 'Use -SeedOffset N with -VaryDecks for a separate study.' }
+    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
+        $TimeoutSeconds=if ($SeedOffset) { 7200 } else { 1200 }
+    }
+} elseif ($Candidates) { throw '-Candidates is for loss-study only' }
 if ($fixedBattles) {
     if ($Legacy -or $Audit -or $Nodes -or $SeedOffset -or $SeedStep -or
         ($Repeats -ne 1 -and $PSBoundParameters.ContainsKey('Repeats'))) {
@@ -86,7 +107,7 @@ if ($fixedBattles) {
     $Repeats=1
     if (!$PSBoundParameters.ContainsKey('BudgetMs')) { $BudgetMs=30000 }
     if (!$PSBoundParameters.ContainsKey('SliceMs')) { $SliceMs=10 }
-    if ($Mode -eq 'encounter-guards' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds=1200 }
+    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds=1200 }
 }
 $numericGuards=$Mode -eq 'guards' -and !$Legacy
 if ($numericGuards) {
@@ -120,7 +141,7 @@ if ($Mode -eq 'belt' -and ((!$Audit -and ($Only -or $Trace)) -or $CheckResume -o
 }
 $scenarios = if ($Only) { 1 } elseif ($KernelCases) { 15 } elseif ($Mode -eq 'belt') { 8 } elseif ($Mode -in @('guards','complex','catalog')) { 10 } elseif ($Mode -in @('field','midfight')) { 17 } else { 16 }
 if (($CheckResume -or $Strict -or $Against -or $RequireWin) -and !$Audit) { throw '-CheckResume, -Strict, -RequireWin and -Against require -Audit' }
-if ($VaryDecks -and $Mode -notin @('field','midfight')) { throw '-VaryDecks requires field or midfight' }
+if ($VaryDecks -and $Mode -notin @('field','midfight','loss-study')) { throw '-VaryDecks requires field, midfight or loss-study' }
 if ($Audit -and $Mode -like 'cost-*') { throw '-Audit requires a battle benchmark' }
 if ($Against -and !(Test-Path -LiteralPath $Against -PathType Leaf)) { throw "Missing reference: $Against" }
 if ($AuditGroups -and (!$Audit -or $Mode -ne 'battle-bench' -or !$Report -or $Trace -or
@@ -164,13 +185,16 @@ Write-Host "Harness directory $work"
     requireWin = $RequireWin.IsPresent
     continueNoWin = $ContinueNoWin.IsPresent
     varyDecks = $VaryDecks.IsPresent
-    sliceMs = $SliceMs
+    replayChecks = $ReplayChecks.IsPresent
+    installedDiscovery = $InstalledDiscovery.IsPresent
+    sliceMs = if (!$study) { $SliceMs }
     phaseMs = $PhaseMs
     phaseWidth = $PhaseWidth
     phaseSafety = $PhaseSafety
     rawSpine = $RawSpine.IsPresent
     exactAttrition = $ExactAttrition.IsPresent
-    budgetMs = $BudgetMs
+    budgetMs = if (!$study) { $BudgetMs }
+    candidates = $Candidates
     nodeLimit = $Nodes
     seedOffset = $SeedOffset
     seedStep = $SeedStep
@@ -200,7 +224,7 @@ if ($TimedResume) {
         throw 'TimedResume requires a standalone field/midfight/complex/catalog audit'
     }
 }
-if ($TimedResume -or ($Mode -eq 'belt' -and $Audit) -or $Mode -in @('numeric-check','guards') -or $fixedBattles) {
+if ($TimedResume -or ($Mode -eq 'belt' -and $Audit) -or $Mode -in @('numeric-check','guards') -or $fixedBattles -or $study) {
     # Use exactly the same probe class ahead of both JARs. Solver classes
     # still come from the selected binary. Report the actual starting HP
     # for both sides, including turn-two and optional-potion fixtures.
@@ -213,15 +237,21 @@ if ($Mode -eq 'numeric-check') {
 if ($Mode -eq 'belt' -or $referenceFire) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\BeltBenchmark.java'
 }
-if ($Mode -eq 'encounter-guards') {
+if ($study) {
+    $studyFile=if ($ReplayChecks) { 'loss-replays.tsv' } else { 'loss-study.tsv' }
+    Copy-Item -LiteralPath "$PSScriptRoot\tests\$studyFile" -Destination $work
+    $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\LossStudy.java'
+    $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\PrefixTrace.java'
+}
+if ($Mode -eq 'encounter-guards' -or $study) {
     Copy-Item -LiteralPath "$PSScriptRoot\tests\encounter-guards.tsv" -Destination $work
     $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\EncounterGuards.java'
 }
-if ($fixedBattles) {
+if ($fixedBattles -or $study) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\LocalGuards.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\VanillaCheck.java'
 }
-if ($checkKernel -or $fixedBattles) {
+if ($checkKernel -or $fixedBattles -or $study) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\ExecutionCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\KernelCheck.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\KernelTiming.java'
@@ -243,11 +273,18 @@ if ($checkKernel -or $fixedBattles) {
 & $javac '-proc:none' '-source' '8' '-target' '8' '-encoding' 'UTF-8' -cp $classpath -d $work $entry
 if ($LASTEXITCODE -ne 0) { throw 'Headless benchmark runner compilation failed' }
 $argv = @('-Xms384m','-Xmx2048m','-Djava.awt.headless=true','-Dfile.encoding=UTF-8',
-    "-Duser.home=$private","-Djava.io.tmpdir=$temp","-Dsts1bench.budgetMs=$BudgetMs",
+    "-Duser.home=$private","-Djava.io.tmpdir=$temp",
     "-Dsts1bench.resume=$($CheckResume.IsPresent)","-Dsts1bench.sliceMs=$SliceMs",
     "-Dsts1solver.continueNoWin=$($ContinueNoWin.IsPresent)","-Dsts1bench.varyDecks=$($VaryDecks.IsPresent)",
     "-Dsts1bench.rawSpine=$($RawSpine.IsPresent)","-Dsts1bench.audit=$($Audit.IsPresent)","-Dsts1bench.baseline=$Baseline","-Dsts1bench.only=$Only","-Dsts1bench.trace=$($Trace.IsPresent)",
     "-Dsts1bench.repeats=$Repeats","-Dsts1bench.nodes=$Nodes","-Dsts1bench.seedOffset=$SeedOffset","-Dsts1bench.seedStep=$SeedStep",'-cp',$classpath,'BenchBoot',$Mode)
+# Local reconstructions use their own fixed budgets unless explicitly overridden.
+if ($Mode -ne 'local-guards' -or $PSBoundParameters.ContainsKey('BudgetMs')) {
+    $argv = @("-Dsts1bench.budgetMs=$BudgetMs") + $argv
+}
+if ($study) { $argv = @("-Dsts1bench.candidates=$Candidates") + $argv }
+if ($ReplayChecks) { $argv = @('-Dsts1bench.replayChecks=true') + $argv }
+if ($InstalledDiscovery) { $argv = @('-Dsts1bench.discovery=true') + $argv }
 if ($PauseCandidate) {
     if (!$Audit -or !$TimedResume) { throw 'Scheduling fault test requires a timed audit' }
     $argv = @("-Dsts1bench.pauseAt=$PauseCandidate","-Dsts1bench.pauseMs=$PauseMillis") + $argv
@@ -313,6 +350,30 @@ try {
     if ($child.ExitCode -ne 0 -or !(Test-Path $log) -or !(Select-String -LiteralPath $log -Pattern 'HARNESS complete' -Quiet)) {
         Get-Content -LiteralPath "$work\stderr.log" -Tail 28
         throw "Benchmark failed (exit $($child.ExitCode)), see $work"
+    }
+    if ($study) {
+        $rows = @(Import-Csv -LiteralPath "$work\loss-study.csv" -Encoding UTF8)
+        $expected = if ($Only) { 1 } elseif ($ReplayChecks) {
+            @(Import-Csv -LiteralPath "$work\loss-replays.tsv" -Delimiter "`t").Count
+        } elseif ($SeedOffset) { 140 } else { 30 }
+        $discovery = if ($InstalledDiscovery) { 'installed' } else { 'raw' }
+        if ($rows.Count -ne $expected -or @($rows | Where-Object {
+                $_.discovery -ne $discovery -or (!$ReplayChecks -and [int]$_.limit -ne $Candidates) -or
+                    [int]$_.repeats -ne $Repeats
+            }).Count -or (Get-FileHash -LiteralPath "$work\solver.jar").Hash -ne $solverHash) {
+            throw "Incomplete loss study or changed solver. See $work"
+        }
+        if (!$Report) { $Report = Join-Path $work 'loss-results.csv' }
+        if ($Trace) {
+            Copy-Item -LiteralPath "$work\prefixes.csv" -Destination ([IO.Path]::ChangeExtension($Report,'prefixes.csv'))
+            Copy-Item -LiteralPath "$work\phases.csv" -Destination ([IO.Path]::ChangeExtension($Report,'phases.csv'))
+        }
+        $rows | Select-Object *,@{Name='solverSha256';Expression={$solverHash}} |
+            Export-Csv -LiteralPath $Report -NoTypeInformation -Encoding UTF8
+        $rows | Format-Table case,workNodes,status,victoryHp,price,cost,referenceHp,prefix,reason | Out-String | Write-Output
+        $limits=if ($ReplayChecks) { 'per fixture' } else { $Candidates }
+        Write-Host "Loss study cases=$expected repetitions=$Repeats candidates=$limits, $Report"
+        return
     }
     if ($fixedBattles) {
         Select-String -LiteralPath $log -Pattern 'LOCAL witness' | ForEach-Object { Write-Output $_.Line }

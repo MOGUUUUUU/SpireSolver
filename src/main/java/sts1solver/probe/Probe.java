@@ -1591,13 +1591,13 @@ public final class Probe {
                                 && sts1solver.ui.AutoPace.clamp(99999) == sts1solver.ui.AutoPace.MAX_MS
                                 && sts1solver.ui.AutoPace.clamp(450) == 450,
                         "the pace is clamped to a sane range", "");
-                int before = sts1solver.ui.AutoPace.delayMs();
+                int before = sts1solver.ui.AutoPace.profile();
                 String labelBefore = sts1solver.ui.AutoPace.label();
                 int cycled = sts1solver.ui.AutoPace.cycle();
-                int afterCycle = sts1solver.ui.AutoPace.delayMs();
+                int afterCycle = sts1solver.ui.AutoPace.profile();
                 sts1solver.ui.AutoPace.write(before);
                 sts1solver.ui.AutoPace.invalidate();
-                int back = sts1solver.ui.AutoPace.delayMs();
+                int back = sts1solver.ui.AutoPace.profile();
                 Log.info("  S91 pace: before=" + before + " label=" + labelBefore + " cycled=" + cycled
                         + " readBack=" + afterCycle + " restored=" + back
                         + " profiles=" + java.util.Arrays.toString(sts1solver.ui.AutoPace.PROFILE_MS));

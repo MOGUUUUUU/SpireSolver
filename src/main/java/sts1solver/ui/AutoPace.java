@@ -2,23 +2,14 @@ package sts1solver.ui;
 
 import sts1solver.util.Log;
 
-/**
- * Autoplay pace (P2-14): how long to wait between two actions of the plan.
- *
- * <p>Without a pace the mod executed the whole plan back to back -- measured 100-250 ms per step,
- * 1.3 s for a whole fight (user m14889) -- because {@code Gameplay.maybeAutopilot} only waited for
- * {@code engineSettled()} and never for the player's eye. STS2 does the same thing with
- * {@code DeploymentInterActionDelaySeconds} (0-3 s) plus a {@code SolverDeploymentFastMode} switch;
- * this is that delay, kept small and configurable in game.
- *
- * <p>The value lives in the same {@code settings.txt} as the budget ({@code autoplayDelayMs=}) and is
- * re-read on use, so the panel button works without a restart. 0 means "as fast as the engine allows"
- * and is the only setting that reproduces the old behaviour; it exists so the A/B test is possible.
- */
+/** The live autoplay profile in settings.txt. Numeric values only control
+ * the delay between submissions. "immediate" also advances native combat. */
 public final class AutoPace {
 
-    /** Values the 节奏 button steps through, in ms. */
-    public static final int[] PROFILE_MS = {0, 250, 450, 750, 1000};
+    // Only an explicit choice enables extra combat updates. Existing numeric
+    // settings (including 0 and malformed negative delays) keep their old meaning.
+    public static final int IMMEDIATE = -1;
+    public static final int[] PROFILE_MS = {IMMEDIATE, 0, 250, 450, 750, 1000};
     /** STS2's default is one beat per action; 450 ms reads as "playing", not "sped up". */
     public static final int DEFAULT_MS = 450;
     public static final int MIN_MS = 0;
@@ -53,7 +44,7 @@ public final class AutoPace {
     public static final int SELECT_MIN_OPEN_DEFAULT_MS = 250;
     public static final int SELECT_MIN_OPEN_MAX_MS = 2000;
 
-    private static int cached = -1;
+    private static int cached = Integer.MIN_VALUE;
     private static long cachedAt;
     private static int verifyCached = -1;
     private static long verifyCachedAt;
@@ -63,7 +54,7 @@ public final class AutoPace {
 
     /** Drops the cache so the next read hits the file (after a write). */
     public static synchronized void invalidate() {
-        cached = -1;
+        cached = Integer.MIN_VALUE;
         cachedAt = 0L;
         verifyCached = -1;
         verifyCachedAt = 0L;
@@ -110,17 +101,19 @@ public final class AutoPace {
         return nowMs - actionAtMs >= Math.max(0, verifyMs);
     }
 
-    /** Current delay in ms, clamped to MIN_MS..MAX_MS. */
-    public static synchronized int delayMs() {
+    public static synchronized int profile() {
         long now = System.currentTimeMillis();
-        if (cached >= 0 && now - cachedAt < CACHE_MS) {
+        if (cached != Integer.MIN_VALUE && now - cachedAt < CACHE_MS) {
             return cached;
         }
-        int v = (int) readLong("autoplayDelayMs=", DEFAULT_MS);
-        cached = clamp(v);
+        String value = readValue("autoplayDelayMs=");
+        cached = "immediate".equals(value) ? IMMEDIATE : clamp((int) parse(value, DEFAULT_MS));
         cachedAt = now;
         return cached;
     }
+
+    public static boolean immediate() { return profile() == IMMEDIATE; }
+    public static int delayMs() { return Math.max(0, profile()); }
 
     public static int clamp(int ms) {
         return Math.max(MIN_MS, Math.min(MAX_MS, ms));
@@ -141,28 +134,19 @@ public final class AutoPace {
         return delayMs <= 0 ? nowMs : nowMs + delayMs;
     }
 
-    /** Next pace profile (0 -> 250 -> ... -> 1000 -> 0). Returns the new value. */
+    /** Cycle in the same order as the settings menu. */
     public static int cycle() {
-        int now = delayMs();
-        int next = PROFILE_MS[0];
-        boolean found = false;
-        for (int i = 0; i < PROFILE_MS.length; i++) {
-            if (PROFILE_MS[i] > now) {
-                next = PROFILE_MS[i];
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            next = PROFILE_MS[0];
-        }
+        int now = profile();
+        int i = 0;
+        while (i < PROFILE_MS.length && PROFILE_MS[i] <= now) i++;
+        int next = PROFILE_MS[i % PROFILE_MS.length];
         write(next);
         return next;
     }
 
     /** Writes the key, preserving every other line of the file. */
     public static synchronized void write(int ms) {
-        int v = clamp(ms);
+        String v = ms == IMMEDIATE ? "immediate" : Integer.toString(clamp(ms));
         java.util.List<String> out = new java.util.ArrayList<String>();
         boolean saw = false;
         try {
@@ -202,24 +186,29 @@ public final class AutoPace {
         }
     }
 
-    /** "节奏 450ms" / "节奏 瞬时". */
     public static String label() {
-        int v = delayMs();
-        return "节奏 " + (v <= 0 ? "瞬时" : v + "ms");
+        return "节奏 " + (immediate() ? "立即" : delayMs() + "ms");
     }
 
     /** One panel line. */
     public static String describe() {
-        int v = delayMs();
-        return "节奏: " + (v <= 0 ? "瞬时（引擎允许就出下一张）" : "每步 " + v + "ms")
-                + "（面板「节奏」按钮切换；0/250/450/750/1000）";
+        return label() + "（设置 → 出牌间隔，立即加速战斗，0 ms 仅取消间隔）";
     }
 
     private static long readLong(String key, long fallback) {
+        return parse(readValue(key), fallback);
+    }
+
+    private static long parse(String value, long fallback) {
+        try { return Long.parseLong(value); }
+        catch (NumberFormatException ignored) { return fallback; }
+    }
+
+    private static String readValue(String key) {
         try {
             java.io.File f = file();
             if (!f.isFile()) {
-                return fallback;
+                return null;
             }
             java.io.BufferedReader r = new java.io.BufferedReader(
                     new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
@@ -227,7 +216,7 @@ public final class AutoPace {
                 String line;
                 while ((line = r.readLine()) != null) {
                     if (line.startsWith(key)) {
-                        return Long.parseLong(line.substring(key.length()).trim());
+                        return line.substring(key.length()).trim();
                     }
                 }
             } finally {
@@ -236,6 +225,6 @@ public final class AutoPace {
         } catch (Throwable ignored) {
             // a broken settings file must never break autoplay
         }
-        return fallback;
+        return null;
     }
 }

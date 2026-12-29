@@ -39,6 +39,11 @@ public final class BenchBoot extends ApplicationAdapter {
                 discovery.getDeclaredMethod("generateColorlessCardChoices").insertBefore(
                         "{ if(sts1solver.mirror.DiscoveryRandom$ColorlessPatch.before($0).isPresent()) return new java.util.ArrayList(); }");
                 discovery.toClass();
+                // Same declaration as mod initialization. A frozen older JAR
+                // may predate the separate raw countdown model.
+                try {
+                    Class.forName("sts1solver.mirror.DiscoveryRandom").getMethod("markInstalled").invoke(null);
+                } catch (NoSuchMethodException legacy) { }
             }
             // Optional scheduling-fault test. Never enabled by timing protocols.
             int pauseAt=Integer.getInteger("sts1bench.pauseAt",0);
@@ -204,6 +209,8 @@ public final class BenchBoot extends ApplicationAdapter {
                 Class.forName("sts1solver.search.LocalGuards").getMethod("run").invoke(null);
             else if ("encounter-guards".equals(mode))
                 Class.forName("sts1solver.search.EncounterGuards").getMethod("run").invoke(null);
+            else if ("loss-study".equals(mode))
+                Class.forName("sts1solver.search.LossStudy").getMethod("run").invoke(null);
             else if ("kernel-check".equals(mode))
                 Class.forName("sts1solver.search.ExecutionCheck").getMethod("runKernels").invoke(null);
             else if ("numeric-check".equals(mode))

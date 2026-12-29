@@ -26,6 +26,7 @@ final class ItemPotions {
         // but before the first action executes. In particular Distilled Chaos
         // can play Alchemize and immediately refill this very slot.
         s.potions[slot]=null;
+        s.brewed&=~(1<<slot); s.brewedPlus&=~(1<<slot);
         s.potency[slot]=s.price[slot]=s.policy[slot]=0;
         switch(p) {
             case BLOOD_POTION: c.heal((int)(player.maxHp*(n/100f))); break;
@@ -97,7 +98,7 @@ final class ItemPotions {
             case ENTROPIC_BREW:
                 // This loop uses the physical belt length, even with Sacred
                 // Bark or a partially occupied belt. Full slots still roll.
-                for(int i=0;i<s.potions.length;i++) obtain(c);
+                for(int i=0;i<s.potions.length;i++) obtain(c,null);
                 break;
             case FAIRY_POTION: default: c.fail("Not a manually usable potion: "+p);
         }
@@ -108,7 +109,7 @@ final class ItemPotions {
         if(c.s.player.hp>0 && c.s.relic(TOY_ORNITHOPTER.id)) c.heal(5);
     }
 
-    static void obtain(Combat c) {
+    static void obtain(Combat c,Face source) {
         State s=c.s;
         ItemPool pool=s.itemPool;
         if(pool==null || !pool.ready(s.potionRng)) c.fail("Missing potion pool or stream");
@@ -116,6 +117,10 @@ final class ItemPotions {
         if(s.relic(SOZU.id)) return;
         for(int i=0;i<s.potions.length;i++) if(s.potions[i]==null) {
             s.potions[i]=p.id;
+            if(source!=null) {
+                s.brewed|=1<<i;
+                if(source.upgraded) s.brewedPlus|=1<<i;
+            }
             s.potency[i]=p.potency(s.potions.length,s.relic(SACRED_BARK.id));
             s.policy[i]=pool.policy(i,p);
             s.price[i]=pool.price(i,p);
@@ -147,7 +152,9 @@ final class ItemPotions {
         // A Melange scry goes behind all the PlayTopCardActions, but is
         // still an action and runs before the first queued card is used.
         if(!prior) CardRules.afterDrawAction(c);
-        for(int i=0;i<size && !s.ended;i++) c.playAuto(cards[i],targets[i],true,false,energy);
+        int queue=c.queueGeneration;
+        for(int i=0;i<size && !s.ended && queue==c.queueGeneration;i++)
+            c.playAuto(cards[i],targets[i],true,false,energy);
     }
 
     private static void randomize(State s) {
@@ -191,7 +198,7 @@ final class ItemPotions {
 
     private static void discover(Combat c,String pool,int n) {
         State s=c.s;
-        int selected=c.choose("REWARD",c.offer(pool,3),1,1)[0];
+        int selected=c.discovery(pool);
         for(int i=0;i<n;i++) {
             int id=c.create(s.card(selected).id,false);
             if(s.card(id).turnCost>0) s.edit(id).turnCost=0;

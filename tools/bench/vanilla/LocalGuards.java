@@ -15,6 +15,7 @@ import java.io.PrintWriter;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import sts1solver.Gameplay;
 import sts1solver.drive.Driver;
 import sts1solver.fast.vanilla.Move;
 import sts1solver.fast.vanilla.State;
@@ -101,7 +102,7 @@ public final class LocalGuards {
         return p;
     }
 
-    private static void opening(String id) throws Exception {
+    static void opening(String id) throws Exception {
         AbstractPlayer p;
         switch(id) {
         case "sphere-turn2":
@@ -169,6 +170,24 @@ public final class LocalGuards {
                     new BlessingOfTheForge(),new AncientPotion());
             p.gold=55;
             for(int i=0;i<3;i++) enemy(i).currentHealth=enemy(i).maxHealth=i==1?63:49;
+            break;
+        case "slavers-regen":
+            p=room("TheSilent",20,8709788927121030807L+25,44,72,"Slavers",
+                    "Ring of the Snake,Smiling Mask,Tiny Chest,HoveringKite",
+                    "Reflex+,Strike_G,Wraith Form v2+,AscendersBane,Grand Finale,Strike_G,Blade Dance+",
+                    "Terror,Survivor,Prepared+,Underhanded Strike+,All Out Attack,Defend_G,Strike_G,"+
+                    "Tools of the Trade,Deadly Poison+,Strike_G,Neutralize+,Defend_G,Wraith Form v2+,Defend_G,Defend_G,Defend_G",
+                    new DistilledChaosPotion(),new DexterityPotion());
+            p.gold=120;
+            int[] hp={49,57,52};
+            for(int i=0;i<hp.length;i++) {
+                AbstractMonster m=enemy(i);
+                m.currentHealth=m.maxHealth=hp[i];
+                m.powers.add(new RegenerateMonsterPower(m,5));
+                m.applyPowers();
+            }
+            enemy(0).setMove((byte)4,AbstractMonster.Intent.ATTACK_DEBUFF,8);
+            enemy(0).createIntent();
             break;
         case "sphere":
             p=room("Ironclad",20,IRONCLAD+29,52,84,"Sentry and Sphere",EYE+",Toxic Egg 2,Singing Bowl",
@@ -304,7 +323,7 @@ public final class LocalGuards {
         m.createIntent();
     }
 
-    private static String signature() {
+    static String signature() {
         return Digest.stable(Digest.ofCurrent())+RngStamp.of()+PotionPolicy.cacheTag();
     }
 
@@ -332,26 +351,63 @@ public final class LocalGuards {
         Log.info("LOCAL witness heart hp="+hp+" turn="+turn+" steps="+steps);
     }
 
-    private static void witnesses() throws Exception {
-        // Each row is a turn. Zero-based hand slot, * targets the Heart.
-        witness(77,6,new String[]{
+    // Each row is a turn. Zero-based hand slot, * targets the Heart.
+    private static final String[] HEART_LINE={
                 "3 5* 0",
                 "8* 0 1 5* 0 7* 7 3 8",
                 "2* 7* 4* 3* 4 1* 4 6* 6* 8* 7 8* 8* 8* 8 8* 8* 8* 8 7* 7* 7* 8* 8 7* 7*",
                 "2* 4*",
                 "3* 6* 5* 4* 8* 7* 0* 2 6* 7* 7* 9*",
                 "0* 1*"
-        });
-        witness(70,5,new String[]{
+    };
+    private static final String[] HEART_LATE_LINE={
                 HEART_FIRST,HEART_SECOND,
                 "4* 0 2* 4* 4* 1* 9* 2* 4 6* 8* 8* 3 5* 7* 7* 7* 8 8* 8* 8* 8 7* 7* 7* 8* 3* 7 7* 1* 5*",
                 "3* 1* 4*",
                 "6* 6* 1* 4* 8* 7* 3* 7* 7*"
-        });
+    };
+    static java.util.List<Move> heartWitness(String id) {
+        boolean late=id.equals("heart-turn3");
+        if(!late && !id.equals("heart")) throw new IllegalArgumentException(id);
+        String[] line=late?HEART_LATE_LINE:HEART_LINE;
+        java.util.List<Move> moves=new ArrayList<>();
+        for(int i=late?2:0;i<line.length;i++) {
+            if(!moves.isEmpty()) moves.add(Move.END_TURN);
+            for(String token:line[i].split(" "))
+                moves.add(Move.play(token.charAt(0)-'0',token.endsWith("*")?0:-1));
+        }
+        return moves;
+    }
+    private static void witnesses() throws Exception {
+        witness(77,6,HEART_LINE);
+        witness(70,5,HEART_LATE_LINE);
+    }
+
+    // Replay separately after the independent solve. The alternative starts
+    // on turn six with Blade Dance and focuses all four Shivs on Taskmaster.
+    private static String slaversWitness(String rootKey) throws Exception {
+        opening("slavers-regen");
+        State s=VanillaCheck.capture();
+        if(!rootKey.equals(fingerprint(signature(),s))) throw new AssertionError("Changed Slavers witness root");
+        Move end=Move.END_TURN;
+        Move[] line={
+            Move.play(2,-1),end,
+            Move.play(3,-1),end,
+            Move.play(4,0),Move.play(2,0),Move.play(0,0),Move.play(0,0),end,
+            Move.play(2,2),Move.play(1,-1),Move.play(1,-1,2),Move.play(0,1),Move.drink(0,-1),end,
+            Move.play(3,-1),end.with(new int[]{2}),
+            Move.play(3,-1),Move.play(7,1),Move.play(5,1),Move.play(5,1),Move.play(4,1),Move.play(1,1),end,
+            Move.play(0,1),Move.play(2,1),Move.play(1,1),Move.play(1,1),end,
+            Move.play(7,0),Move.play(6,-1),Move.play(6,0),Move.play(8,0),Move.play(6,0),Move.play(6,0),end
+        };
+        for(Move move:line) VanillaCheck.requireStep(s,move);
+        if(!s.won() || s.player.hp!=21 || s.turn!=8 || s.consumed!=1 || s.used!=1)
+            throw new AssertionError("Regenerating Slavers witness failed "+s);
+        return s.player.hp+","+s.turn;
     }
 
     private final PrintWriter csv;
-    private final Method key,replay;
+    private final Method replay;
     private final String only=System.getProperty("sts1bench.only","");
     private int count;
     private static final class Benefits {
@@ -374,12 +430,17 @@ public final class LocalGuards {
     LocalGuards(PrintWriter csv,String extraColumns) throws Exception {
         this.csv=csv;
         csv.println("case,startHp,hp,potions,passive,turn,gold,price,witnessHp,witnessTurn,startTurn,budgetMs,"+
-                "sliceMs,rootKey,verified,postHeal,maxHpGain,upgrades,dagger,genetic,bottleDelta"+extraColumns);
+                "sliceMs,rootKey,verified,postHeal,maxHpGain,upgrades,dagger,genetic,bottleDelta,"+
+                "workNodes,measuredMs"+extraColumns);
         Class<?> bench=Class.forName("sts1solver.probe.BattleBench");
-        key=bench.getDeclaredMethod("rootKey",String.class);
         replay=bench.getDeclaredMethod("check",World.class,Solver.Result.class,java.util.function.BiFunction.class);
-        key.setAccessible(true);
         replay.setAccessible(true);
+    }
+
+    static String fingerprint(String before,State opening) throws Exception {
+        Method key=Class.forName("sts1solver.probe.BattleBench").getDeclaredMethod("rootKey",String.class);
+        key.setAccessible(true);
+        return (String)key.invoke(null,before+"|"+AbstractDungeon.ascensionLevel+"|"+opening.hash());
     }
 
     private void check(String id) throws Exception {
@@ -389,15 +450,19 @@ public final class LocalGuards {
     }
 
     void verify(String id,int beltProofNodes,String extra) throws Exception {
+        verify(id,beltProofNodes,extra,true);
+    }
+
+    Solver.Result verify(String id,int beltProofNodes,String extra,boolean record) throws Exception {
         String before=signature();
         int start=AbstractDungeon.player.currentHealth;
         State opening=VanillaCheck.capture();
-        String fingerprint=(String)key.invoke(null,before+"|"+AbstractDungeon.ascensionLevel+"|"+opening.hash());
+        String fingerprint=fingerprint(before,opening);
         Benefits initial=new Benefits();
         Log.info("LOCAL start "+id+" "+fingerprint+" "+Digest.stable(Digest.ofCurrent()));
         Solver.clearExpandFailures();
         World root=World.captureLive();
-        int budget=Integer.getInteger("sts1bench.budgetMs",30000);
+        int budget=Integer.getInteger("sts1bench.budgetMs",id.equals("slavers-regen")?600000:30000);
         QuickSession q=new QuickSession(root,budget,false);
         int slice=Integer.getInteger("sts1bench.sliceMs",10);
         while(!q.finished() && !q.paused()) q.advance(slice);
@@ -423,6 +488,17 @@ public final class LocalGuards {
             throw new AssertionError(id+" incorrect victory turn");
 
         Benefits last=end[0];
+        switch(id) {
+            case "feed": case "hand-of-greed": case "ritual": case "genetic": case "wish-base": case "alchemy":
+                if(r.growthHp!=2) throw new AssertionError(id+" growth budget "+r.growthHp);
+                break;
+            case "lesson": case "wish":
+                if(r.growthHp!=3) throw new AssertionError(id+" upgraded growth budget "+r.growthHp);
+                break;
+            case "self-repair": case "thieves":
+                if(r.growthHp!=0) throw new AssertionError(id+" unexpected growth");
+                break;
+        }
         int gold=last.gold-initial.gold;
         if(id.equals("thieves")) {
             if(r.plan.get(0).monsterHp[1]!=0) throw new AssertionError("Missed larger stolen pile");
@@ -435,15 +511,66 @@ public final class LocalGuards {
                 r.potionsUsed!=3 || passive!=0))
             throw new AssertionError(id+" expected three voluntary drinks on the verified route");
         Log.info("LOCAL result "+id+" hp="+r.endHp()+" used="+r.potionsUsed+" price="+r.potionHpSpent+
-                " turn="+r.predictedTurns+" gold="+r.goldDelta+" ms="+q.measuredMs());
+                " turn="+r.predictedTurns+" gold="+r.goldDelta+" ms="+q.measuredMs()+" "+q.tacticalCounters());
+        if(!record) return r;
         String witness=id.equals("heart")?"77,6":id.equals("heart-turn3")?"70,5":",";
+        if(id.equals("slavers-regen")) witness=slaversWitness(fingerprint);
         csv.println(id+","+start+","+r.endHp()+","+(r.potionsUsed-passive)+","+
                 passive+","+r.predictedTurns+","+gold+","+r.potionHpSpent+","+witness+","+
                 opening.turn+","+budget+","+slice+","+fingerprint+",1,"+r.postHeal+","+(last.maxHp-initial.maxHp)+","+
                 (last.upgrades-initial.upgrades)+","+(last.dagger-initial.dagger)+","+(last.genetic-initial.genetic)+","+
-                (last.bottles-initial.bottles)+extra);
+                (last.bottles-initial.bottles)+","+q.workNodes()+","+q.measuredMs()+extra);
         csv.flush();
         count++;
+        return r;
+    }
+
+    // Independent UI exercise, outside the timed solve. This fight finds a
+    // route quickly and has a large remaining frontier. Drive real frames
+    // until the background worker has advanced beyond the first publication.
+    private static void checkPublication() throws Exception {
+        try { QuickSession.class.getMethod("background"); }
+        catch(NoSuchMethodException legacy) { return; } // frozen pre-publication JAR
+        opening("parasite");
+        String before=signature();
+        long saved=Gameplay.budgetCapForTest();
+        try {
+            Gameplay.setBudgetCapForTest(10000L);
+            Gameplay.startQuickSolve();
+            long end=System.nanoTime()+15000000000L;
+            Solver.Result shown=null;
+            int firstWork=-1;
+            while(Gameplay.searching() && System.nanoTime()<end) {
+                Gameplay.advanceQuickForTest(5);
+                Solver.Result next=Gameplay.previewReplay();
+                if(next==null) continue;
+                if(!next.planVerified || !next.win || !next.completeVictory || !Gameplay.canExecute() ||
+                        !before.equals(signature()) || World.anyInstalled() || Driver.isInstalled())
+                    throw new AssertionError("Unsafe early publication "+Gameplay.battleStatus());
+                if(shown!=null && next!=shown && !Solver.better(next,shown))
+                    throw new AssertionError("Published a non-improvement");
+                shown=next;
+                if(firstWork<0) firstWork=Gameplay.quickNodesForTest();
+                if(Gameplay.quickNodesForTest()>firstWork) break;
+                Thread.sleep(1);
+            }
+            if(shown==null || !Gameplay.searching() || Gameplay.quickNodesForTest()<=firstWork)
+                throw new AssertionError("No ongoing refinement "+Gameplay.battleStatus());
+            int hp=AbstractDungeon.player.currentHealth;
+            try {
+                AbstractDungeon.player.currentHealth--;
+                if(Gameplay.canExecute()) throw new AssertionError("Stale preview executable");
+            } finally { AbstractDungeon.player.currentHealth=hp; }
+            Gameplay.executeTurn();
+            if(Gameplay.searching() || !Gameplay.executing() || shown!=Gameplay.currentPlan()
+                    || World.anyInstalled() || Driver.isInstalled() || !before.equals(signature()))
+                throw new AssertionError("Claim did not freeze the displayed win "+Gameplay.battleStatus());
+            Log.info("PUBLICATION PASS verified, refined, stale rejected, claimed");
+        } finally {
+            Gameplay.stopExecution();
+            Gameplay.setBudgetCapForTest(saved);
+            Gameplay.reset();
+        }
     }
 
     public static void run() throws Exception {
@@ -462,6 +589,7 @@ public final class LocalGuards {
             suite.check("guardian");
             suite.check("parasite");
             suite.check("slavers");
+            suite.check("slavers-regen");
             suite.check("sphere");
             suite.check("sphere-turn2");
             suite.check("lagavulin");
@@ -473,9 +601,10 @@ public final class LocalGuards {
             suite.check("maw");
             suite.check("heart");
             suite.check("heart-turn3");
-            if(suite.count!=(suite.only.isEmpty()?24:1) || out.checkError())
+            if(suite.count!=(suite.only.isEmpty()?25:1) || out.checkError())
                 throw new AssertionError("Incomplete local results for "+suite.only);
             if(suite.only.isEmpty() || suite.only.startsWith("heart")) witnesses();
+            if(suite.only.isEmpty() || suite.only.equals("parasite")) checkPublication();
         }
     }
 }

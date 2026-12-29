@@ -72,6 +72,13 @@ public final class ExternalMute {
     private ExternalMute() {
     }
 
+    /** Generate the proxy classes without reading or replacing any service. */
+    static void prepare() {
+        for (Class<?> type : new Class<?>[]{Net.class, Files.class, PublisherIntegration.class}) {
+            Proxy.getProxyClass(type.getClassLoader(), type);
+        }
+    }
+
     public static synchronized void begin() {
         if (depth++ > 0) {
             return;

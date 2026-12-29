@@ -11,6 +11,7 @@ public final class CardRules {
     private static final int TINGSHA=Integer.MIN_VALUE+2, JUGGERNAUT_HIT=Integer.MIN_VALUE+3;
     private static final int KITE=Integer.MIN_VALUE+4, DRAW_BATCH=Integer.MIN_VALUE+5;
     private static final int BEAT=Integer.MIN_VALUE+6, DEATH=Integer.MIN_VALUE+7;
+    private static final int RETURN_CARD=Integer.MIN_VALUE+8;
 
     public static boolean supports(int kind) { return kind>0 && kind<=COUNT; }
 
@@ -38,11 +39,14 @@ public final class CardRules {
      * is drawn again. Writing through edit only when necessary keeps
      * common hands shareable between branches. */
     public static void refresh(Combat c) {
+        refresh(c,false);
+    }
+    static void refresh(Combat c,boolean preserveBody) {
         State s=c.s;
         boolean cached=s.vars.has("card.cachedOrbs");
         for (int i=0;i<s.hand.n;i++) {
             Face f=s.card(s.hand.a[i]);
-            if (f.kind==BODY_SLAM && s.vars.has("card.cachedBody")) continue;
+            if (f.kind==BODY_SLAM && (preserveBody || s.vars.has("card.cachedBody"))) continue;
             if (!cached || f.kind!=THUNDER_STRIKE && f.kind!=BLIZZARD) refreshCard(s,f,true);
         }
         s.vars.remove("card.cachedBody");
@@ -255,6 +259,9 @@ public final class CardRules {
                 s.vars.put("card.agony."+f.serial,s.copyCard(f.serial,false));
                 break;
             case EVISCERATE: s.edit(f.serial).turnCost=Math.max(0,f.cost-s.discarded); break;
+            // A forced end can discard the new card before the next
+            // decision. Its last displayed damage travels with it.
+            case BODY_SLAM: refreshCard(s,f,true); break;
             case VOID_CARD: c.energy(-1); break;
             default: break;
         }
@@ -302,7 +309,7 @@ public final class CardRules {
     public static void enqueueAbacus(Combat c) { enqueueDraw(c,Integer.MIN_VALUE); }
 
     public static void afterDrawAction(Combat c) {
-        if (c.current==0) resolveDrawQueue(c);
+        if (c.current==0 && !c.turnDraw) resolveDrawQueue(c);
     }
 
     private static void resolveDrawQueue(Combat c) {
@@ -330,6 +337,9 @@ public final class CardRules {
 
     public static void onDiscard(Combat c,Face f,boolean manual) {
         if (!manual) return;
+        // The draw preceding a discard refreshed the hand while the
+        // selected card was still in it, including Mind Blast's base damage.
+        if (f.kind==MIND_BLAST) refreshCard(c.s,f,true);
         // moveToDiscardPile refreshes the remaining hand before the
         // next card moves. Scrape can discard several Stacks this way.
         if (c.current!=0) refresh(c);
@@ -394,6 +404,12 @@ public final class CardRules {
         c.s.vars.put("card.pending."+i,effect);
     }
 
+    static void queueReturn(Combat c,int serial) {
+        later(c,RETURN_CARD);
+        Numbers vars=c.s.vars;
+        vars.put("card.return."+vars.get("card.pending"),serial);
+    }
+
     static void flush(Combat c) {
         Numbers vars=c.s.vars;
         if (!vars.has("card.pending")) return;
@@ -401,6 +417,13 @@ public final class CardRules {
             String key="card.pending."+i;
             int effect=vars.get(key);
             vars.remove(key);
+            if (effect==RETURN_CARD) {
+                key="card.return."+i;
+                int id=vars.get(key);
+                vars.remove(key);
+                if (!c.s.ended && c.s.hand.n<10 && c.s.discard.remove(id)) c.addHand(id);
+                continue;
+            }
             // clearPostCombatActions retains block and Beat of Death's
             // DamageAction. Drain an abandoned draw queue without drawing.
             boolean block=effect<0 && effect>DEATH;
@@ -425,18 +448,11 @@ public final class CardRules {
         else if (effect==RETURN_FLURRY) returnFromDiscard(c,FLURRY_OF_BLOWS);
         else if (effect==KITE) c.energy(1);
         else if (effect==BEAT) {
-            // Playing a power removes it without the later discard hand
-            // refresh. Body Slam still reads the actual block on use.
+            // Powers and purged copies leave play without the later
+            // discard hand refresh. Body Slam reads actual block on use.
             State s=c.s;
-            if (c.current!=0 && s.card(c.current).type==Face.POWER && s.player.block>0) {
-                for (int i=0;i<s.hand.n;i++) {
-                    Face h=s.card(s.hand.a[i]);
-                    if (h.kind==BODY_SLAM) {
-                        refreshCard(s,h,true);
-                        s.vars.put("card.cachedBody",1);
-                    }
-                }
-            }
+            if (c.current!=0 && (c.duplicate || s.card(c.current).type==Face.POWER) &&
+                    s.player.block>0 && refreshBody(s)) s.vars.put("card.cachedBody",1);
             EnemyRules.beatOfDeath(c);
         }
         else if (effect==DEATH) c.applyDeath();
@@ -554,9 +570,24 @@ public final class CardRules {
         }
     }
 
+    private static boolean refreshBody(State s) {
+        boolean found=false;
+        for (int i=0;i<s.hand.n;i++) {
+            Face f=s.card(s.hand.a[i]);
+            if (f.kind==BODY_SLAM) {
+                refreshCard(s,f,true);
+                found=true;
+            }
+        }
+        return found;
+    }
+
     public static void onBlock(Combat c,int amount) {
         if (c.duplicate) c.s.vars.remove("card.cachedOrbs");
         c.s.vars.remove("card.cachedBody");
+        // Block can be followed by a discard or exhaust in the same
+        // play. Refresh before the card leaves the hand.
+        refreshBody(c.s);
         Unit p=c.player();
         if (p.has("Juggernaut")) later(c,JUGGERNAUT_HIT);
         if (p.has("WaveOfTheHandPower")) allDebuff(c,"Weakened",p.power("WaveOfTheHandPower"));
@@ -634,5 +665,5 @@ public final class CardRules {
 
     public static void startTurn(Combat c) { CardTurns.start(c); }
     public static void afterDraw(Combat c) { CardTurns.afterDraw(c); }
-    public static void endTurn(Combat c) { CardTurns.end(c); }
+    public static void endTurn(Combat c) { CardTurns.end(c,c.s.hand.array(),c.queueGeneration); }
 }

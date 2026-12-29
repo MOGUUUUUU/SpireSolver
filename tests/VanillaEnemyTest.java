@@ -186,7 +186,66 @@ public final class VanillaEnemyTest {
         assert orbs[0].moves.top()==5 && orbs[1].moves.top()==5;
     }
 
+    private static void clearedQueue() {
+        Unit boss=monster(AWAKENED_ONE,20),ally=monster(CULTIST,90);
+        boss.vars.put("form1",1);
+        Combat c=fight(boss,ally);
+        c.player().set("Double Tap",2);
+        c.addHand(c.create("Immolate",false));
+        c.addHand(c.create("Cleave",false));
+        c.step(Move.play(0,-1));
+        // The first hit changes form. The queued second hit is cancelled
+        // even though its other target is alive and it needs no aim.
+        assert boss.halfDead && !c.s.ended && ally.hp==69;
+        assert c.s.played==1 && c.s.discard.n==2;
+        c.step(Move.play(0,-1));
+        assert ally.hp==53 && c.s.played==3;
+
+        Unit phase=monster(AWAKENED_ONE,20);
+        phase.vars.put("form1",1);
+        Combat chaos=fight(phase);
+        chaos.s.belt(1);
+        chaos.s.potions[0]="DistilledChaos";
+        chaos.s.potency[0]=3;
+        chaos.s.draw.add(chaos.create("Defend_R",false));
+        chaos.s.draw.add(chaos.create("Defend_R",false));
+        chaos.s.draw.add(chaos.create("Immolate",false));
+        chaos.step(Move.drink(0,-1));
+        assert phase.halfDead && chaos.s.played==1 && chaos.player().block==0;
+        assert chaos.s.draw.n==0 && chaos.s.discard.n==2;
+
+        for(int hp:new int[]{52,53}) {
+            Unit target=monster(AWAKENED_ONE,hp);
+            target.vars.put("form1",1);
+            Combat end=fight(target);
+            end.s.vars.put("card.skipEnemies",1);
+            end.s.handSize=0;
+            end.s.counter("StoneCalendar",7);
+            end.addHand(end.create("Burn",false));
+            end.addHand(end.create("Strike_R",false));
+            end.addHand(end.create("Regret",false));
+            end.step(Move.END_TURN);
+            // A cancelled Burn leaves the hand with ordinary discards.
+            assert target.halfDead==(hp==52) && end.player().hp==(hp==52?100:95);
+            assert end.s.discard.n==3 && end.s.discard.top()==(hp==52?1:2);
+            assert end.s.card(3).magic==3;
+        }
+    }
+
     private static void queuedEscape() {
+        // A pending minion suicide already ends hand selection. It also
+        // suppresses the random discard of All-Out Attack.
+        for(int hp:new int[]{1,40}) {
+            Combat hit=fight(monster(REPTOMANCER,hp),monster(SNAKE_DAGGER,30));
+            hit.addHand(hit.create("All Out Attack",false));
+            hit.addHand(hit.create("Defend_G",false));
+            hit.addHand(hit.create("Strike_G",false));
+            int draws=hit.s.cardRandom.counter();
+            hit.step(Move.play(0,-1));
+            assert hit.s.won()==(hp==1);
+            assert hit.s.hand.n==(hp==1?2:1);
+            assert hit.s.cardRandom.counter()-draws==(hp==1?0:1);
+        }
         for(int kind:new int[]{GREMLIN_LEADER,AWAKENED_ONE}) {
             Unit boss=monster(kind,3),ally=monster(kind==GREMLIN_LEADER?GREMLIN_FAT:CULTIST,12);
             Combat c=fight(boss,ally);
@@ -216,6 +275,15 @@ public final class VanillaEnemyTest {
     }
 
     private static void lethal() {
+        Unit marked=monster(JAW_WORM,9),ally=monster(CULTIST,40);
+        Combat mark=fight(marked,ally);
+        marked.block=ally.block=12;
+        mark.hit(null,marked,8,Combat.HP_LOSS);
+        assert marked.hp==1 && marked.block==12;
+        mark.hit(null,marked,1,Combat.HP_LOSS);
+        assert marked.dead && marked.block==0 && ally.block==12 && !mark.s.ended;
+        mark.hit(null,ally,40,Combat.POISON);
+        assert mark.s.won() && ally.block==0;
         for(int species:new int[]{THE_GUARDIAN,CORRUPT_HEART}) {
             Unit boss=monster(species,1,20,20);
             boss.set(species==THE_GUARDIAN?"Sharp Hide":"BeatOfDeath",3);
@@ -302,7 +370,7 @@ public final class VanillaEnemyTest {
     public static void main(String[] args) {
         if(!VanillaEnemyTest.class.desiredAssertionStatus()) throw new AssertionError("Enable -ea");
         catalog(); ai(); split(); reactions(); guardian(); regrow(); spores();
-        lethal(); stasis(); timeWarp(); queuedEscape(); confusion();
+        lethal(); stasis(); timeWarp(); queuedEscape(); clearedQueue(); confusion();
         System.out.println("VanillaEnemyTest OK");
     }
 }

@@ -171,6 +171,46 @@ public final class VanillaBattleTest {
         m.nextMove=3; m.intent="ESCAPE";
         return m;
     }
+    private static void growth() {
+        // Strength kills now. Taking gold instead needs a second Strike after one attack.
+        State s=room(9,"Wish","Strike_P");
+        s.energy=4;
+        s.draw.add(s.create("Strike_P",false));
+        s.enemies[0].enemy[1]=s.enemies[0].attack=2;
+        BattlePlanner.Result win=solve(s).best();
+        assert win.goldDelta==25 && win.loss==2 && win.growthHp==2 : win.goldDelta+" / "+win.hp;
+        s.enemies[0].enemy[1]=s.enemies[0].attack=3;
+        assert solve(s).best().goldDelta==0;
+        s.upgrade(s.hand.a[0]);
+        win=solve(s).best();
+        assert win.goldDelta==30 && win.loss==3 && win.growthHp==3;
+        s.growth=s.growth.with(GrowthPolicy.Source.WISH.key(true),0);
+        assert solve(s).best().goldDelta==0;
+        java.util.Properties saved=new java.util.Properties();
+        s.growth.save(saved);
+        GrowthPolicy restored=new GrowthPolicy(saved);
+        assert restored.hp(GrowthPolicy.Source.WISH,true)==0 && restored.hp(GrowthPolicy.Source.WISH,false)==2;
+        assert restored.hp(GrowthPolicy.Source.FEED,true)==3 && restored.hp(GrowthPolicy.Source.FISH,false)==2;
+        s=room(6,"Strike_B","Genetic Algorithm");
+        s.edit(s.hand.a[1]).master=true;
+        win=solve(s).best();
+        assert win.moves.size()==2 && win.growthHp==2 && win.hp==80;
+        s.edit(s.hand.a[1]).master=false;
+        assert solve(s).best().growthHp==0;
+        s=room(6,"Strike_B","Genetic Algorithm","Wish");
+        s.energy=5;
+        s.edit(s.hand.a[1]).master=true;
+        s.upgrade(s.hand.a[2]);
+        win=solve(s).best();
+        assert win.growthHp==5 && win.goldDelta==30 && win.hp==80;
+        s=room(6,"LessonLearned");
+        assert solve(s).best().growthHp==0;
+        s.vars.put("card.lessons",1);
+        s.vars.put("card.searing.0",1);
+        s.counter("FaceOfCleric",-1);
+        win=solve(s).best();
+        assert win.growthHp==4 && win.victoryLoss==-1 && win.hp==80;
+    }
     private static void gold() {
         // Immediate lethal comes first. A full-HP win must leave the
         // search open for both Wishes and their independent choices.
@@ -179,10 +219,35 @@ public final class VanillaBattleTest {
         s.upgrade(s.hand.top());
         BattlePlanner.Result rich=solve(s).best();
         assert rich.goldDelta==55 && rich.hp==80 && rich.turn==1;
-        assert rich.estimate().goldDelta==55;
+        assert rich.estimate().goldDelta==55 && rich.growthHp==5 && rich.estimate().growthHp==5;
         s.counter("Ectoplasm",-1);
-        assert solve(s).best().goldDelta==0;
+        BattlePlanner.Result blocked=solve(s).best();
+        assert blocked.goldDelta==0 && blocked.growthHp==0;
 
+        // One physical card, redrawn for the second kill. Each successful hit
+        // uses its own price, including an upgrade between the two plays.
+        State kills=room(6,"HandOfGreed");
+        kills.enemies=new Unit[]{cultist(6),cultist(6)};
+        int greed=kills.hand.top();
+        kills.upgrade(greed);
+        BattlePlanner.Result twice=solve(kills).best();
+        assert twice.goldDelta==50 && twice.growthHp==6 && twice.estimate().growthHp==6;
+        assert twice.victoryLoss==6 && twice.turn==2;
+        kills.growth=kills.growth.with(GrowthPolicy.Source.GREED.key(true),7);
+        assert solve(kills).best().growthHp==14;
+
+        State mixed=room(6,"HandOfGreed");
+        mixed.enemies=new Unit[]{cultist(6),cultist(6)};
+        int card=mixed.hand.top();
+        Combat income=new Combat(mixed);
+        income.step(Move.play(0,0));
+        assert mixed.growthHp==2;
+        State first=mixed.copy();
+        income.step(Move.END_TURN);
+        assert mixed.hand.top()==card;
+        mixed.upgrade(card);
+        income.step(Move.play(0,1));
+        assert mixed.gold==45 && mixed.growthHp==5 && first.growthHp==2;
         // Strength enables immediate lethal. A gold Wish costs a hit.
         s=room(9,"Wish","Strike_P");
         s.energy=4;
@@ -336,7 +401,7 @@ public final class VanillaBattleTest {
         assert s.discard.a[0]==serial && s.card(serial).turnCost==0;
     }
     public static void main(String[] args) {
-        isolation(); victoryHealth(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold();
+        isolation(); victoryHealth(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold(); growth();
         System.out.println("VanillaBattleTest passed");
     }
 }

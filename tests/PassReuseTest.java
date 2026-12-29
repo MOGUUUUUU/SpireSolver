@@ -39,7 +39,7 @@ public final class PassReuseTest {
         assert !plain.reuseActive() && plain.reuseAt()==0 && cached.reuseActive();
         assert cached.reuseAt()>0 && cached.reuseAt()<=BattlePlanner.REUSE_CANDIDATES;
         assert plain.reuseHits()==0 && plain.reuseEntries()==0;
-        assert plain.scoreHits()==0 && plain.orderHits()==0;
+        assert plain.scoreHits()==0 && plain.orderHits()==0 && plain.discardHits()==0;
         assert cached.reuseEntries()<=512;
         assert cached.invalid()==0 && plain.invalid()==0;
         assert cached.generated()==plain.generated() && cached.expanded()==plain.expanded();
@@ -79,6 +79,7 @@ public final class PassReuseTest {
             // several permutations. A stale cursor changes the action count.
             assert cached.deferred()>0;
             assert cached.orderHits()>0;
+            assert cached.discardHits()>0;
             assert cached.best().moves.stream().anyMatch(m->m.ranks.length>0);
         }
         int work=cached.generated(),started=cached.reuseAt();
@@ -159,6 +160,24 @@ public final class PassReuseTest {
         assert cached.best().moves.size()==5;
     }
 
+    private static void candidateBudget() {
+        State s=room(49,"Dagger Throw");
+        BattlePlanner sliced=new BattlePlanner(s),once=new BattlePlanner(s);
+        for(int limit:new int[]{0,1,7,8,17,1001,4096,4097,12123}) {
+            assert !sliced.advanceTo(limit) && sliced.generated()==limit;
+            int work=sliced.expanded();
+            assert !sliced.advanceTo(limit) && sliced.expanded()==work;
+        }
+        assert !once.advanceTo(12123);
+        assert once.generated()==sliced.generated() && once.steps()==sliced.steps();
+        assert once.advanceTo(Integer.MAX_VALUE) && sliced.advanceTo(Integer.MAX_VALUE);
+        assert once.generated()==sliced.generated() && once.steps()==sliced.steps();
+        assert once.best().moves.toString().equals(sliced.best().moves.toString());
+        assert once.initial().same(s) && sliced.initial().same(s);
+        BattlePlanner easy=new BattlePlanner(room(6,"Strike_G"));
+        assert easy.advanceTo(1000) && easy.generated()<1000 && easy.best()!=null;
+    }
+
     private static void orders() {
         State s=room(49,"Dagger Throw");
         while(s.hand.n<10) s.hand.add(s.create("Defend_G",false));
@@ -186,6 +205,55 @@ public final class PassReuseTest {
         }
     }
 
+    private static int discardOrders(State root,Choices.DiscardOrders siblings) {
+        Combat plain=new Combat(new State()),cached=new Combat(new State());
+        cached.choices.reuseOrders();
+        Move play=Move.play(0,0);
+        int hits=0,limit=1;
+        for(int rank=0;rank<limit;rank++) {
+            int[] answer=rank==0?null:new int[]{rank};
+            plain.s.copyFrom(root);
+            plain.expand(play,answer);
+            if(rank==0) limit=plain.choices.limit(0);
+            if(siblings.restore(cached,answer)) hits++;
+            else {
+                cached.s.copyFrom(root);
+                cached.expand(play,answer);
+                siblings.remember(root,cached);
+            }
+            assert plain.s.same(cached.s) && plain.s.hash()==cached.s.hash() : rank;
+            assert plain.kernelSteps==cached.kernelSteps && plain.choices.count()==cached.choices.count();
+            assert Arrays.equals(plain.choices.next(),cached.choices.next());
+        }
+        return hits;
+    }
+
+    private static void discardPermutations() {
+        State s=room(49,"Dagger Throw");
+        s.hand.n=3;
+        for(String id:new String[]{"Tactician","Reflex","Eviscerate"}) s.hand.add(s.create(id,false));
+        for(int i=0;i<3;i++) s.draw.add(s.create("Defend_G",i==0));
+        s.counter("Tough Bandages",-1);
+        s.counter("HoveringKite",-1);
+        Choices.DiscardOrders siblings=new Choices.DiscardOrders();
+        // Six physical choices including two identical strikes. Reflex
+        // draws two more cards so its 120 permutations always run in full.
+        assert discardOrders(s,siblings)==5*(120-1);
+        s.hand.add(s.hand.take(1));
+        assert discardOrders(s,siblings)==5*(120-1);
+        s.fastConfirm=true;
+        assert discardOrders(s,siblings)==0;
+        s.fastConfirm=false;
+        s.player.set("Double Tap",1);
+        assert discardOrders(s,siblings)==0;
+        s.player.remove("Double Tap");
+        s.counter("Tingsha",-1);
+        s.enemies=new Unit[]{s.enemies[0],room(49,"Strike_G").enemies[0]};
+        assert discardOrders(s,siblings)==5*(120-1);
+        s.counter("InkBottle",9);
+        assert discardOrders(s,siblings)==0;
+    }
+
     public static void main(String[] args) {
         if(!PassReuseTest.class.desiredAssertionStatus()) throw new AssertionError("Enable -ea");
         State easy=room(6,"Strike_G");
@@ -195,6 +263,8 @@ public final class PassReuseTest {
         assert job.best()!=null && !job.reuseActive() && job.reuseHits()==0 && job.reuseEntries()==0;
         assert job.scoreHits()==0 && job.orderHits()==0;
         orders();
+        discardPermutations();
+        candidateBudget();
         // Three attacks per turn still require two costly enemy turns.
         // Exercise extra rankings and manual continuation with split slices.
         State deep=room(49,"Strike_G");

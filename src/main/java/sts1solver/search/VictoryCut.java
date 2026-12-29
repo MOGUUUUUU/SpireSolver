@@ -9,6 +9,8 @@ final class VictoryCut {
     static boolean dominated(int loss,int turn,int minLoss,int maxHeal,int wonLoss,int wonTurn) {
         if (maxHeal < 0 || wonTurn <= 0) return false;
         long bestPossible = Math.max((long)minLoss, (long)loss - maxHeal);
-        return bestPossible > wonLoss || (bestPossible == wonLoss && turn >= wonTurn);
+        // At equal settlement HP, an earlier turn cannot improve this
+        // minimum-consumption incumbent. wonTurn only marks a real win.
+        return bestPossible >= wonLoss;
     }
 }

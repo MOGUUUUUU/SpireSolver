@@ -364,6 +364,7 @@ public final class EnemyRules {
             case AWAKENED_ONE:
                 if(flag(m,"form1")) {
                     m.halfDead=true;
+                    c.clearCardQueue();
                     CardRules.onDeath(c,m);
                     c.deathItems(m);
                     cleanse(c,m);

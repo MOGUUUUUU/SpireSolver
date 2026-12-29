@@ -63,7 +63,6 @@ public final class RenderState {
     }
 
     private static List<Field> staticColors;
-    private static final Field[] CARD_COLORS_CACHE_UNUSED = null;
 
     private RenderState() {
     }
@@ -139,12 +138,13 @@ public final class RenderState {
             return staticColors;
         }
         List<Field> out = new ArrayList<Field>();
+        java.util.Set<Class<?>> visited = new java.util.HashSet<>();
         try {
             for (Class<?> c : JarScan.loadAll("com.megacrit.cardcrawl.", Object.class)) {
-                addColorFields(out, c, true);
+                addColorFields(out, c, visited);
             }
             for (Class<?> c : JarScan.loadAll("basemod.", Object.class)) {
-                addColorFields(out, c, true);
+                addColorFields(out, c, visited);
             }
         } catch (Throwable t) {
             Log.warn("static colour scan failed: " + t);
@@ -162,9 +162,10 @@ public final class RenderState {
      * is not just a wrong number -- it made every capture and repair loop 130x longer than needed,
      * and the duplicates were invisible because the label map deduplicated them at the end.
      */
-    private static void addColorFields(List<Field> out, Class<?> c, boolean statics) {
+    private static void addColorFields(List<Field> out, Class<?> c, java.util.Set<Class<?>> visited) {
 
         for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            if (visited.contains(k)) break;
             Field[] fields;
             try {
                 fields = k.getDeclaredFields();
@@ -175,7 +176,7 @@ public final class RenderState {
                 if (f.getType() != Color.class) {
                     continue;
                 }
-                if (statics != java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
                     continue;
                 }
                 String key = f.getDeclaringClass().getName() + "#" + f.getName();
@@ -190,6 +191,7 @@ public final class RenderState {
                 }
                 out.add(f);
             }
+            visited.add(k);
         }
     }
 
@@ -223,6 +225,26 @@ public final class RenderState {
         capturePile(snap, "master", p.masterDeck);
     }
 
+    // Cache descriptors only. Every snapshot still reads the actual card,
+    // including fields declared by mod subclasses and their ancestors.
+    private static final ClassValue<Field[]> VISUAL_FIELDS = new ClassValue<Field[]>() {
+        @Override protected Field[] computeValue(Class<?> type) {
+            List<Field> fields = new ArrayList<>();
+            try {
+                for (Field f : type.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    if (f.getType() != Color.class && !(f.getType() == float.class && isVisualFloat(f.getName())))
+                        continue;
+                    try {
+                        f.setAccessible(true);
+                        fields.add(f);
+                    } catch (RuntimeException inaccessible) { /* As in the static audit. */ }
+                }
+            } catch (RuntimeException | LinkageError unreadable) { /* Still inspect the superclass. */ }
+            return fields.toArray(new Field[fields.size()]);
+        }
+    };
+
     private static void capturePile(Snap snap, String pile, CardGroup group) {
         if (group == null || group.group == null) {
             return;
@@ -235,27 +257,13 @@ public final class RenderState {
             String base = "card " + pile + "[" + i + "]" + "#" + Integer.toHexString(
                     System.identityHashCode(card)) + " " + card.cardID;
             for (Class<?> k = card.getClass(); k != null && k != Object.class; k = k.getSuperclass()) {
-                Field[] fields;
-                try {
-                    fields = k.getDeclaredFields();
-                } catch (Throwable t) {
-                    continue;
-                }
-                for (Field f : fields) {
-                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
-                        continue;
-                    }
-                    try {
-                        f.setAccessible(true);
-                    } catch (Throwable ignored) {
-                        continue;
-                    }
+                for (Field f : VISUAL_FIELDS.get(k)) {
                     if (f.getType() == Color.class) {
                         Object v = Reflect.get(f, card);
                         if (v instanceof Color) {
                             putColor(snap, base + "." + f.getName(), (Color) v);
                         }
-                    } else if (f.getType() == float.class && isVisualFloat(f.getName())) {
+                    } else {
                         putFloat(snap, base + "." + f.getName(), card, f);
                     }
                 }

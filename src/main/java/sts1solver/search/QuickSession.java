@@ -3,7 +3,10 @@ package sts1solver.search;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import sts1solver.fast.TurnPlanner.Estimate;
+import sts1solver.fast.vanilla.BattlePlanner;
 import sts1solver.mirror.World;
 import sts1solver.util.Log;
 
@@ -22,6 +25,72 @@ public final class QuickSession {
     private long budgetMs,extraMs,spent,startSlice;
     private long startedAt=System.currentTimeMillis(),lastProgress;
     private int resumeCount,passes=1,priorWork;
+    private boolean background;
+    private NumericSlice running;
+    private String snapshotCounters="",snapshotProgress="";
+    private int publications;
+
+    // Keep the game and the world snapshot on the calling thread. The
+    // worker owns only a detached planner for at most one short grant.
+    // Even if the player leaves the fight, it cannot call back into it.
+    private static final class NumericSlice implements Runnable {
+        static final Executor WORKER=Executors.newSingleThreadExecutor(task->{
+            Thread t=new Thread(task,"STS1 numeric DFS");
+            t.setDaemon(true);
+            return t;
+        });
+        final BattlePlanner planner;
+        final long duration;
+        volatile boolean complete;
+        boolean done;
+        long nanos;
+        Throwable error;
+        NumericSlice(BattlePlanner planner,long remaining) {
+            this.planner=planner;
+            // Leave some slack for dispatch and the next 60 Hz frame.
+            duration=Math.min(14000000L,remaining);
+        }
+        public void run() {
+            long start=System.nanoTime();
+            try {
+                done=planner.advance(start+duration,Long.MAX_VALUE);
+            } catch(Throwable failure) {
+                error=failure;
+            } finally {
+                nanos=System.nanoTime()-start;
+                complete=true;
+            }
+        }
+    }
+
+    /** Only the detached general planner runs off-thread. The frame pump
+     * also opts into yielding native replay between settled actions. */
+    public QuickSession background() { background=true; return this; }
+
+    private boolean dispatch(long nanos) {
+        if(!background || stopRequested || nanos<=0 || tactics==null) return false;
+        BattlePlanner planner=tactics.backgroundPlanner();
+        if(planner==null) return false;
+        snapshotCounters=tactics.counters();
+        snapshotProgress=tactics.progress();
+        running=new NumericSlice(planner,nanos);
+        NumericSlice.WORKER.execute(running);
+        return true;
+    }
+
+    /** Freeze exactly the displayed route before the first real click.
+     * No callbacks from a discarded numeric slice can update this session. */
+    public boolean takePublished(Solver.Result shown) {
+        if(finished || paused || stopRequested || shown==null || shown!=verifiedWinner()) return false;
+        if(running==null) snapshotCounters=tactics==null?"":tactics.counters();
+        running=null;
+        tactics=null;
+        path=shown.reason;
+        status="verified";
+        detail="已采用当前复核胜局";
+        finished=true;
+        return true;
+    }
 
     public QuickSession(World world,long ms,boolean narrow) {
         root=world;
@@ -61,11 +130,13 @@ public final class QuickSession {
         return "gate="+(tactics==null?"pending":tactics.stage())+" path="+path+" numericStatus="+status+
                 " retained="+(retained!=null && best==retained);
     }
-    public String tacticalCounters() { return tactics==null?"":tactics.counters(); }
+    public String tacticalCounters() {
+        return (running!=null || tactics==null?snapshotCounters:tactics.counters())+" published="+publications;
+    }
     public String searchPath() { return path; }
     public boolean planning() { return !finished && !paused && tactics!=null && tactics.pending; }
-    public Estimate estimate() { return planning()?tactics.estimate():null; }
-    public String estimatePotionName() { return planning()?tactics.estimatePotionName():""; }
+    public Estimate estimate() { return running==null && planning()?tactics.estimate():null; }
+    public String estimatePotionName() { return running==null && planning()?tactics.estimatePotionName():""; }
     public boolean refining() { return retained!=null; }
     public void requestStop() { stopRequested=true; }
     public boolean finished() { return finished; }
@@ -84,14 +155,14 @@ public final class QuickSession {
     public long elapsedMs() { return activeNs()/1000000L; }
     public double measuredMs() { return activeNs()/1000000.0; }
     public int nodes() { return 0; } // game-backed search nodes, historical CSV unit
-    public long workNodes() { return tactics==null?0:tactics.generated; }
+    public long workNodes() { return tactics==null?priorWork:tactics.generated; }
     public int passNodes() { return (int)workNodes(); }
     public int rungsForTest() { return passes; }
     public int rungForTest() { return passes-1; }
     public long nodesPerSecond() { return elapsedMs()<1?0:workNodes()*1000L/elapsedMs(); }
     public long stalledMs() { return Math.max(0L,elapsedMs()-lastProgress); }
     public int bestActions() { return best==null?0:best.plan.size(); }
-    public int layers() { return tactics==null?0:tactics.genericDepth(); }
+    public int layers() { return tactics==null || running!=null?0:tactics.genericDepth(); }
     public boolean previewWin() { return eligible(best); }
     public int previewHpLoss() { return previewWin()?best.hpLoss:-1; }
     public int previewNetHpLoss() { return previewWin()?Solver.netOf(best):-1; }
@@ -103,7 +174,8 @@ public final class QuickSession {
     }
     public String phase() {
         if(finished || paused) return detail;
-        return "数值推演 · 已检查 "+workNodes()+" 个候选";
+        if(running!=null) return snapshotProgress+" · 已检查 "+workNodes()+" 个候选";
+        return (tactics==null?"数值推演":tactics.progress())+" · 已检查 "+workNodes()+" 个候选";
     }
 
     // Numeric jobs model legal drinks at the point of use. There is no
@@ -146,7 +218,7 @@ public final class QuickSession {
 
     /** Caller has already validated the live root and policy fingerprint. */
     public boolean optimize(Solver.Result winner,long ms) {
-        if(!finished || winner!=best || !eligible(best) || !tactics.canContinue() || ms<=0) return false;
+        if(!finished || winner!=best || !eligible(best) || tactics==null || !tactics.canContinue() || ms<=0) return false;
         finished=false;
         paused=true;
         return resume(ms);
@@ -176,25 +248,52 @@ public final class QuickSession {
     /** Returns true on completion. A paused job returns false without consuming time. */
     public boolean advance(long sliceMs) {
         if(finished || paused) return finished;
-        if(stopRequested) return pause();
+        if(running!=null) {
+            NumericSlice slice=running;
+            if(!slice.complete) return false;
+            running=null;
+            spent+=slice.nanos;
+            if(slice.error!=null) {
+                if(slice.error instanceof VirtualMachineError) throw (VirtualMachineError)slice.error;
+                Log.warn("Background search stopped: "+slice.error);
+                tactics=null;
+                return eligible(best) ? stop("verified",best.reason,"优化已中止，保留已复核胜局",false)
+                        : stop("incomplete","numeric","后台推演已中止，未找到复核胜局",false);
+            }
+            tactics.collectBackground(slice.done,slice.nanos,retained);
+            recordProgress();
+        }
+        // A partial replay is a detached fork between ticks. Park it on
+        // stop, without forcing the player to wait for the rest of a line.
+        if(background && stopRequested) return pause();
+        // An unlimited DFS may already have a winning candidate when the
+        // user stops. Lock and replay it before parking the remaining work.
+        if(stopRequested && (tactics==null || !tactics.finishCurrentWin())) return pause();
         long remaining=sts1solver.ui.DeepBudget.unlimited(budgetMs)?Long.MAX_VALUE:budgetMs*1000000L-spent;
-        // Keep up to 20 ms of the active grant for the single final replay.
+        // Keep up to 20 ms of the active grant for a final improvement.
         // Never interrupt a native action in the middle of a verification.
         long reserve=remaining==Long.MAX_VALUE?0L:Math.min(20000000L,budgetMs*50000L);
-        if(remaining<=0 || remaining<=reserve && (tactics==null || !tactics.readyToVerify()))
+        if(remaining<=reserve && (tactics==null || !tactics.readyToVerify() && !tactics.finishCurrentWin()))
             return pause();
+        if(remaining<=reserve || stopRequested) remaining=Math.max(remaining,1000000L);
+        if(dispatch(remaining-reserve)) return false;
         startSlice=System.nanoTime();
-        long end=startSlice+Math.min(remaining,Math.min(60000L,Math.max(1L,sliceMs))*1000000L);
+        long sliceNs=Math.min(60000L,Math.max(1L,sliceMs))*1000000L;
+        // A locked final check may outlast its reserve. Never grant extra
+        // search time, but keep slicing that check at normal frame cadence.
+        long end=startSlice+(background && tactics!=null && tactics.readyToVerify()
+                ?sliceNs:Math.min(remaining,sliceNs));
         try {
             if(tactics==null) tactics=new NativeTactics();
             startedAt=System.currentTimeMillis()-spent/1000000L;
             long grantEnd=remaining==Long.MAX_VALUE?Long.MAX_VALUE:startSlice+remaining;
-            Solver.Result candidate=tactics.advance(root,startedAt,end,retained,grantEnd,reserve);
-            if(tactics.generated!=priorWork) {
-                priorWork=tactics.generated;
-                lastProgress=elapsedMs();
+            Solver.Result candidate=tactics.advance(root,startedAt,end,retained,grantEnd,reserve,background);
+            recordProgress();
+            if(tactics.pending) {
+                // Submit immediately after import rather than wasting a frame.
+                if(background) dispatch(grantEnd==Long.MAX_VALUE?Long.MAX_VALUE:grantEnd-reserve-System.nanoTime());
+                return false;
             }
-            if(tactics.pending) return false;
             if("unsupported".equals(tactics.outcome))
                 return stop("unsupported","unsupported","暂不支持此局面 · "+tactics.detail(),false);
             if(tactics.rejected!=0)
@@ -209,8 +308,25 @@ public final class QuickSession {
                 best.passes=passes;
                 best.searchWork=workNodes();
                 best.searchMillis=measuredMs();
-                return stop("verified",candidate.reason,"胜局已复核，尚未证明最优",false);
+                publications++;
+                if(!stopRequested && tactics.canContinue() && "vanilla".equals(tactics.outcome)
+                        && (grantEnd==Long.MAX_VALUE || System.nanoTime()<grantEnd-reserve)) {
+                    // Publish on the game thread. Resume this same frontier,
+                    // with all validation time charged against the same grant.
+                    retained=best;
+                    refinePass=false;
+                    status="verified";
+                    path=candidate.reason;
+                    detail="胜局已复核，继续优化中";
+                    tactics.resumeNumeric();
+                    return false;
+                }
+                return stop("verified",candidate.reason,tactics.atCeiling()?
+                        "胜局已复核，达到当前数值模型的收益上界":tactics.exhausted()?
+                        "胜局已复核，当前数值模型内已穷尽分支":"胜局已复核，尚未证明最优",
+                        stopRequested && tactics.canContinue());
             }
+            if(stopRequested && tactics.canContinue()) return pause();
             if(refinePass && tactics.canContinue()) {
                 refinePass=false;
                 tactics.resumeNumeric();
@@ -235,6 +351,13 @@ public final class QuickSession {
         } finally {
             spent+=System.nanoTime()-startSlice;
             startSlice=0;
+        }
+    }
+
+    private void recordProgress() {
+        if(tactics.generated!=priorWork) {
+            priorWork=tactics.generated;
+            lastProgress=elapsedMs();
         }
     }
 }

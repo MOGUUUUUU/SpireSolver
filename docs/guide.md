@@ -16,13 +16,15 @@ Drag the title bar to move the panel or its edges to resize it. Scroll through t
 
 ## Search and execution
 
-- **停止搜索** pauses the search. Use **继续搜索** to resume from the same position. **暂未找到胜局** means the search has yet to find a win.
+- The general planner starts with a short beam search and switches to depth-first search within about half a second. The panel shows depth, pending branches and estimated cache use. Reaching the reward ceiling can end a search early. Turn count does not break ties.
+- **停止搜索** pauses the search. If the general planner has a winning candidate, it tries to verify it first. Use **继续搜索** to resume from the same position. **暂未找到胜局** means the search has yet to find a win.
+- The general planner makes its first verified win playable immediately. Background search continues and replaces it only after a better route passes replay. Starting playback locks the displayed route and ends refinement.
 - **继续优化** keeps the verified win while looking for a better one. Use it before taking the first action.
 - **执行本回合** follows the current turn, including End Turn if planned. **执行本场战斗** follows the whole route. Enable **自动搜索** before turning on automatic execution (**自动执行**).
 - **停止执行** turns off automatic execution. Actions already submitted may still resolve. If you deviate from the plan, wait for animations to finish and restart with **重新搜索**.
-- Open **设置** to adjust the time limit, play interval or panel opacity, enable play hints or copy a verified route.
+- Open **设置** to adjust the search time limit and play interval. Choose **立即** to fast-forward card plays, selections and enemy turns during route execution. Normal speed resumes when execution ends. **0 ms** removes the extra delay between plays and keeps normal animation speed.
 
-## Potions and gold
+## Potions and growth
 
 Open **药水** to disable all active potion use or set each slot to **智能** (smart), **强制** (required) or **禁用** (disabled). In smart mode, scroll the **预期省血** list to set the HP value of saving a potion from 0 to 99. Apply changes with **重新搜索**.
 
@@ -32,7 +34,11 @@ Open **药水** to disable all active potion use or set each slot to **智能** 
 
 Using Fairy in a Bottle, Lizard Tail or a charge of Omamori also carries a cost. Passive triggers still work when active use is disabled. They cannot satisfy a required drink.
 
-In Looter and Mugger fights, **成长** lets you choose **金币优先** to prioritize net gold, including recoverable stolen gold and the normal gold reward. This may cost HP or potions. The panel saves your choice and invalidates the old route. Other fights still prioritize HP and favor gold gains such as *Wish* when HP and potion costs tie.
+Open **成长** to set a separate 0–99 HP allowance for each source of lasting growth. Owned cards and relics appear first in green, even before they trigger. Every successful trigger adds 2 HP by default, or 3 HP for an upgraded card. Repeated triggers stack too. Two fatal hits with the same *Hand of Greed+* give a total allowance of 6 HP. With other costs equal, a base *Wish* for gold and *Genetic Algorithm+* together justify up to 5 extra HP of damage, including exactly 5. The panel still reports actual HP. Set an allowance to zero to avoid spending extra HP on that effect.
+
+The solver counts max HP from *Feed*, *Face of Cleric* and *Darkstone Periapt*, permanent deck changes from *Lesson Learned*, *Ritual Dagger* and *Genetic Algorithm*, gold from *Hand of Greed*, *Wish* and *Ceramic Fish*, net potion gains from *Alchemize*, and future starting Strength from *Du-Vu Doll*. Healing already affects final HP. Temporary buffs and later reward choices earn no allowance.
+
+In Looter and Mugger fights, **成长** lets you choose **金币优先** to prioritize net gold, including recoverable stolen gold and the normal gold reward. This may cost HP or potions. The panel saves your choice and invalidates the old route. Other fights use your growth and potion settings.
 
 ## Troubleshooting
 

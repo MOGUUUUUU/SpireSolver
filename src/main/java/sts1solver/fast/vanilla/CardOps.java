@@ -25,6 +25,11 @@ final class CardOps {
     }
 
     static void increaseMisc(State s,Face f,int amount) {
+        if(s.card(f.uuid).master) {
+            boolean dagger=f.kind==RITUAL_DAGGER;
+            s.vars.add(dagger?"master.dagger":"master.genetic",amount);
+            s.award(dagger?GrowthPolicy.Source.DAGGER:GrowthPolicy.Source.GENETIC,f.upgraded);
+        }
         for (int i=1;i<=s.count();i++) if (s.card(i).uuid==f.uuid) {
             Face h=s.edit(i);
             h.misc+=amount;
@@ -98,6 +103,10 @@ final class CardOps {
     }
 
     static int[] selectHand(Combat c,int amount,boolean optional) {
+        return selectHand(c,amount,optional,false);
+    }
+
+    private static int[] selectHand(Combat c,int amount,boolean optional,boolean discard) {
         Pile hand=c.s.hand;
         int n=Math.min(amount,hand.n);
         if (n<=0) return new int[0];
@@ -107,12 +116,14 @@ final class CardOps {
             for (int i=0;i<n;i++) all[i]=hand.a[n-1-i];
             return all;
         }
-        return c.choose("HAND",hand.array(),optional?0:n,n);
+        int[] offered=hand.array();
+        if (discard && n==1) c.choices.noteDiscard(c,offered);
+        return c.choose("HAND",offered,optional?0:n,n);
     }
 
     static void discard(Combat c,int amount) {
         if (c.battleEnding()) return;
-        int[] picked=selectHand(c,amount,false);
+        int[] picked=selectHand(c,amount,false,true);
         State s=c.s;
         // HandCardSelectScreen removes the entire selection before the
         // first didDiscard notification. A forced whole-hand discard,

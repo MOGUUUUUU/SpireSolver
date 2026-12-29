@@ -6,6 +6,7 @@ package sts1solver;
 import com.megacrit.cardcrawl.actions.GameActionManager;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.cards.CardQueueItem;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import com.megacrit.cardcrawl.potions.AbstractPotion;
@@ -65,9 +66,9 @@ public final class Gameplay {
                 : RouteMetrics.speed(Math.max(0,searchNodes()), searchElapsed());
     }
     public static String searchProgress() {
-        return quick!=null && quick.planning()?quick.phase():"已展开 "+Math.max(0,searchNodes())+" 个节点";
+        return quick!=null && quick.planning()?quick.phase():deep!=null?deep.phase():"已展开 "+Math.max(0,searchNodes())+" 个节点";
     }
-    public static boolean refiningPlan() { return quick!=null && quick.refining(); }
+    public static boolean refiningPlan() { return quick!=null && quick.refining() || deep!=null && deep.refining(); }
 
     public static void setAutoSearch(boolean enabled) {
         if (!enabled && autoExecute()) setAutoExecute(false);
@@ -88,7 +89,17 @@ public final class Gameplay {
     }
 
     public static boolean canExecute() {
-        return !searching() && !executing() && pending == null && winningRoute()
+        if(searching()) {
+            sts1solver.search.QuickSession job=quick!=null?quick:deep;
+            Solver.Result shown=previewReplay;
+            if(job==null || shown==null || job.verifiedWinner()!=shown || quickRestartRequested ||
+                    executing() || pending!=null || !inFight() || !cacheFits(shown,true)
+                    || !CombatAutomation.allowed(shown.win,shown.escaped,shown.planVerified,shown.forcedUnsatisfied)
+                    || !sameSearchPolicy() || !automation.matches(livePosition())) return false;
+            Action first=shown.plan.get(0).action;
+            return first.isSelection()?sts1solver.search.VanillaOpening.ready():engineSettled(first);
+        }
+        return !executing() && pending == null && winningRoute()
                 && inFight() && !planIsStale() && readyForStep()
                 && automation.matches(livePosition());
     }
@@ -108,6 +119,17 @@ public final class Gameplay {
 
     private static boolean playVerified(boolean oneTurn) {
         if (!canExecute()) return false;
+        if(searching()) {
+            Solver.Result shown=previewReplay;
+            sts1solver.search.QuickSession job=quick!=null?quick:deep;
+            if(job==null || !job.takePublished(shown)) return false;
+            if(quick!=null) {
+                // This is a complete victory but the search grant was not exhausted.
+                quickCacheKey=null;
+                finishQuick();
+            } else finishDeep();
+            if(plan!=shown || !canExecute()) return false;
+        }
         startAutoplay();
         guardedExecution = true;
         automation.limitTo(oneTurn ? GameActionManager.turn : -1);
@@ -149,9 +171,22 @@ public final class Gameplay {
         return position(Digest.ofCurrent());
     }
 
+    private static String rootBelt;
+    private static sts1solver.fast.vanilla.GrowthPolicy rootGrowth;
+    private static sts1solver.fast.VictoryOrder rootOrder;
+    private static AbstractPlayer rootPlayer;
+    private static boolean sameSearchPolicy() {
+        return rootPlayer==AbstractDungeon.player && rootGrowth==CombatObjective.growth()
+                && rootOrder==CombatObjective.thiefOrder() && PotionPolicy.cacheTag().equals(rootBelt);
+    }
+
     private static void rememberRoot(String digest) {
         executablePlan = null;
         routeRoot = position(digest);
+        rootPlayer=AbstractDungeon.player;
+        rootBelt=PotionPolicy.cacheTag();
+        rootGrowth=CombatObjective.growth();
+        rootOrder=CombatObjective.thiefOrder();
         automation.observed(routeRoot);
     }
 
@@ -477,7 +512,6 @@ public final class Gameplay {
     private static RouteMetrics previewMetrics;
     private static Solver.Result previewReplay;
     private static int previewAfterMs = 0;
-    private static long nextPreviewMs;
     private static int openingHp = -1, openingEnergy = -1;
     public static RouteMetrics previewSummary() {
         if (previewMetrics != null) return previewMetrics;
@@ -617,7 +651,8 @@ public final class Gameplay {
             deepStartedAt = now();
             deepBudgetMs = deepened(deepBudgetMs());
             sts1solver.search.Solver.resetSlowSteps(); // B170
-            deep = new sts1solver.search.QuickSession(root, deepBudgetMs, true);
+            clearPreview();
+            deep = new sts1solver.search.QuickSession(root, deepBudgetMs, true).background();
             autopilot = false;
             nextActionAtMs = 0L;
             pending = null;
@@ -654,6 +689,7 @@ public final class Gameplay {
         } catch (Throwable t) {
             World.forceRestore();
             deep = null;
+            clearPreview();
             sts1solver.ui.FrameStats.finishSearch();
             status = "深度搜索失败: " + t;
             Log.error("deep search failed", t);
@@ -670,6 +706,7 @@ public final class Gameplay {
                 return;
             }
             long elapsed = now() - deepStartedAt;
+            refreshPreview(elapsed);
             status = "深度搜索 " + (elapsed / 1000) + "s / " + deep.workNodes() + " 候选 / 最优 "
                     + deep.bestActions() + " 步（点「计算」停止）";
             Hud.set(lines());
@@ -692,6 +729,7 @@ public final class Gameplay {
         ViewState viewBefore = deepView;
         String skelBefore = deepSkelBefore;
         deep = null;
+        clearPreview();
         deepBefore = null;
         deepRenderBefore = null;
         deepSkelBefore = null;
@@ -705,7 +743,7 @@ public final class Gameplay {
             return;
         }
         String after = Digest.ofCurrent();
-        if (before != null && (!Digest.stable(before).equals(Digest.stable(after))
+        if (before != null && (!sameSearchPolicy() || !Digest.stable(before).equals(Digest.stable(after))
                 || !position(after).equals(routeRoot))) {
             status = "搜索期间局面变化，结果已丢弃；请重新搜索";
             Log.warn("deep search: LIVE STATE CHANGED DURING SEARCH | "
@@ -1519,7 +1557,7 @@ public final class Gameplay {
         parkedStamp = null;
         parkedPolicy = null;
         parkedAt = 0L;
-        quick = job;
+        quick = job.background();
         quickCacheKey = battleCacheKey(digest);
         quickBefore = digest;
         Gameplay.beginSearchAudit(render);
@@ -1569,6 +1607,15 @@ public final class Gameplay {
         } catch (Throwable t) {
             return "\u836f\u6c34";
         }
+    }
+
+    public static boolean selectGrowth(String key,int value) {
+        if (pending != null || executing() || deep != null) return false;
+        sts1solver.fast.vanilla.GrowthPolicy policy=CombatObjective.growth().with(key,value);
+        if (policy==CombatObjective.growth()) return false;
+        CombatObjective.setGrowth(policy);
+        afterPolicyChange("成长预算");
+        return true;
     }
 
     public static boolean selectGoldFirst(boolean enabled) {
@@ -1651,7 +1698,7 @@ public final class Gameplay {
 
     /** One press on a popup row: row 0 flips the whole belt, row N cycles slot N-1. */
     public static void potionRowClick(int row) {
-        if (pending != null || executing()) return;
+        if (pending != null || executing() || deep != null) return;
         try {
             if (row <= 0) {
                 sts1solver.search.Limits.setPotionsBanned(sts1solver.search.Limits.potionsOffered());
@@ -1689,7 +1736,7 @@ public final class Gameplay {
     }
 
     public static void refinePlan() {
-        if (step!=0 || parked!=null || !canExecute() || plan.projected<=0) return;
+        if (searching() || plan==null || step!=0 || parked!=null || !canExecute() || plan.projected<=0) return;
         startQuickSolve(false,plan);
     }
 
@@ -1862,6 +1909,7 @@ public final class Gameplay {
                         : sts1solver.search.QuickSession.refine(liveRoot,budgetMs,expensive,
                                 Integer.getInteger("sts1solver.quickNodes",0),retained);
             }
+            quick.background();
             refinable=null;
             refinementPlayer=null;
             // P9 (m00711): the queued skips are applied to the brand-new job (the ladder is built by
@@ -2038,34 +2086,22 @@ public final class Gameplay {
         finishQuick();
     }
 
-    /** Keep the best complete route across tier changes, including the
-     * verified incumbent when continuing optimization. No extra simulation. */
+    /** The session publishes only complete, strictly improved locked wins.
+     * Rebuild the rows once per publication, not on every background slice. */
     private static void refreshPreview(long elapsed) {
-        if (quick == null || elapsed < previewAfterMs || elapsed < nextPreviewMs) return;
-        nextPreviewMs = elapsed + 180;
-        Solver.Result verified = quick.verifiedWinner();
-        if (verified != null && verified == previewReplay) return;
-        if (verified != null) {
-            RouteMetrics metrics = RouteMetrics.replay(verified);
-            if (metrics.improves(previewMetrics) || (previewReplay == null && !previewMetrics.improves(metrics))) {
-                previewMetrics = metrics;
-                previewReplay = verified;
-                buildRoute(verified, previewRoute);
-                previewLine = "已校验胜局 · " + metrics.budget();
-            }
+        sts1solver.search.QuickSession job=quick!=null?quick:deep;
+        if(job==null || elapsed<previewAfterMs || quickRestartRequested) return;
+        Solver.Result verified=job.verifiedWinner();
+        if(verified==null || verified==previewReplay) return;
+        if(!quickIsReplan && (!sameSearchPolicy() || !automation.matches(livePosition()))) {
+            clearPreview();
+            job.requestStop();
+            return;
         }
-        if (!quick.previewWin()) return;
-        List<Action> path = quick.previewPath();
-        if (path == null || path.isEmpty()) return;
-        int hpLoss = quick.previewHpLoss();
-        RouteMetrics metrics = RouteMetrics.preview(path, openingHp, hpLoss);
-        if (!metrics.improves(previewMetrics)) return;
-        previewReplay = null;
-        previewMetrics = metrics;
-        buildPreviewRoute(path);
-        previewLine = "暂定路线（仍在计算，未回放校验）· " + path.size() + " 步"
-                + hpPreviewText(quick.previewNetHpLoss(), hpLoss)
-                + (previewRoute.size() < metrics.turns ? " · 只显示前 " + previewRoute.size() + " 回合" : "");
+        previewMetrics=RouteMetrics.replay(verified);
+        previewReplay=verified;
+        buildRoute(verified,previewRoute);
+        previewLine="已复核胜局 · "+previewMetrics.budget()+" · 继续优化中";
     }
 
     /**
@@ -2232,7 +2268,6 @@ public final class Gameplay {
         previewLine = null;
         previewMetrics = null;
         previewReplay = null;
-        nextPreviewMs = 0L;
         previewRoute.clear();
         route.clear();
         rowSteps.clear();
@@ -2419,15 +2454,20 @@ public final class Gameplay {
         // to survive the bookkeeping below -- which clears it when the line is unusable.
         boolean armForRestart = autoplayArmed;
         World.forceRestore();
+        if (quickRestartRequested) {
+            quickRestartRequested = false;
+            Gameplay.releaseParked("a restart was requested");
+            startQuickSolve(armForRestart);
+            return;
+        }
+        if (before!=null && !sameSearchPolicy()) {
+            autoplayArmed=false;
+            Gameplay.releaseParked("search policy or player changed");
+            status="搜索期间角色或策略已变化，请重新搜索";
+            Hud.set(lines());
+            return;
+        }
         if (wasPaused) {
-            // One press = one answer (B42): a press that arrived while this one was winding down wins,
-            // and the parked tree is dropped rather than resumed.
-            if (quickRestartRequested) {
-                quickRestartRequested = false;
-                Gameplay.releaseParked("a restart was requested");
-                startQuickSolve(armForRestart);
-                return;
-            }
             parkJob(job,before==null?null:routeRoot);
             Log.info("quick search: PAUSED (m00448), tree kept | round=" + job.resumeCount()
                     + " elapsed=" + elapsed + "ms best=" + (r == null ? "none" : r.plan.size() + " steps"));
@@ -2617,10 +2657,6 @@ public final class Gameplay {
         // B125 (m03996 #7): the sandbox keeps its own record of the beat it simulated.
         Log.info("trace: " + r.planTrace());
         Log.info("solve wall clock: " + elapsed + "ms (sliced)");
-        if (quickRestartRequested) {
-            quickRestartRequested = false;
-            startQuickSolve(armForRestart);
-        }
     }
 
     /**
@@ -2721,6 +2757,10 @@ public final class Gameplay {
     }
 
     public static void tick() {
+        tickFrame(false);
+    }
+
+    static void tickFrame(boolean deferSearch) {
         // A slow idle or paused frame must not inherit the previous search's timings.
         lastAdvanceUs = lastRepairUs = lastPreviewUs = lastHudUs = lastTickUs = 0L;
         sts1solver.ui.FrameStats.tick();
@@ -2737,6 +2777,7 @@ public final class Gameplay {
             if (paused) {
                 Gameplay.resumeFromMenu();
             }
+            if (deferSearch) return;
             // A deep search owns the game thread in SMALL slices; while it runs nothing else may
             // expand, because a slice aliases the live statics.
             if (deep != null) {
@@ -2756,6 +2797,7 @@ public final class Gameplay {
             Gameplay.detectWorldSwitch();
             // m00448 (user m00796): a paused search must not outlive its board -- see maintainParked.
             Gameplay.maintainParked();
+            if (pending != null && immediateExecution() && advanceImmediate()) return;
             Gameplay.pollPending();
             // m16202-5: a screen whose step already finished (a potion's pick opens one action
             // later) still has to be answered -- but only from the plan, never by guessing.
@@ -3000,6 +3042,41 @@ public final class Gameplay {
         return true;
     }
 
+    private static boolean immediateExecution() {
+        return autopilot && guardedExecution && winningRoute() && AutoPace.immediate();
+    }
+
+    /** Stay on the game thread. Yield for real input and rendering even on a
+     * long enemy turn or a stalled native action. True means the slice ran
+     * out and the next real frame must resume the same submitted step. */
+    private static boolean advanceImmediate() {
+        try {
+            if (!CombatFrame.quiet()) return false;
+            AbstractRoom room = AbstractDungeon.getCurrRoom();
+            long start = System.nanoTime();
+            for (int i = 0; i < 120 && System.nanoTime() - start < 6_000_000L; i++) {
+                // Let the outer tick handle screens, including planned picks.
+                if (!CombatFrame.active(room) || searching() || World.anyInstalled() || Driver.isInstalled())
+                    return false;
+                if (room.isBattleOver || Driver.combatOver()) {
+                    if (!pending.endsInVictory() || room.isBattleOver && !CombatFrame.beforeRewards(room))
+                        return false;
+                } else {
+                    pollPending();
+                    answerLatentSelection();
+                    maybeAutopilot(true);
+                    if (pending == null || !immediateExecution() || !CombatFrame.active(room)) return false;
+                }
+                CombatFrame.advance(room);
+            }
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            Log.warn("immediate playback stopped: " + failure);
+            stopAutopilot("加速执行出错，已停止执行");
+            return false;
+        }
+    }
+
     private static void maybeAutopilot(boolean fightActive) {
         if (!autopilot || pending != null) {
             return;
@@ -3204,6 +3281,10 @@ public final class Gameplay {
     }
 
     public static void reset() {
+        rootPlayer=null;
+        rootGrowth=null;
+        rootOrder=null;
+        rootBelt=null;
         refinable=null;
         refinementKey=null;
         refinementPlayer=null;
@@ -3448,6 +3529,10 @@ public final class Gameplay {
             progress.add("已用 " + (elapsed / 1000) + "s / " + budgetText(deepBudgetMs) + "   节点 "
                     + deep.workNodes() + "   最优 " + deep.bestActions() + " 步");
             progress.add(deep.phase());
+            if(previewLine!=null) {
+                progress.add(previewLine);
+                publishPreviewRoute();
+            }
             if (!expandFailures.isEmpty()) {
                 progress.add("引擎异常: " + expandFailures);
             }
@@ -3480,7 +3565,7 @@ public final class Gameplay {
             }
             progress.add(worldlineText(quick)
                     + "   最优 " + quick.bestActions() + " 步（未证明）   " + quick.phase());
-            // Publish the candidate and its replay status together. It cannot be executed while searching.
+            // Only the published, verified route can be claimed while searching.
             if (previewLine != null) {
                 progress.add(previewLine);
                 publishPreviewRoute();
@@ -3811,7 +3896,7 @@ public final class Gameplay {
             quickIsReplan = true;
             quickReason = reason;
             sts1solver.search.Solver.resetSlowSteps(); // B170
-            quick = new sts1solver.search.QuickSession(liveRoot, budgetMs, expensive);
+            quick = new sts1solver.search.QuickSession(liveRoot, budgetMs, expensive).background();
             Gameplay.clearPreview();
             Hud.markStep(-1, -1, false);
             status = reason + "：正在重算（用满预算）…";
@@ -5744,6 +5829,10 @@ public final class Gameplay {
     }
 
     public static void toggleAutopilot() {
+        if(searching() && previewReplay!=null && !autopilot && !autoplayArmed) {
+            executeBattle();
+            return;
+        }
         if (!autopilot && !Gameplay.hasPlan()) {
             // Turning autopilot on without a plan is a request to solve and go, not an error.
             if (!Gameplay.inFight()) {
@@ -6027,7 +6116,7 @@ public final class Gameplay {
             selectionOpenAt = 0L;
             return true;
         }
-        int minMs = sts1solver.ui.AutoPace.selectMinOpenMs();
+        int minMs = immediateExecution() ? 0 : AutoPace.selectMinOpenMs();
         if (minMs <= 0) {
             return true;
         }

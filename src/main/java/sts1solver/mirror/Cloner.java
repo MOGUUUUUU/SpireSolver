@@ -226,6 +226,22 @@ public final class Cloner {
         }
     };
 
+    /** Resolve common copy recipes without reading any combat instances. */
+    static void prepare() {
+        for (Class<?> type : new Class<?>[]{Color.class, Vector2.class, java.util.ArrayList.class,
+                com.megacrit.cardcrawl.cards.CardGroup.class,
+                com.megacrit.cardcrawl.actions.GameActionManager.class,
+                com.megacrit.cardcrawl.helpers.Hitbox.class}) {
+            ROUTES.get(type);
+        }
+        // Exercise the allocation and typed copy paths, including the JDK's
+        // lazy method handles, on private values only.
+        java.util.ArrayList<Object> sample=new java.util.ArrayList<>();
+        sample.add(new Color());
+        sample.add(new Vector2());
+        new Cloner(null).copy(sample);
+    }
+
     // The normal game has hundreds of Color instances per fork. Copy the
     // exact four-channel layout directly, never clamp or use Color.set().
     // If a patch adds any field, retain it through the ordinary plan.

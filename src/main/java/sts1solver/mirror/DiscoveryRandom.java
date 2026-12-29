@@ -50,6 +50,12 @@ public final class DiscoveryRandom {
     private DiscoveryRandom() {
     }
 
+    // The numeric importer needs to know which action is actually installed.
+    // A standalone, unpatched engine consumes draws on every countdown tick.
+    private static boolean installed;
+    public static void markInstalled() { installed=true; }
+    public static boolean installed() { return installed; }
+
     /**
      * How many times the patched generation actually happened since the JVM started. The search
      * diffs it around one action to mark the plan step, and the gate uses it to prove that a second

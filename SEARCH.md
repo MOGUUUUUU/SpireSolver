@@ -1,37 +1,56 @@
 # 搜索架构
 
-求解器从已经开始的单场战斗读取牌序和随机状态。搜索在独立的 Java 数值内核中进行。选定胜局后，再用原版游戏引擎复核整条路线。
+求解器从已经开始的单场战斗读取牌序和随机状态。搜索在独立的 Java 数值内核中进行。选定胜局后，再用原版游戏引擎复核整条路线。历史策略的工作量和收益见[搜索提交复核](docs/benchmarks/search-history.md)，后续工作见[搜索路线图](ROADMAP.md)。
 
 ## 从战斗现场到可执行路线
 
-1. [QuickSession](src/main/java/sts1solver/search/QuickSession.java) 管理搜索、暂停、续算和继续优化。按实际搜索时间扣减预算，帧间等待和暂停不计入。最终复核使用同一份预算。
+1. [QuickSession](src/main/java/sts1solver/search/QuickSession.java) 管理搜索、暂停、续算和继续优化。按实际搜索和复核时间扣减同一份预算，帧间等待和暂停不计入。
 2. [NativeTactics](src/main/java/sts1solver/search/NativeTactics.java) 在隔离的起点副本中检查规则和药水策略。能用专用模型表示的局面，分别交给 [TurnPlanner](src/main/java/sts1solver/fast/TurnPlanner.java)、[PhasePlanner](src/main/java/sts1solver/fast/PhasePlanner.java) 或 [HandOrderPlanner](src/main/java/sts1solver/fast/HandOrderPlanner.java)。其他局面在同一次读取中尝试导入[通用状态](src/main/java/sts1solver/search/VanillaSnapshot.java)和[单回合收尾模型](src/main/java/sts1solver/search/RecoverySnapshot.java)。
-3. 规划器在数值状态上生成行动、结算效果、预测敌人并比较胜局。继续优化时，候选没有胜过已复核的路线就保留原路线。
-4. [Solver](src/main/java/sts1solver/search/Solver.java) 在独立副本上重放选定的新胜局。通用路线通过 [VanillaReplay](src/main/java/sts1solver/search/VanillaReplay.java) 重建轨迹，由 [VanillaCompare](src/main/java/sts1solver/search/VanillaCompare.java) 核对各步状态。[World](src/main/java/sts1solver/mirror/World.java) 负责安装副本和恢复现场。
+3. 游戏中，通用规划器从首次推演起就由单个后台线程在脱离现场的数值状态上分片推进，每次授权最多 14 毫秒。游戏线程取回本片结果后才会访问该规划器。首胜复核通过后立即交付，后续仅对严格改善的路线再次复核和替换。玩家点击执行时会重新检查局面和策略，锁定屏幕上的胜局，正在计算的片段无法再提交结果。
+4. [Solver](src/main/java/sts1solver/search/Solver.java) 在游戏线程上用同一个独立副本重放选定的新胜局。通用路线通过 [VanillaReplay](src/main/java/sts1solver/search/VanillaReplay.java) 重建轨迹，由 [VanillaCompare](src/main/java/sts1solver/search/VanillaCompare.java) 核对各步状态。[World](src/main/java/sts1solver/mirror/World.java) 负责安装副本和恢复现场。复核按游戏帧预算推进，单片目标最多 6 毫秒。建立副本后或一次动作及选牌全部结算后才可让出，返回前须卸载副本。单个原子动作、首次加载和现场恢复仍可能超时。暂停可保留已卸载的副本，未完成的路线不可执行。没有游戏帧循环的同步跑分仍连续完成整条复核。
 
-`verified` 表示胜局通过复核，仍可能有更好的解。`incomplete` 表示暂未找到胜局。只有特定局面通过 [StanceProof](src/main/java/sts1solver/fast/StanceProof.java) 的证明才会返回 `provenLoss`。规则不受支持（`unsupported`）或复核不一致（`mismatch`）时停止，不交付可执行路线。
+模组初始化时预先解析静态字段、常用克隆路径和代理类，战斗现场仍在发起求解时读取。日志中的 `replaySlices` 和 `maxReplayUs` 记录复核片数和用时最长的一片（微秒）。原版 `DiscoveryAction` 在选牌倒计时重复生成并丢弃候选，独立跑分按驱动器的实际步长推演这些随机消耗。安装 `DiscoveryRandom` 补丁后只生成首轮候选。两种行为在回归中分开验证。
+
+`verified` 表示胜局通过复核，仍可能有更好的解。`incomplete` 表示暂未找到胜局。专用的 [StanceProof](src/main/java/sts1solver/fast/StanceProof.java) 证明无解，或通用深搜在没有规则缺口的情况下穷尽全部分支且没有胜局，才会返回 `provenLoss`。规则不受支持（`unsupported`）或复核不一致（`mismatch`）时停止，不交付可执行路线。
 
 ## 胜局排序
 
 胜局须满足强制用药要求。默认由 [VictoryOrder](src/main/java/sts1solver/fast/VictoryOrder.java) 依次比较以下各项，第一项差异决定优劣。
 
-1. 结算战损与资源估值之和越低越好。结算战损为起始生命减去战后实际生命。估值包含主动喝掉的智能药水，以及瓶中精灵、蜥蜴尾巴和御守的[被动消耗](src/main/java/sts1solver/fast/vanilla/ItemRules.java)。
+1. 结算战损加资源估值、减去[局外成长预算](src/main/java/sts1solver/fast/vanilla/GrowthPolicy.java)，越低越好。结算战损为起始生命减去战后实际生命。估值包含主动喝掉的智能药水，以及瓶中精灵、蜥蜴尾巴和御守的[被动消耗](src/main/java/sts1solver/fast/vanilla/ItemRules.java)。
 2. 消耗次数越少越好。
-3. 结算战损越低越好。
-4. 金币净收益越高越好。
-5. 获胜回合越早越好。
+3. 已达成的成长预算合计越高越好。每次实际成长按触发时的版本累加预算，包含同一来源的重复触发。炼制药水按保留的药水逐瓶计算，最多计入药水栏净增数量，优先取预算较高的瓶数。普通牌和遗物默认 2 HP，升级牌默认 3 HP，玩家可以在「成长」中逐项调整。
+4. 结算战损越低越好。
+5. 金币净收益越高越好。
 
-盗贼战选择「金币优先」时，金币净收益排到首位。[固定回归评分](docs/benchmarks/local-guards.md#如何读成绩)另按实际结算生命、消耗和局外收益比较。药水估值和获胜回合均不参与回归评分。
+通用搜索同分时保留先找到的路线。获胜回合用于重放核对，不参与平局判定。盗贼战选择「金币优先」时，金币净收益排到首位。血量优先时，通用搜索按资源估值分别保留候选。局外成长预算没有增加时，追加搜索不能只为省药而降低常规搜索已找到的结算生命。两种标准发生冲突时，日志会标记 `priceConflict=true`，不给出最优证明。[固定回归评分](docs/benchmarks/local-guards.md#如何读成绩)另按实际结算生命、消耗和局外收益比较。药水估值和获胜回合均不参与回归评分。
 
 ## 通用战斗内核
 
 [State](src/main/java/sts1solver/fast/vanilla/State.java) 用实体序号区分同名牌，保存各牌区顺序、能力、药水槽、敌人状态和随机流。[Combat](src/main/java/sts1solver/fast/vanilla/Combat.java) 处理一次动作的临时队列。[Choices](src/main/java/sts1solver/fast/vanilla/Choices.java) 记录各次选牌。允许取消选择时，可将指定牌移到手牌末尾，再完成正式选择。相同随机位置由此可能命中不同的牌。
 
-[BattlePlanner](src/main/java/sts1solver/fast/vanilla/BattlePlanner.java) 用束搜索限制每层保留的候选。不同轮次可以改变探索顺序，共享已找到的胜局。中间评分决定哪些分支留下，最终选路仍按胜局排序。
+### 通用搜索的阶段
+
+游戏通过 [BattlePlanner.searchToLimit()](src/main/java/sts1solver/fast/vanilla/BattlePlanner.java) 启用以下过程。专用规划器和单回合收尾仍保留。直接构造 BattlePlanner 的离线束搜索实验仍按原来的轮次推进。
+
+1. 开局先用束搜索找胜局。长战斗在两轮独立的开局搜索结束后切到[深度优先搜索](src/main/java/sts1solver/fast/vanilla/DepthSearch.java)。其他战斗在首胜、本轮结束或累计 131,072 个候选中最早的一项触发时切换。日志中的 `handoff` 是切换时的候选数。这样可避免启动速度或帧间调度改变进入深搜时的排序。固定时限内能完成的候选数仍受吞吐量和内存压力影响。
+2. 深搜从完整起点枚举合法动作，保留每个动作的选牌游标，按评分从高到低下探。为避免一条长链占满预算，连续偏离首选、选牌排列过多或达到栈深度时，将剩余分支按顺序排队。栈空后恢复最早的任务。原来的束搜索可以在深搜批次之间继续提供候选，直到首次交付点。两者共用时限，束搜索的淘汰记录不参与深搜判定。
+3. [收益上界](src/main/java/sts1solver/fast/vanilla/VictoryBound.java) 根据可用回血、复活、胜利结算、成长、金币和最低消耗估算。无上限成长时，回血至多补满。史莱姆老大分裂后按最多四次有效斩杀计，召唤的仆从不计。未知的随机生成、许愿等可能反复获益的来源会关闭这项剪枝。上界无法胜过当前胜局时才剪枝。命中起点上界后直接复核。
+4. [搜索缓存](src/main/java/sts1solver/fast/vanilla/SearchMemory.java) 按需分配，默认预算 8192 MiB，可用 JVM 参数 `-Dsts1solver.searchMemoryMb=8192` 调整。有效预算最多为 JVM 最大堆的 60%。缓存估值达到预算的 90% 或整个堆占用达到 80% 时逐批释放快照和已完成子树的缓存页，保留操作路径和游标。恢复时按原始随机流重放。紧凑记录也放不下时，扩大允许偏离首选的次数，从根重搜。此轮有缺口时不会声明穷尽。
+5. [BranchQueue](src/main/java/sts1solver/fast/vanilla/BranchQueue.java) 用分页整数数组记录待回溯分支。相邻路径共享前缀，只追加变化的动作、未试动作和未完成的选牌游标。恢复时优先复用近期检查点和已重建的祖先状态。活动分支的状态对象用完归还池中，压力升高时释放空闲池和可重建快照。
+6. 只把已完成或已被上界排除的子树记为已搜索，命中后核对完整状态及随机流。结束后清空缓存。继续优化可以沿用未完的栈和队列。无限循环、规则缺口和有限时间都可能使最优性无法证明。
+
+日志里的 `published` 记录复核通过的首胜和更新总数。`packedBytes` 是累计写入的压缩分支记录字节数，`sharedMoves` 是借用前缀省去的动作数。`snapshotNew`、`snapshotReuse`、`hotHits`、`prefixHits` 分别记录池中新建与复用的快照、直接恢复的近期任务和命中共享祖先的次数。
+
+运行日志中的 `dfs`、`backtracks`、`bounded`、`parked`、`reopened`、`compressed`、`restored` 分别记录深搜推演、回溯、上界剪枝、暂存、恢复任务、压缩和重放动作次数。`archivePeak` 和 `archiveLimit` 是缓存估计峰值和有效上限，单位为字节。它们不包含活动栈和游戏本身。只有 `ceiling` 或 `exhausted` 才表示达到当前数值目标上界或穷尽。
+
+### 束搜索如何提供候选
 
 - **跨轮复用**以开局立即胜利时的战后生命为参照。最佳胜局有战损时立即启用，累计生成 131,072 个候选仍未取胜时也启用。已有无损胜局时，候选数不会触发复用。缓存仅限本次求解，范围和命中率见[跨轮复用对照](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/pass-reuse.md)。
+- **弃牌排列**只在同一轮的同一父状态、同一次手动出牌中复用。强制选择一张牌时，多个答案可能弃掉同一张实体牌，只改变其余手牌的顺序。确认没有后续选牌、额外出牌、影响手牌顺序的随机选择或其他手牌变化后，才按新答案重排余牌。每个答案仍计候选和内核步数。
 - **未找到胜局**时，若常规搜索已结束、裁剪过分支且候选达到上述门槛，可以从开局换排序补搜。
-- **高战损胜局**满足重搜条件时，规划器在数值内核中重放路线，找出可回溯范围内净掉血最多的非开局回合。从该回合及其前一回合尝试不同操作，跳过开局。补搜取得的高损胜局还可以在局部重搜和开局搜索之间交替。局部重搜的替代路线须同时提高结算生命并符合胜局排序。各轮共用总时限。门槛、样本和对照结果见[胜局覆盖与战损实验](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/search-quality.md)。
+- **高消耗胜局**的局部重搜把药水等消耗折成 HP。以开局立即获胜的结算生命为参照，损失加估值至少 10 点且达到开局生命的一半时，重放跨回合胜局。按回合净掉血加该回合新增估值，选出可回溯范围内消耗最大的非开局回合，尝试改变该回合及其前一回合的操作，跳过开局。
+- **从开局重试**可以改变局部重搜之前的用药和被动消耗。常规胜局重搜后仍达到上述门槛且消耗了有估值的资源时，若遭遇排序可用且搜索仍有裁剪，可从局部重搜剩余额度拿出至多 57,600 个候选，从开局再试一次。补救搜索取得胜局后沿用局部和开局交替搜索。追加搜索要求新路线符合胜局排序，且结算生命提高或同血少消耗。各轮共用总时限。早期版本的对照见[胜局覆盖与战损实验](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/search-quality.md)。
 
 ## 在游戏外推进战斗
 

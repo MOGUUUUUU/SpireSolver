@@ -47,6 +47,7 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
     private boolean autoTestDisabled;
 
     public static void initialize() {
+        sts1solver.mirror.DiscoveryRandom.markInstalled();
         BaseMod.subscribe(new SolverMod());
     }
 
@@ -101,6 +102,14 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
         Log.info("debug surface: " + (debugSurface ? "ON (" + DEBUG_MARKER + " present)" : "off"));
         cleanStaleRequests();
         logContentSurface();
+        long prepareStart=System.nanoTime();
+        try {
+            sts1solver.mirror.World.prepare();
+            sts1solver.ui.FrameStats.gcMs();
+            Log.info("search metadata prepared in "+(System.nanoTime()-prepareStart)/1000+"us");
+        } catch (RuntimeException | LinkageError error) {
+            Log.warn("search metadata preflight failed: "+error);
+        }
         // tools/run.ps1 writes the request BEFORE launching us, so a probe instance can mute itself
         // before the main menu ever plays. A normal game session has no request file and is untouched.
         if (debugSurface && new File(requestPath()).exists()) {
@@ -160,10 +169,13 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
         long hookStartNs = System.nanoTime();
         // The panel polls hover + clicks every frame: a button that reacts only on a slow cadence
         // feels broken, and the hover highlight has to follow the mouse.
+        boolean searching=Gameplay.searching();
         sts1solver.ui.BattlePanel.update();
         long panelMicros = (System.nanoTime() - hookStartNs) / 1000L;
         long tickStartNs = System.nanoTime();
-        sts1solver.Gameplay.tick();
+        // A cold click may have spent this frame copying the live root.
+        // Let the next frame import it instead of stacking both costs.
+        Gameplay.tickFrame(!searching && Gameplay.searching() && panelMicros >= 3000L);
         long tickMicros = (System.nanoTime() - tickStartNs) / 1000L;
         long hookMicros = (System.nanoTime() - hookStartNs) / 1000L;
         if (hookMicros > SLOW_FRAME_US) {

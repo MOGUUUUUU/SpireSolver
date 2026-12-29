@@ -22,8 +22,12 @@ public final class Combat {
     void monsterStep() { kernelSteps++; }
     private int depth,events;
     private boolean forceEnd;
+    // A ClearCardQueueAction cancels pending automatic plays, including
+    // untargeted copies. Plays queued afterwards belong to a new batch.
+    int queueGeneration;
+    void clearCardQueue() { queueGeneration++; }
     private Unit[] deferredDeaths;
-    boolean poisonBatch,turnEndBatch;
+    boolean poisonBatch,turnBatch,turnDraw;
     private int deathCount,deathHead,scheduledDeaths;
     private boolean delayedFinish,flushingDeaths,orbBatch;
     private int reapAmount;
@@ -54,6 +58,7 @@ public final class Combat {
         int n=s.live();
         if(n==0) return null;
         int slot=rng.random(n-1);
+        if(rng==s.cardRandom) choices.enemyRoll();
         for(Unit m:s.enemies) if(m.alive() && slot--==0) return m;
         return null;
     }
@@ -86,6 +91,11 @@ public final class Combat {
     }
     public void forceEnd() { forceEnd=true; }
     public void energy(int n) { s.energy=Math.max(0,s.energy+n); }
+    void gainGold(int n,GrowthPolicy.Source source,boolean plus) {
+        int before=s.gold;
+        gainGold(n);
+        if(s.gold>before) s.award(source,plus);
+    }
     public void gainGold(int n) {
         if(n<=0 || s.relic("Ectoplasm")) return;
         int amount=Math.min(n,99999-s.gold);
@@ -249,6 +259,9 @@ public final class Combat {
         }
         if(!self && u.hp<=0 && !u.dead && !u.halfDead) {
             EnemyRules.onDeath(this,u,source);
+            // AbstractMonster.damage drops any remaining block after die().
+            // Lethal Mark or poison can bypass it without breaking it.
+            u.block=0;
             if(u.hp<=0 && !u.halfDead) u.dead=true;
             if(u.dead) {
                 CardRules.onDeath(this,u);
@@ -298,7 +311,7 @@ public final class Combat {
         if(CardRules.enqueueDeath(this)) scheduledDeaths++;
     }
     private boolean deferDeath() {
-        return poisonBatch || turnEndBatch || area || current!=0 || flushingDeaths || orbBatch;
+        return poisonBatch || turnBatch || area || current!=0 || flushingDeaths || orbBatch;
     }
     void detonate(Unit u,int amount) {
         if(deferDeath()) queueDeath(u,amount);
@@ -339,12 +352,12 @@ public final class Combat {
         else ItemRules.onDeath(this,u);
     }
     // Non-card actions (including poison and orbs) run as a batch.
-    void discardComplete() {
-        turnEndBatch=false;
+    void finishTurnBatch() {
+        turnBatch=false;
         flushDeaths();
     }
     private void flushDeaths() {
-        if(deathCount==0 || poisonBatch || turnEndBatch || orbBatch || flushingDeaths
+        if(deathCount==0 || poisonBatch || turnBatch || orbBatch || flushingDeaths
                 || scheduledDeaths!=0 && !s.ended) return;
         flushingDeaths=true;
         try {
@@ -703,6 +716,19 @@ public final class Combat {
         }
         return list;
     }
+
+    /** Only the first offer is visible. The raw action also rolls and
+     * discards complete, distinct triples while its timer runs out. These
+     * templates never enter combat and must not acquire physical serials. */
+    int discovery(String pool) {
+        int selected=choose("REWARD",offer(pool,3),1,1)[0];
+        for(int tick=0;tick<s.discoveryRerolls;tick++) {
+            String first=generateId(pool),second,third;
+            do { event(); second=generateId(pool); } while(first.equals(second));
+            do { event(); third=generateId(pool); } while(first.equals(third) || second.equals(third));
+        }
+        return selected;
+    }
     public void stance(String id) {
         if(id.equals(s.stance)) return;
         event();
@@ -904,7 +930,7 @@ public final class Combat {
             if(f.type==Face.SKILL) s.skills++;
             if(f.type==Face.POWER) s.powers++;
             s.playedCards.add(serial); s.playedThisTurn.add(serial);
-            int copies=copies(f),firstCopy=s.count()+1;
+            int copies=copies(f),firstCopy=s.count()+1,queue=queueGeneration;
             // The duplication powers create queue entries before this
             // card's damage, upgrades and draw actions resolve. A Claw
             // already in that queue is absent from all three live piles.
@@ -955,7 +981,7 @@ public final class Combat {
             }
             // Time Warp clears the queue. Meditate, Conclude and Vault
             // also press the end-turn button before another queued copy.
-            for(int i=0;i<copies && !s.ended && !forceEnd && !s.vars.has("card.end");i++) {
+            for(int i=0;i<copies && queue==queueGeneration && !s.ended && !forceEnd && !s.vars.has("card.end");i++) {
                 if(f.aimed() && (m==null || !m.alive())) break;
                 // Re-check special play conditions for the copy. The
                 // original may just have taken the last legal target
@@ -997,7 +1023,7 @@ public final class Combat {
         kernelSteps=1;
         impulseCount=reapAmount=events=depth=0;
         if(reactionCount>0) { Arrays.fill(reactions,0,reactionCount,null); reactionCount=0; }
-        turnEndBatch=orbBatch=flushingDeaths=delayedFinish=forceEnd=drawing=endingDiscard=poisonBatch=area=enemyActing=gambling=false;
+        turnDraw=turnBatch=orbBatch=flushingDeaths=delayedFinish=forceEnd=drawing=endingDiscard=poisonBatch=area=enemyActing=gambling=false;
         if(deathCount!=0) { Arrays.fill(deferredDeaths,deathHead,deathCount,null); deathCount=deathHead=scheduledDeaths=0; }
         choices.begin(trace,ranks);
         if(s.opening!=null && move.kind!=Move.SELECT) fail("answer the active screen first");

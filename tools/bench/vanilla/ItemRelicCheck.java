@@ -330,6 +330,7 @@ final class ItemRelicCheck {
                     require(AbstractDungeon.player!=p && AbstractDungeon.player.masterDeck!=p.masterDeck,"shared player");
                     State s=capture();
                     step(s,Move.END_TURN);
+                    require(s.growthHp==(blocked?0:6),"permanent curse relic budgets");
                     require(s.player.maxHp==hp+(blocked?0:6) && s.gold==gold+(blocked?0:9),"curse receipt");
                     require(AbstractDungeon.player.masterDeck.size()==cards+(blocked?0:1),"master deck");
                 } finally { copy.uninstall(); }

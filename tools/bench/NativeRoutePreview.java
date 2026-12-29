@@ -29,7 +29,7 @@ public final class NativeRoutePreview {
             s.side=belt?"potion":"settings";
             refresh.invoke(null,System.currentTimeMillis());
             BattleView view=new BattleView(s);
-            if(!s.won || !s.canCopy || s.turns.size()!=(belt?1:2) || s.turns.get(0).pills.size()!=(belt?4:2) ||
+            if(!s.won || !Gameplay.canCopyPlan() || s.turns.size()!=(belt?1:2) || s.turns.get(0).pills.size()!=(belt?4:2) ||
                     !s.outcome.contains((belt?1:2)+" 回合") || !s.outcome.contains("HP 变化") || s.outcome.contains("用药")!=belt ||
                     !s.speed.endsWith("节点/秒") || !s.turns.get(0).columns[0].matches("⚔ \\d+") ||
                     !s.turns.get(0).columns[2].matches("⚡ \\d+") ||

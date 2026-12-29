@@ -27,6 +27,14 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
     private final List<List<Choices.Window>> choices=new ArrayList<>();
     private String reason="";
     private boolean attempted;
+    private int upgrades,dagger,genetic;
+    private void deckDelta(int sign) {
+        for(AbstractCard card:AbstractDungeon.player.masterDeck.group) {
+            upgrades+=sign*card.timesUpgraded;
+            if("RitualDagger".equals(card.cardID)) dagger+=sign*card.misc;
+            if("Genetic Algorithm".equals(card.cardID)) genetic+=sign*card.misc;
+        }
+    }
     private Script opening;
     String reason() { return reason; }
 
@@ -51,6 +59,7 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         return null;
     }
     @Override public Action apply(int i) {
+        if(i==0) deckDelta(-1);
         State before=states.get(i);
         String error=VanillaCompare.mismatch(before,physical);
         if(error!=null) return refuse(i,"起点 "+error);
@@ -178,7 +187,14 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         }
     }
     @Override public boolean getAsBoolean() {
-        String diff=VanillaCompare.mismatch(states.get(states.size()-1),physical);
+        State end=states.get(states.size()-1);
+        deckDelta(1);
+        if(upgrades!=end.vars.get("master.upgrades") || dagger!=end.vars.get("master.dagger")
+                || genetic!=end.vars.get("master.genetic")) {
+            refuse(route.moves.size()-1,"永久牌组成长不一致");
+            return false;
+        }
+        String diff=VanillaCompare.mismatch(end,physical);
         if(diff!=null) { refuse(route.moves.size()-1,"终局 "+diff); return false; }
         return true;
     }
@@ -206,12 +222,21 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
             System.err.println();
         }
     }
-    Solver.Result verify(World root,long startedAt,int work) {
+    private Set<String> forced;
+    Solver.ReplayCursor begin() {
         if(attempted) throw new IllegalStateException("Only one final replay");
         attempted=true;
-        Set<String> forced=PotionPolicy.mustUse();
-        List<Action> actions=new ArrayList<>(Collections.nCopies(route.moves.size(),(Action)null));
-        List<Solver.Step> steps=Solver.replay(root,actions,this,this);
+        forced=PotionPolicy.mustUse();
+        return new Solver.ReplayCursor(route.moves.size(),this,this);
+    }
+    Solver.Result verify(World root,long startedAt,int work) {
+        Solver.ReplayCursor replay=begin();
+        replay.advance(root,Long.MAX_VALUE);
+        return finish(replay,startedAt,work);
+    }
+    Solver.Result finish(Solver.ReplayCursor replay,long startedAt,int work) {
+        List<Action> actions=replay.list;
+        List<Solver.Step> steps=replay.steps;
         if(steps.isEmpty() || steps.size()!=actions.size() || Solver.lastReplayFailedAt()>=0) {
             if(reason.isEmpty()) refuse(steps.size(),Solver.lastReplayFailure());
             audit(steps.size());
@@ -232,20 +257,13 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         if(result.potionsUsed!=route.used || result.potionHpSpent!=route.price) {
             reason="药水数量或估值不一致"; return null;
         }
-        // Once the game has randomly ordered an end-turn batch, it can
-        // only matter if a later move looks into the exhaust pile.
-        // Inspect the entire numeric play history (including auto plays).
-        State lastState=states.get(states.size()-1);
-        boolean readsExhaust=false;
-        for(int i=states.get(0).playedCards.n;i<lastState.playedCards.n;i++) {
-            if(lastState.card(lastState.playedCards.a[i]).kind==CardIndex.EXHUME) {
-                readsExhaust=true; break;
-            }
+        if(ReplayEquivalence.canCompareFadeBatches(states.get(0),states.get(states.size()-1))) {
+            for(int i=0;i<steps.size();i++)
+                steps.get(i).fadedBatches=ReplayEquivalence.batches(states.get(i+1));
         }
-        if(!readsExhaust) for(int i=0;i<steps.size();i++)
-            steps.get(i).fadedBatches=ReplayEquivalence.batches(states.get(i+1));
         result.startHp=states.get(0).player.hp;
         result.goldDelta=route.goldDelta;
+        result.growthHp=route.growthHp;
         result.order=route.order;
         result.netHpLoss=Math.max(0,route.victoryLoss);
         result.netHpValue=route.loss;

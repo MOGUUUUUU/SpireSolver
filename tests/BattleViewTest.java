@@ -3,6 +3,7 @@ package sts1solver.ui;
 import javax.imageio.ImageIO;
 import java.io.File;
 import sts1solver.Gameplay.Bottle;
+import sts1solver.fast.vanilla.GrowthPolicy.Source;
 import sts1solver.search.PotionPolicy.Mode;
 import static sts1solver.ui.BattleView.*;
 
@@ -78,7 +79,7 @@ public class BattleViewTest {
             Class.forName(name,false,BattleViewTest.class.getClassLoader()).getDeclaredMethods();
         }
         State s=new State();
-        s.autoSearch=s.won=s.ready=s.hasPlan=s.refine=s.canCopy=true;
+        s.autoSearch=s.won=s.ready=s.hasPlan=s.refine=true;
         s.summary=new RouteMetrics(3,4,1,65,9,"火焰药水");
         s.outcome=s.summary.budget();
         s.speed=RouteMetrics.speed(12846,28);
@@ -190,13 +191,34 @@ public class BattleViewTest {
               "No action or auto-play toggle can bypass an outstanding settlement");
         check("close".equals(view.at(s.width+SIDE-42,28)),"A stopped execution does not lock the sidebar");
         s.side="growth";
+        s.own("Wish"); s.own("CeramicFish");
+        check(s.owns(Source.WISH) && s.owns(Source.FISH) && !s.owns(Source.FEED),"Ownership before a win");
+        check(!selector(new BattleView(s).at(left+125,185)),"No budget change while settling");
         check(!"goldFirst".equals(new BattleView(s).at(left+180,115)),"No priority change while settling");
         s.settling=false;
         view=new BattleView(s);
         check("hpFirst".equals(view.at(left+70,115)) && "goldFirst".equals(view.at(left+180,115)),
                 "Both thief priorities are clickable");
         save(view,"growth");
-        s.side="settings"; s.seconds=10; s.pace=450;
+        check(Source.WISH.key(false).equals(view.at(left+125,185)) &&
+              Source.WISH.key(true).equals(view.at(left+214,185)),"Owned card has two independent budgets");
+        check(Source.FISH.key(false).equals(view.at(left+214,231)),"Owned relic has one budget");
+        check((view.image.getRGB(left+12,182)&0xffffff)==GREEN,"Highlight ownership before growth");
+        s.dropdown=Source.FISH.key(false);
+        view=new BattleView(s);
+        check("pick:growth.FISH:0".equals(view.at(left+145,112)),"Wide relic dropdown stays inside the panel");
+        s.closeMenu();
+        s.dropdown=Source.WISH.key(true);
+        s.menuScroll=92;
+        view=new BattleView(s);
+        check(view.maxMenu==92 && "pick:growth.WISH.plus:99".equals(view.at(left+140,265)),
+                "Growth menu reaches 99 HP");
+        s.closeMenu();
+        s.sideScroll=view.maxSide;
+        view=new BattleView(s);
+        check(Source.DOLL.key(false).equals(view.at(left+214,369)),"All growth sources reachable");
+        s.sideScroll=0;
+        s.side="settings"; s.seconds=10; s.pace=AutoPace.IMMEDIATE;
         view=new BattleView(s);
         save(view,"settings");
         s.dropdown="seconds";
@@ -207,14 +229,8 @@ public class BattleViewTest {
         check(s.seconds==10,"Opening the menu leaves the value unchanged");
         save(menu,"dropdown");
         s.closeMenu();
-        s.search=true;
-        check(!"copy".equals(new BattleView(s).at(s.width+SIDE-60,282)),"Preview cannot be copied");
-        s.search=false;
-        s.canCopy=false;
-        s.paused=true;
-        check(!"copy".equals(new BattleView(s).at(s.width+SIDE-60,282)),"Paused with no result");
-        s.canCopy=true;
-        s.paused=false;
+        check("立即".equals(BattleView.choiceLabel("pace",AutoPace.IMMEDIATE))
+                && "0 ms".equals(BattleView.choiceLabel("pace",0)),"Distinct immediate profile");
         for(String kind:new String[]{"potion","growth","settings"}) {
             s.side=kind;
             for(int width:new int[]{560,820}) {
@@ -226,15 +242,20 @@ public class BattleViewTest {
                 check("close".equals(view.at(width+SIDE-42,28)),"Close is always on the right");
                 check("turn".equals(view.at(162,s.height-46)),"Sidebar leaves combat actions accessible");
                 if(kind.equals("settings")) {
-                    String[] controls={"seconds","pace","opacity","reset","copy","guide","export"};
+                    String[] controls={"seconds","pace","export"};
                     for(int i=0;i<controls.length;i++) {
-                        int y=77+i*(width==560?38:48);
+                        int y=77+i*48;
                         check(controls[i].equals(view.at(width+SIDE-60,y)),"Settings control "+controls[i]);
                     }
-                    for(String choice:new String[]{"pace","opacity","seconds"}) {
+                    check(view.at(width+SIDE-60,270).isEmpty(),"Compact settings leave the game clickable");
+                    for(String choice:new String[]{"pace","seconds"}) {
                         s.dropdown=choice;
                         BattleView opened=new BattleView(s);
                         check("close".equals(opened.at(width+SIDE-42,28)),"Dropdown never covers close");
+                        if(choice.equals("pace")) {
+                            check(("pick:pace:"+AutoPace.IMMEDIATE).equals(opened.at(width+SIDE-60,162))
+                                    && "pick:pace:0".equals(opened.at(width+SIDE-60,190)),"Immediate and zero hits");
+                        }
                         s.closeMenu();
                     }
                 }

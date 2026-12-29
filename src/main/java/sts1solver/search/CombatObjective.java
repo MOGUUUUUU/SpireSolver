@@ -1,10 +1,14 @@
 package sts1solver.search;
 
 import sts1solver.fast.VictoryOrder;
+import sts1solver.fast.vanilla.GrowthPolicy;
 
 /** Lexicographic objective for routes from the same combat snapshot. */
 public final class CombatObjective {
     private CombatObjective() {}
+    private static GrowthPolicy growth=GrowthPolicy.DEFAULT;
+    public static GrowthPolicy growth() { return growth; }
+    public static void setGrowth(GrowthPolicy policy) { growth=policy; }
     private static VictoryOrder thiefOrder = VictoryOrder.HP_FIRST;
     public static VictoryOrder thiefOrder() { return thiefOrder; }
     public static void setGoldFirst(boolean enabled) {

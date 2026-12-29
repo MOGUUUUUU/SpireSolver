@@ -175,12 +175,13 @@ final class NativeTactics {
                 +" reuseEntries="+vanilla.reuseEntries()+" reuseHits="+vanilla.reuseHits()
                 +" scoreHits="+vanilla.scoreHits()+" orderHits="+vanilla.orderHits()
                 +" invalid="+vanilla.invalid()
-                +" deferred="+vanilla.deferred();
+                +" deferred="+vanilla.deferred()+vanilla.depthCounters();
     }
     String counters() {
         return " proposals="+generated+" rounds="+expanded+" samples="+samples
                 +" attempts="+attempts+" rejected="+rejected+" tactics="+outcome+" rolls="+rolls
                 +" inspectUs="+inspectUs+" planUs="+planUs+" replayUs="+replayUs
+                +" replaySlices="+replaySlices+" maxReplayUs="+longestReplayUs
                 +" kernelSteps="+in.kernelSteps+" numericAI="+detached
                 +plannerCounts()
                 +(proofGenerated==0?"":" proofProposals="+proofGenerated+" proofExpanded="+proofExpanded);
@@ -807,6 +808,8 @@ final class NativeTactics {
 
     void release() {
         pending=false;
+        replay=null;
+        locked=null;
         in.nextFrame=null;
         in.branch=null;
         finalPlannerCounts=plannerCounts();
@@ -1007,14 +1010,12 @@ final class NativeTactics {
         return null;
     }
 
-    private Solver.Result verifyPhase(World root,long startedAt) {
+    private Solver.ReplayCursor beginPhaseReplay() {
         PhasePlanner.Proposal a=phasePlan;
         if(a.moves==null) { outcome="miss"; return null; }
-        attempts++;
-        List<Action> path=new ArrayList<>(Collections.nCopies(a.moves.length,(Action)null));
         int[] slots=new int[4];
         ReplayPiles physical=new ReplayPiles(in);
-        List<Solver.Step> steps=Solver.replay(root,path,i->{
+        return new Solver.ReplayCursor(a.moves.length,i->{
             PhasePlanner.Position state=a.checkpoints[i];
             if(i==0 || index(a.moves[i-1])==END) {
                 int n=0;
@@ -1036,6 +1037,11 @@ final class NativeTactics {
                         +" check="+why+" bind="+(action!=null)+" "+sts1solver.mirror.Digest.ofCurrent());
             return action;
         },()->terminalMatches(a.checkpoints[a.moves.length-1],a.moves[a.moves.length-1]));
+    }
+    private Solver.Result finishPhaseReplay(long startedAt) {
+        PhasePlanner.Proposal a=phasePlan;
+        List<Action> path=replay.list;
+        List<Solver.Step> steps=replay.steps;
         if(Solver.lastReplayFailedAt()>=0 || steps.size()!=path.size() || steps.isEmpty()) return null;
         Solver.Step last=steps.get(steps.size()-1);
         if(TRACE) Log.info("PHASE-END win="+last.endsInVictory()+" hp="+last.hp+" turn="+last.turn+" after="+last.turnAfter);
@@ -1172,12 +1178,10 @@ final class NativeTactics {
         return null;
     }
 
-    private Solver.Result verify(World root,Route route,long startedAt) {
-        attempts++;
-        List<Action> path=new ArrayList<>(Collections.nCopies(route.moves.length,(Action)null));
+    private Solver.ReplayCursor beginTurnReplay(Route route) {
         State[] checkpoints=orderPlan==null?TurnPlanner.checkpoints(in,route):orderStates();
         ReplayPiles physical=new ReplayPiles(in);
-        List<Solver.Step> steps=Solver.replay(root,path,i->{
+        return new Solver.ReplayCursor(route.moves.length,i->{
             String why=mismatch(checkpoints[i],null);
             if(why==null) why=physical.check();
             if(why==null && i+1<route.moves.length && !physical.expect(checkpoints[i],route.moves[i],checkpoints[i+1],
@@ -1197,6 +1201,10 @@ final class NativeTactics {
                     +" target="+target(move)+" ok="+(a!=null)+" "+sts1solver.mirror.Digest.ofCurrent());
             return a;
         },()->terminalMatches(checkpoints[route.moves.length-1],route.moves[route.moves.length-1]));
+    }
+    private Solver.Result finishTurnReplay(long startedAt) {
+        List<Action> path=replay.list;
+        List<Solver.Step> steps=replay.steps;
         if(Solver.lastReplayFailedAt()>=0 || steps.size()!=path.size() || steps.isEmpty()) return null;
         Solver.Step last=steps.get(steps.size()-1);
         if(!last.endsInVictory() || last.hp!=in.hp-route.loss || last.turnAfter!=turn+route.round
@@ -1228,7 +1236,21 @@ final class NativeTactics {
 
     String detail() { return detail.isEmpty()?check.stage:detail; }
     boolean proved() { return proved; }
+    boolean atCeiling() { return vanilla!=null && vanilla.atCeiling(); }
+    boolean exhausted() { return vanilla!=null && vanilla.exhausted(); }
+    String progress() {
+        if(replay!=null) return "原版复核 "+replay.steps.size()+"/"+replay.list.size()+" 步";
+        return vanilla==null?"数值推演":vanilla.progress();
+    }
+    boolean finishCurrentWin() {
+        if(!pending || vanilla==null || vanilla.best()==null) return false;
+        ready=true;
+        return true;
+    }
     boolean readyToVerify() { return ready; }
+    // A worker can own only this detached numeric planner, never the installed
+    // game, the import/verification machinery or any UI state.
+    BattlePlanner backgroundPlanner() { return pending && !ready ? vanilla : null; }
     boolean canContinue() {
         if(!rootRead || finish!=null || proved || rejected!=0) return false;
         if(vanilla!=null) return !vanilla.finished();
@@ -1266,7 +1288,7 @@ final class NativeTactics {
     private void general() {
         baseGenerated=generated; baseExpanded=expanded;
         previousSteps=in.kernelSteps;
-        vanilla=new BattlePlanner(fallbackRoot,CombatObjective.thiefOrder());
+        vanilla=new BattlePlanner(fallbackRoot,CombatObjective.thiefOrder()).searchToLimit();
         in.hp=fallbackRoot.player.hp;
         turn=fallbackRoot.turn;
         fallbackRoot=null;
@@ -1276,10 +1298,30 @@ final class NativeTactics {
         potionName="药水"; rootRead=detached=true;
     }
 
-    private boolean plan(long deadline,long timeLeft) {
+    private void observeVanilla() {
+        generated=baseGenerated+vanilla.generated();
+        expanded=baseExpanded+vanilla.expanded();
+        in.kernelSteps=previousSteps+vanilla.steps();
+        proved=vanilla.exhausted() && vanilla.best()==null && vanilla.invalid()==0;
+        if(vanilla.invalid()>0) detail=vanilla.failure();
+    }
+    private BattlePlanner.Result considered;
+    private boolean publishable(Solver.Result retained) {
+        if(vanilla==null || vanilla.best()==null || vanilla.best()==considered) return false;
+        considered=vanilla.best();
+        return improves(candidate(),retained);
+    }
+    void collectBackground(boolean done,long nanos,Solver.Result retained) {
+        planUs+=nanos/1000;
+        observeVanilla();
+        ready=done || publishable(retained);
+    }
+
+    private boolean plan(long deadline,long timeLeft,boolean framePump) {
         long grantEnd=timeLeft==Long.MAX_VALUE?Long.MAX_VALUE:System.nanoTime()+timeLeft;
         if(finish!=null) {
-            if(finish.solve()) finishWin=new Estimate(in.hp-finish.finalHp(),0,0);
+            if(finish.solve()) finishWin=new Estimate(in.hp-finish.finalHp(),0,0,0,
+                    sts1solver.fast.VictoryOrder.HP_FIRST,-1,-1,finish.growthHp(),0);
             generated=finish.generated();
             expanded=finish.expanded();
             in.kernelSteps=finish.kernelSteps();
@@ -1287,11 +1329,11 @@ final class NativeTactics {
             general();
         }
         if(vanilla!=null) {
+            // Even the first batch belongs to the numeric worker. This
+            // includes the fallback from an unsuccessful one-turn finish.
+            if(framePump) return false;
             boolean done=vanilla.advance(deadline,grantEnd);
-            generated=baseGenerated+vanilla.generated();
-            expanded=baseExpanded+vanilla.expanded();
-            in.kernelSteps=previousSteps+vanilla.steps();
-            if(vanilla.invalid()>0) detail=vanilla.failure();
+            observeVanilla();
             return done || vanilla.best()!=null && deadline+100000L>=grantEnd && grantEnd!=Long.MAX_VALUE;
         }
         if(orderKernel!=null) {
@@ -1351,6 +1393,17 @@ final class NativeTactics {
     }
 
     private Estimate finishWin;
+    private boolean improves(Estimate win,Solver.Result retained) {
+        if(win==null) return false;
+        if(retained==null) return true;
+        int loss=vanilla!=null?vanilla.best().victoryLoss:finish!=null?finish.victoryLoss():in.victoryLoss(win.loss);
+        if(vanilla!=null) return Solver.improvesPublished(win.order,loss,potionCost(win.potions),
+                win.potions,win.goldDelta,win.growthHp,vanilla.priceConflict(),retained);
+        int prior=Solver.netValueOf(retained);
+        return win.order.compare(loss,potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,win.growthHp,
+                prior,retained.potionHpSpent,retained.potionsUsed,retained.goldDelta,
+                retained.predictedTurns,retained.growthHp)<0;
+    }
     private Estimate candidate() {
         if(vanilla!=null) return vanilla.best()==null?null:vanilla.best().estimate();
         if(finish!=null) return finishWin;
@@ -1368,11 +1421,55 @@ final class NativeTactics {
     }
 
     Solver.Result advance(World root,long startedAt,long sliceEnd,Solver.Result retained) {
-        return advance(root,startedAt,sliceEnd,retained,Long.MAX_VALUE,0L);
+        return advance(root,startedAt,sliceEnd,retained,Long.MAX_VALUE,0L,false);
+    }
+
+    private Solver.ReplayCursor replay;
+    private VanillaReplay locked;
+    private int replaySlices;
+    private long longestReplayUs;
+
+    private Solver.ReplayCursor lock() {
+        attempts++;
+        if(vanilla!=null) {
+            locked=new VanillaReplay(vanilla);
+            return locked.begin();
+        }
+        if(finish!=null) return finish.begin();
+        return phased?beginPhaseReplay():beginTurnReplay(route);
+    }
+
+    // Continue the very same fork until its final native step has been
+    // checked. The planner stays idle and no partial result leaves here.
+    private Solver.Result verify(World root,long startedAt,long deadline) {
+        long start=System.nanoTime();
+        try {
+            if(replay==null) replay=lock();
+            if(replay!=null && (System.nanoTime()>=deadline || !replay.advance(root,deadline))) return null;
+            pending=false;
+            if(replay==null) return null;
+            if(locked!=null) {
+                Solver.Result result=locked.finish(replay,startedAt,generated);
+                if(result==null) detail=locked.reason();
+                else result.priceConflict=vanilla.priceConflict();
+                return result;
+            }
+            if(finish!=null) return finish.finish(replay,startedAt);
+            return phased?finishPhaseReplay(startedAt):finishTurnReplay(startedAt);
+        } finally {
+            if(!pending) {
+                replay=null;
+                locked=null;
+            }
+            long us=(System.nanoTime()-start)/1000;
+            replayUs+=us;
+            replaySlices++;
+            longestReplayUs=Math.max(longestReplayUs,us);
+        }
     }
 
     Solver.Result advance(World root,long startedAt,long sliceEnd,Solver.Result retained,
-                          long grantEnd,long reserve) {
+                          long grantEnd,long reserve,boolean framePump) {
         if(!pending || System.nanoTime()>=sliceEnd) return null;
         if(!rootRead) {
             root.install();
@@ -1408,38 +1505,24 @@ final class NativeTactics {
             long t=System.nanoTime();
             long end=grantEnd==Long.MAX_VALUE?sliceEnd:Math.min(sliceEnd,grantEnd-reserve);
             if(t>=end) return null;
-            ready=plan(end,grantEnd==Long.MAX_VALUE?Long.MAX_VALUE:grantEnd-reserve-t);
+            ready=plan(end,grantEnd==Long.MAX_VALUE?Long.MAX_VALUE:grantEnd-reserve-t,framePump);
             planUs+=(System.nanoTime()-t)/1000;
+            if(!ready) ready=publishable(retained);
             if(!ready) return null;
         }
         Estimate win=candidate();
-        if(win==null || retained!=null && win.order.compare(
-                vanilla!=null?vanilla.best().victoryLoss:finish!=null?finish.victoryLoss():in.victoryLoss(win.loss),
-                potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,
-                Solver.netValueOf(retained),retained.potionHpSpent,
-                retained.potionsUsed,retained.goldDelta,retained.predictedTurns)>=0) {
+        if(!improves(win,retained)) {
             pending=false;
             outcome=proved?"proved":win==null?"incomplete":"retained";
             if(win==null && finish!=null) outcome="unsupported";
             return null;
         }
         if(System.nanoTime()>=sliceEnd) return null;
-        pending=false;
-        // This is the only game-engine action window in a numeric job.
-        // Lock the chosen route before entering it. A failed verifier must
-        // never change our search policy, choose an alternate, or resume.
-        long t=System.nanoTime();
-        Solver.Result result;
-        if(vanilla!=null) {
-            attempts++;
-            VanillaReplay finalRoute=new VanillaReplay(vanilla);
-            result=finalRoute.verify(root,startedAt,generated);
-            if(result==null) detail=finalRoute.reason();
-        } else if(finish!=null) {
-            attempts++;
-            result=finish.verify(root,startedAt);
-        } else result=phased?verifyPhase(root,startedAt):verify(root,route,startedAt);
-        replayUs+=(System.nanoTime()-t)/1000;
+        // Leave headroom for restoring the live window, the panel and a
+        // final atomic action that may run past the nominal frame slice.
+        long deadline=framePump?Math.min(sliceEnd,System.nanoTime()+6000000L):Long.MAX_VALUE;
+        Solver.Result result=verify(root,startedAt,deadline);
+        if(pending) return null;
         if(result==null) {
             rejected=1;
             outcome="mismatch";

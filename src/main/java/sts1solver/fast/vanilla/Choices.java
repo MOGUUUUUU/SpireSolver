@@ -13,6 +13,8 @@ public final class Choices {
     private static final int ORDER_LIMIT=4096;
     private int orderHits;
     private int[][][] orders;
+    private int[] discard;
+    private int expectedRolls;
     private int[] limits=new int[4];
     private int n;
     private boolean tracing;
@@ -32,7 +34,7 @@ public final class Choices {
         }
     }
     public void begin(boolean trace,int... answers) {
-        n=0; windows.clear(); tracing=trace; ranks=answers;
+        n=0; windows.clear(); tracing=trace; ranks=answers; discard=null;
     }
     public int count() { return n; }
     public int limit(int i) { return limits[i]; }
@@ -46,6 +48,57 @@ public final class Choices {
     // Cache permutations of positions, never the card serials or a selection.
     void reuseOrders() { orders=new int[11][][]; }
     int orderHits() { return orderHits; }
+    void noteDiscard(Combat c,int[] offered) {
+        if(orders==null || tracing || n!=0 || c.current==0 || c.auto ||
+                c.s.fastConfirm || offered.length<4) return;
+        discard=offered;
+        expectedRolls=c.s.cardRandom.counter();
+    }
+    boolean singleDiscard() { return discard!=null && n==1; }
+    // A random enemy depends on the living targets, never the hand order.
+    // Any other subsequent cardRandom roll disqualifies this transition.
+    void enemyRoll() { if(discard!=null) expectedRolls++; }
+
+    /** For one parent and one play only. The first n ranks each discard
+     * a different physical card. Later ranks repeat the pick with a new
+     * permutation of the survivors. The discard hooks update each face
+     * independently of its slot. Exclude follow-on choices, random cards,
+     * extra plays, turn changes and any change to the surviving hand. */
+    static final class DiscardOrders {
+        private final State[] after=new State[10];
+        private int[] offered;
+        private int valid,limit;
+
+        void remember(State parent,Combat c) {
+            Choices q=c.choices;
+            State s=c.s;
+            int pick=q.rank(0);
+            if(!q.singleDiscard() || pick>=q.discard.length || s.ended || c.kernelSteps!=1 ||
+                    s.turn!=parent.turn || s.playedCombat!=parent.playedCombat+1 ||
+                    s.discarded!=parent.discarded+1 || s.cardRandom.counter()!=q.expectedRolls ||
+                    s.hand.n!=q.discard.length-1) return;
+            for(int i=0;i<s.hand.n;i++) if(s.hand.a[i]!=q.discard[i<pick?i:i+1]) return;
+            offered=q.discard;
+            limit=q.limit(0);
+            if(after[pick]==null) after[pick]=new State();
+            after[pick].copyFrom(s);
+            valid|=1<<pick;
+        }
+        boolean restore(Combat c,int[] ranks) {
+            if(ranks==null) { valid=0; return false; }
+            if(valid==0 || ranks.length!=1 || ranks[0]>=limit) return false;
+            int count=offered.length,pick=ranks[0]%count;
+            if((valid&(1<<pick))==0) return false;
+            c.s.copyFrom(after[pick]);
+            c.kernelSteps=1;
+            Choices q=c.choices;
+            q.begin(false,ranks);
+            q.limits[q.n++]=limit;
+            int[] order=q.decode(count,count,ranks[0],true);
+            for(int i=1;i<count;i++) c.s.hand.a[i-1]=offered[order[i]];
+            return true;
+        }
+    }
     private int[] decode(int count,int needed,int rank,boolean hand) {
         int[][] saved=null;
         int key=rank;

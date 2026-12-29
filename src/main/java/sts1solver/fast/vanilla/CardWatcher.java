@@ -76,7 +76,7 @@ final class CardWatcher {
             case JUST_LUCKY: c.scry(k); c.block(b); c.attack(m,d); break;
             case LESSON_LEARNED:
                 c.attack(m,d);
-                if (m.hp<=0 && !m.halfDead && !m.minion && !m.has("Minion")) lesson(s);
+                if (m.hp<=0 && !m.halfDead && !m.minion && !m.has("Minion")) lesson(s,f);
                 break;
             case LIKE_WATER: c.apply(p,"LikeWaterPower",k); break;
             case MASTER_REALITY: c.apply(p,"MasterRealityPower",-1); break;
@@ -141,7 +141,8 @@ final class CardWatcher {
     }
 
     static void discover(Combat c,String pool,boolean free) {
-        int id=c.choose("REWARD",c.offer(pool,3),1,1)[0];
+        // Foreign Influence has a different action and draws just once.
+        int id="CLASS".equals(pool)?c.discovery(pool):c.choose("REWARD",c.offer(pool,3),1,1)[0];
         if (c.player().has("MasterRealityPower")) c.s.upgrade(id);
         if (free && c.s.card(id).turnCost>=0) c.s.edit(id).turnCost=0;
         c.addHand(id);
@@ -171,11 +172,12 @@ final class CardWatcher {
             vars.put("card.omniEnergy."+slot,s.energy);
         }
         if (!outer) return;
+        int queue=c.queueGeneration;
         for (int i=1;i<=vars.get("card.omniCount");i++) {
             String key="card.omni."+i,energy="card.omniEnergy."+i;
             int card=vars.get(key);
             // EndTurnAction clears the remaining card queue.
-            if (!s.ended && !vars.has("card.end"))
+            if (!s.ended && queue==c.queueGeneration && !vars.has("card.end"))
                 c.playAuto(card,c.randomEnemy(),true,s.card(card).purge,vars.get(energy));
             vars.remove(key);
             vars.remove(energy);
@@ -185,9 +187,11 @@ final class CardWatcher {
 
     /** Lesson Learned upgrades the permanent deck, never a combat card. Only
      * the ordered set of repeatable vs single upgrades affects subsequent rolls. */
-    private static void lesson(State s) {
+    private static void lesson(State s,Face source) {
         int n=s.vars.get("card.lessons");
         if (n==0) return;
+        s.vars.add("master.upgrades",1);
+        s.award(GrowthPolicy.Source.LESSON,source.upgraded);
         int index=s.misc.random(n-1);
         if (s.vars.has("card.searing."+index)) return;
         for (int i=index+1;i<n;i++) if (s.vars.has("card.searing."+i)) {

@@ -7,8 +7,14 @@ final class Round {
     private static void endEffects(Combat c) {
         State s=c.s;
         Unit p=s.player;
+        int beforeBlock=p.block;
         EnemyRules.flush(c);
         if(s.ended) return;
+        // The game queues the current hand's end-turn cards before
+        // resolving the earlier relic, power and orb actions. Their
+        // damage can clear that queue or draw unrelated new cards.
+        int queue=c.queueGeneration;
+        int[] hand=s.hand.array();
         ItemRules.endTurn(c);
         if(s.ended) return;
         // These powers use atEndOfTurnPreEndTurnCards, before Burn
@@ -25,14 +31,18 @@ final class Round {
         // the power actions, but ahead of new actions those enqueue.
         // E.g. an Orb killed by Combust returns its Stasis card only
         // after retained cards are back and discard has finished.
-        c.turnEndBatch=true;
-        CardRules.endTurn(c);
+        c.turnBatch=true;
+        CardTurns.end(c,hand,queue);
         if(s.ended) return;
         EnemyRules.endPlayerTurn(c);
         if(s.ended) return;
         endPlayerPowers(c);
         if(s.ended) return;
-        CardRules.refresh(c);
+        // Removing an unused copy power refreshes the hand before
+        // discarding. Otherwise the first discard only updates cards
+        // still in hand, so Body Slam can retain its previous display.
+        boolean removingCopies=p.has("Double Tap") || p.has("Burst") || p.has("Amplify");
+        CardRules.refresh(c,p.block==beforeBlock && !removingCopies);
         discard(c);
     }
     static void end(Combat c) {
@@ -157,7 +167,7 @@ final class Round {
             c.addHand(serial);
         }
         c.endingDiscard=false;
-        c.discardComplete();
+        c.finishTurnBatch();
         CardRules.afterDiscard(c);
     }
     private static void tick(Unit u,String id) {
@@ -220,7 +230,6 @@ final class Round {
         s.playerTurn=true;
         s.turn++;
         s.stanceTurns++;
-        if("Divinity".equals(s.stance)) c.stance("Neutral");
         s.played=s.attacks=s.skills=s.powers=0;
         s.discarded=0;
         s.playedThisTurn.clear();
@@ -228,6 +237,9 @@ final class Round {
         s.vars.remove("damageReceivedThisTurn");
         if(!p.has("Barricade") && !p.has("Blur")) p.block=s.relic("Calipers")?Math.max(0,p.block-15):0;
         p.reduce("Blur",1);
+        // The queued stance change resolves after losing last turn's
+        // block. Mental Fortress grants block for this new turn.
+        if("Divinity".equals(s.stance)) c.stance("Neutral");
         s.energy=(s.relic("Ice Cream")?s.energy:0)+s.recharge+p.power("Energized")+p.power("EnergizedBlue");
         p.remove("Energized"); p.remove("EnergizedBlue");
         if(p.has("Next Turn Block")) {
@@ -235,16 +247,26 @@ final class Round {
         }
         for(int i=0;i<s.orbCount;i++) if("Plasma".equals(s.orbs[i].id)) c.orbPassive(i);
         if(s.orbCount>0 && s.relic("Cables") && "Plasma".equals(s.orbs[0].id)) c.orbPassive(0);
+        // The draw and post-draw relics are already queued when a
+        // start-of-turn hit adds death rewards to the back of the queue.
+        c.turnBatch=true;
         ItemRules.startTurn(c);
         if(s.ended) return;
         CardRules.startTurn(c);
         if(s.ended) return;
+        // Post-draw relic actions are already in the queue. A status
+        // drawn now appends Evolve and Fire Breathing behind them.
+        c.turnDraw=true;
         c.draw(draw);
         if(p.has("Draw Card")) {
             int amount=p.power("Draw Card"); p.remove("Draw Card");
             c.draw(amount);
         }
         ItemRules.afterDraw(c);
+        c.finishTurnBatch();
+        c.turnDraw=false;
+        CardRules.afterDrawAction(c);
+        if(s.ended) return;
         CardRules.afterDraw(c);
         c.resolveImpulse();
     }

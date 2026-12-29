@@ -32,7 +32,9 @@ final class ItemVictoryCheck {
             try {
                 AbstractPlayer p=AbstractDungeon.player;
                 State s=capture();
+                State opening=s.copy();
                 step(s,Move.play(0,0));
+                require(sts1solver.fast.vanilla.GrowthPolicy.credit(opening,s)==2*growth,"Cleric growth budget");
                 require(s.ended && s.player.hp==hp && p.currentHealth==hp &&
                         p.maxHealth==80 && !AbstractDungeon.getCurrRoom().isBattleOver,
                         "post-combat HP counted before victory");

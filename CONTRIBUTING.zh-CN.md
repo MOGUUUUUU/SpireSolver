@@ -12,12 +12,14 @@
 
 该命令构建 `dist/STS1-Solver.jar`，运行 Java 测试和完整战斗回归。报告位于 `build/verify/`。
 
+研究已有胜局时，用 `./bench.ps1 -Mode loss-study -Candidates 6500000 -Repeats 3 -Trace` 按候选数做对照。`quick` 另外运行一遍这 30 个诊断起点及独立追踪，并按原候选上限检查 30 个重放起点。诊断与四组计时回归分开报告，见[搜索路线图](ROADMAP.md)。
+
 ## 如何判断路线回归
-`quick` 比较 [192 个固定胜局](tests/guard-baselines.csv)。新路线通过原版独立重放后，依次比较结算后生命、资源消耗、金币净收益、生命上限增量、永久升级次数、仪式匕首伤害成长、遗传算法格挡成长和药水栏净增量。获胜回合只需与重放一致，不参与评分。`guardQuality` 用 `tied` 表示持平，用 `improved` 表示严格提升。两者都通过，退步则失败。缺失 Mod 列表的用例要求安全拒绝，记为 `unsupported`。
+`quick` 比较 [193 个固定胜局](tests/guard-baselines.csv)。新路线通过原版独立重放后，依次比较结算后生命、资源消耗、金币净收益、生命上限增量、永久升级次数、仪式匕首伤害成长、遗传算法格挡成长和药水栏净增量。获胜回合只需与重放一致，不参与评分。`guardQuality` 用 `tied` 表示持平，用 `improved` 表示严格提升。两者都通过，退步则失败。缺失 Mod 列表的用例要求安全拒绝，记为 `unsupported`。
 
 通过回归只能说明达到该基准。若要声称全局最优，需要对同一起点和规则穷举，或证明没有更好的可行解。
 
-四组报告分别为 `guards.csv`、`native.csv`、`local-guards.csv` 和 `encounter-guards.csv`。本地组含 [15 个重建起点和 9 个收益用例](docs/benchmarks/local-guards.md)。运行 `./bench.ps1 -Mode local-guards` 可以只测这一组，追加 `-Only heart` 可以单测心脏。
+四组报告分别为 `guards.csv`、`native.csv`、`local-guards.csv` 和 `encounter-guards.csv`。本地组含 [16 个重建起点和 9 个收益用例](docs/benchmarks/local-guards.md)。运行 `./bench.ps1 -Mode local-guards` 可以只测这一组，追加 `-Only heart` 可以单测心脏。
 
 [150 场独立战斗](docs/benchmarks/encounter-guards.md)覆盖全部常规精英和首领。每场精英或首领战都有战士、猎手、观者各至少两套构筑。运行 `./bench.ps1 -Mode encounter-guards` 只测这一组，追加 `-Only heart-w-scry` 可复现单场。两个脚本默认用四个隔离的游戏进程并行验证本组，追加 `-Workers 1` 可串行复测。
 

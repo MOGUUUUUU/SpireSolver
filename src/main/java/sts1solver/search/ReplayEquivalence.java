@@ -13,6 +13,7 @@ import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import java.util.Arrays;
+import sts1solver.fast.vanilla.CardIndex;
 import sts1solver.fast.vanilla.Face;
 import sts1solver.fast.vanilla.State;
 
@@ -24,13 +25,22 @@ import sts1solver.fast.vanilla.State;
 public final class ReplayEquivalence {
     private ReplayEquivalence() {}
 
+    // Exhume offers the exhaust pile in pile order. Check the complete
+    // locked route, including generated cards and automatic plays.
+    static boolean canCompareFadeBatches(State root,State end) {
+        if(end.playedCards.n<root.playedCards.n) return false;
+        for(int i=root.playedCards.n;i<end.playedCards.n;i++)
+            if(end.card(end.playedCards.a[i]).kind==CardIndex.EXHUME) return false;
+        return true;
+    }
+
     static int[] batches(State s) {
         if(s.exhaust.n<2) return null;
         int[] times=null;
         int last=0;
         for(int i=0;i<s.exhaust.n;i++) {
             Face f=s.card(s.exhaust.a[i]);
-            int t=f.ethereal && inert(f.id)?f.fadedAt:0;
+            int t=f.ethereal && passiveFade(f.id)?f.fadedAt:0;
             if(t>0 && t==last) {
                 if(times==null) times=new int[s.exhaust.n];
                 times[i-1]=times[i]=t;
@@ -39,9 +49,13 @@ public final class ReplayEquivalence {
         }
         return times;
     }
-    private static boolean inert(String id) {
-        return "Dazed".equals(id) || "Void".equals(id) ||
-                "AscendersBane".equals(id) || "Clumsy".equals(id);
+    // Ghostly Armor has no card-specific effect when it fades. Its
+    // upgraded form stays Ethereal. Digest includes the upgrade suffix,
+    // which must survive the multiset comparison exactly.
+    private static boolean passiveFade(String token) {
+        return "Dazed".equals(token) || "Void".equals(token) ||
+                "AscendersBane".equals(token) || "Clumsy".equals(token) ||
+                "Ghostly Armor".equals(token) || "Ghostly Armor+".equals(token);
     }
 
     public static boolean sameStep(Solver.Step step,String expected,String actual) {
@@ -68,7 +82,7 @@ public final class ReplayEquivalence {
             }
             int stop=start;
             while(stop<x.length && batches[stop]==batches[start]) {
-                if(!inert(x[stop]) || !inert(y[stop])) return false;
+                if(!passiveFade(x[stop]) || !passiveFade(y[stop])) return false;
                 stop++;
             }
             Arrays.sort(x,start,stop);

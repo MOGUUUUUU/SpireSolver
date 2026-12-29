@@ -16,10 +16,10 @@ final class CardSilent {
             case ACROBATICS: c.draw(k); discard(c,1); break;
             case ADRENALINE: c.energy(f.upgraded?2:1); c.draw(2); break;
             case AFTER_IMAGE: c.apply(p,"After Image",1); break;
-            case ALCHEMIZE: ItemRules.obtainPotion(c); break;
+            case ALCHEMIZE: ItemPotions.obtain(c,f); break;
             case ALL_OUT_ATTACK:
                 c.attackAll(d);
-                if (!s.ended && s.hand.n>0) c.discard(randomHand(s),true);
+                if (!c.battleEnding() && s.hand.n>0) c.discard(randomHand(s),true);
                 break;
             case BACKFLIP: c.block(b); c.draw(2); break;
             case BACKSTAB: case ENDLESS_AGONY: case MASTERFUL_STAB: case SLICE: case STRIKE_G:

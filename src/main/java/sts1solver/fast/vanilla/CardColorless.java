@@ -66,7 +66,7 @@ final class CardColorless {
             case HAND_OF_GREED: case RITUAL_DAGGER:
                 c.attack(m,d);
                 if (m.hp<=0 && !m.halfDead && !m.minion && !m.has("Minion")) {
-                    if (f.kind==HAND_OF_GREED) c.gainGold(k);
+                    if (f.kind==HAND_OF_GREED) c.gainGold(k,GrowthPolicy.Source.GREED,f.upgraded);
                     else increaseMisc(s,f,k);
                 }
                 break;
@@ -109,7 +109,7 @@ final class CardColorless {
                 }
                 break;
             case BECOME_ALMIGHTY: c.apply(p,"Strength",k); break;
-            case FAME_AND_FORTUNE: c.gainGold(k); break;
+            case FAME_AND_FORTUNE: c.gainGold(k,GrowthPolicy.Source.WISH,f.upgraded); break;
             case LIVE_FOREVER: c.apply(p,"Plated Armor",k); break;
             case BETA: c.addDraw(c.create(id(OMEGA),false),true); break;
             case EXPUNGER: multi(c,m,d,k); break;

@@ -69,6 +69,19 @@ public final class World {
 
     // ------------------------------------------------------------------ capture
 
+    /** Pay the one-time class/field scan during mod loading. Do not sample
+     * live values, initialize a packed layout or enter a sandbox here.
+     * captureLive still synchronizes dynamic roots on every actual capture. */
+    public static void prepare() {
+        Statics.Spec[] specs=Statics.specs();
+        Statics.layoutIdOf(specs);
+        if(!REFLECTIVE && !Cloner.disableCloneOpt) {
+            StaticLayout.cached(specs);
+            Cloner.prepare();
+        }
+        ExternalMute.prepare();
+    }
+
     /** Mirrors whatever the process-global statics currently hold (the live combat, normally). */
     public static World captureLive() {
         if (anyInstalled()) TrailWindow.snapshot();
