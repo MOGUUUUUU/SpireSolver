@@ -1,8 +1,22 @@
 # 搜索架构
 
-求解器从已经开始的单场战斗读取牌序和随机状态。搜索在独立的 Java 数值内核中进行。选定胜局后，再用原版游戏引擎复核整条路线。历史策略的工作量和收益见[搜索提交复核](docs/benchmarks/search-history.md)，后续工作见[搜索路线图](ROADMAP.md)。
+求解器从已经开始的单场战斗读取牌序和随机状态。原版默认在独立的 Java 数值内核中搜索。两条路径都使用游戏引擎复核胜局。历史策略的工作量和收益见[搜索提交复核](docs/benchmarks/search-history.md)，后续工作见[搜索路线图](ROADMAP.md)。
 
-## 从战斗现场到可执行路线
+## 双引擎与隔离检查
+
+本地开发版的 [QuickSession](src/main/java/sts1solver/search/QuickSession.java) 在首次推进时确定路径。自动模式先检查 [CombatMods](src/main/java/sts1solver/modsupport/CombatMods.java)，通过原版规则检查时保留数值路径。只有 MOD 检查发现不兼容、且引擎检查通过时才改走兼容路径。手动极速始终使用数值路径，手动兼容始终先做引擎检查。搜索途中不切换、不开第二份预算。设置、药水策略、局面或角色变化时会丢弃失效结果。数值缓存区分自动和极速，兼容路线不进入跨作业缓存。
+
+- [ContentJar](src/main/java/sts1solver/modsupport/ContentJar.java) 在本地读取新增内容包的全部类文件，包括内部类和匿名类，限制可引用的动作、字段和调用。当前只放行含新增卡牌且依赖有限的包。检查运行时类与本地 JAR 来源是否一致。允许部分原版卡牌和通用动作、静态标量、字符串和经检查的静态 final 一维 int 数组（至多 4096 项）。新增的可变实例字段无法逐步复核，会被拒绝。遇到不明来源、未覆盖的可变静态对象、补丁、动态调用或第三方战斗订阅等会拒绝。检查面向合作的内容 MOD，无法提供对任意代码的进程级隔离。
+- [ModStatics](src/main/java/sts1solver/mirror/ModStatics.java) 将获准的数组交给 [World](src/main/java/sts1solver/mirror/World.java) 按内容镜像。采集、分支复制和回读各保留独立副本。安装前保存现场值，退出时逆序原地写回。静态计数参与战斗摘要，遗漏映射会在搜索前被拒绝。StaticWatch 只提供额外告警，是否可用不依赖抽样。
+- 兼容路径在游戏线程上分片推进 [Solver.Session](src/main/java/sts1solver/search/Solver.java)。每条路线最多 160 个动作。所有候选都由游戏实际执行，关闭数值边预测和额外败局延伸。主动用药按槽位约束，比较胜局时考虑战后生命、智能用药估价和消耗。数值路径的成长预算和盗贼金币优先尚未移植。
+- [EngineBeam](src/main/java/sts1solver/search/EngineBeam.java) 先每层保留至多 12 条路线，轮流选择综合、抢攻和保血表现好的候选。只在敌人当前意图为攻击时计入多段威胁，结合分裂、力量、中毒、易伤、姿态、留牌和能量排序。第一轮分配名额时优先选不同局面，分组只影响顺序，不用于判定两个局面相同。
+- 主队列走完后，从较早被筛掉的分支中取下一批继续，普通束宽 24，窄束 16。两级候补队列合计最多 1,536 条路线，其中优先队列最多 160 条，最多为 64 条候补保留完整现场副本。其余按动作从根重新构建，逐步校验。搜索、重建和复核共用作业时钟与已验证胜局。暂停后可继续，队列耗尽或已排除剩余路线时可提前结束。宽度和队列上限仍可能剪掉可胜分支。
+- 仅当原版规则检查能给出可靠回血上限，且已重放的胜局只用必喝药水、未消耗复活资源时，才根据战损排除即使回满允许的血量也无法胜出的分支。未知效果禁用这项剪枝。该规则不调用数值搜索。
+- 每个引擎动作保留后继状态的校验值。每条待发布胜局都从根副本重新执行，逐步对照战斗摘要、随机状态、药水栏，终点核对生命、回合、胜利、战后回复及强制用药。复核也可分片，任何中间结果都不能执行。每片返回检查现场和恢复异常，执行时沿用现场比对与偏离停止。时间按活动分片累计，单个动作及锁定路线收尾可能超出时限。
+
+在仓库根目录执行 `python tools/bench/hybrid/run.py build/hybrid-check --jar dist/SpireSolver.jar` 可单独复测。全量 `quick` 也会在独立 JVM 运行这些检查。测试包通过 [BaseMod 订阅](tools/bench/hybrid/Pack.java) 注册[合成卡牌](tools/bench/hybrid/Nova.java)，另有含共享 StringBuilder 的拒绝用例。两者均独立于玩家存档。详见[工坊横评](docs/workshop/comparison.zh-CN.md)。
+
+## 数值路径从战斗现场到可执行路线
 
 1. [QuickSession](src/main/java/sts1solver/search/QuickSession.java) 管理搜索、暂停、续算和继续优化。按实际搜索和复核时间扣减同一份预算，帧间等待和暂停不计入。
 2. [NativeTactics](src/main/java/sts1solver/search/NativeTactics.java) 在隔离的起点副本中检查规则和药水策略。能用专用模型表示的局面，分别交给 [TurnPlanner](src/main/java/sts1solver/fast/TurnPlanner.java)、[PhasePlanner](src/main/java/sts1solver/fast/PhasePlanner.java) 或 [HandOrderPlanner](src/main/java/sts1solver/fast/HandOrderPlanner.java)。其他局面在同一次读取中尝试导入[通用状态](src/main/java/sts1solver/search/VanillaSnapshot.java)和[单回合收尾模型](src/main/java/sts1solver/search/RecoverySnapshot.java)。

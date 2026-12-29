@@ -52,6 +52,10 @@ final class NonCombatJar {
 
     // Empty means every class was inspected, including anonymous and nested helpers.
     static String inspect(File file) throws IOException, BadBytecode {
+        return inspect(file,null);
+    }
+
+    static String inspect(File file,ContentJar content) throws IOException, BadBytecode {
         try(JarFile jar=new JarFile(file,false)) {
             Set<String> own=new HashSet<>();
             Enumeration<JarEntry> entries=jar.entries();
@@ -78,7 +82,7 @@ final class NonCombatJar {
                 try(DataInputStream in=new DataInputStream(new BufferedInputStream(jar.getInputStream(entry)))) {
                     ClassFile cls=new ClassFile(in);
                     if(!name.equals(cls.getName())) return "class name mismatch "+name;
-                    String reason=check(cls,own);
+                    String reason=content==null?check(cls,own):content.check(cls,own);
                     if(reason!=null) return name+" references "+reason;
                 }
             }

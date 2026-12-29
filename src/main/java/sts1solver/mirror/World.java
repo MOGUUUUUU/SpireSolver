@@ -228,6 +228,10 @@ public final class World {
     }
 
     private static World installedInstance;
+    // Cleanup must always finish. An interrupted cleanup invalidates the
+    // current engine job even if the visible combat fingerprint still matches.
+    private static long restoreErrors;
+    public static long restoreErrors() { return restoreErrors; }
 
     // Only the private, never-installed backup arrays may be reused. Clear
     // every reference, even after a partially failed install. Never pool a
@@ -539,6 +543,7 @@ public final class World {
                 throw new RuntimeException("B110 gate: uninstall interrupted on purpose");
             }
         } catch (Throwable t) {
+            ++restoreErrors;
             Log.error("uninstall interrupted; restoring the live game", t);
         } finally {
             try {
@@ -597,6 +602,7 @@ public final class World {
         try {
             action.run();
         } catch (Throwable t) {
+            ++restoreErrors;
             Log.error("restoring " + name, t);
         }
     }
@@ -628,6 +634,7 @@ public final class World {
                         break;
                 }
             } catch (Throwable t) {
+                ++restoreErrors;
                 Log.error("uninstall " + s.label(), t);
             }
         }
@@ -867,6 +874,7 @@ public final class World {
     }
 
     private static Object copyContainer(Object v) {
+        if(v instanceof int[]) return ((int[])v).clone();
         if (v instanceof List) {
             return new ArrayList<Object>((List<?>) v);
         }
@@ -890,6 +898,7 @@ public final class World {
      * the rest of the pass is used here too, so identity with the cloned hand/piles is preserved.
      */
     private static Object deepContainer(Cloner cloner, Object v) {
+        if(v instanceof int[]) return ((int[])v).clone();
         if (v instanceof List) {
             List<?> src = (List<?>) v;
             ArrayList<Object> out = new ArrayList<Object>(src.size());
@@ -922,6 +931,12 @@ public final class World {
      * every reference the engine holds to it) intact. Returns false when it is not a container.
      */
     private static boolean rewriteContainer(Object target, Object contents) {
+        if(target instanceof int[]) {
+            if(!(contents instanceof int[]) || ((int[])target).length!=((int[])contents).length)
+                throw new IllegalStateException("Changed mod array layout");
+            System.arraycopy(contents,0,target,0,((int[])target).length);
+            return true;
+        }
         if (target instanceof List) {
             List<Object> list = (List<Object>) target;
             list.clear();

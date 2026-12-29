@@ -79,6 +79,8 @@ public final class Action {
      * A row per turn needs to know both ends of an action to draw the skipped turn instead of
      * silently merging it into the next row.
      */
+    // Engine search records the settled successor before a replay can change the action.
+    String expectedPosition;
     public int turnBefore = -1;
 
     /** The turn this action left the fight in, or -1 when unknown. */

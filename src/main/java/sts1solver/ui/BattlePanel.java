@@ -71,6 +71,7 @@ public final class BattlePanel {
         try(InputStream in=new FileInputStream(prefs())) {
             p.load(in);
             CombatObjective.setGrowth(new GrowthPolicy(p));
+            Gameplay.selectMode(sts1solver.search.QuickSession.Mode.values()[clamp(number(p,"mode",0),0,2)]);
             geometry.preferredX=number(p,"x",24); geometry.preferredY=number(p,"y",24);
             geometry.preferredWidth=number(p,"width",0); geometry.preferredHeight=number(p,"height",440);
             s.opacity=clamp(number(p,"opacity",96),60,100);
@@ -87,6 +88,7 @@ public final class BattlePanel {
         p.setProperty("width",""+geometry.preferredWidth); p.setProperty("height",""+geometry.preferredHeight);
         p.setProperty("opacity",""+s.opacity);
         CombatObjective.growth().save(p);
+        p.setProperty("mode",""+Gameplay.mode().ordinal());
         p.setProperty("guide",""+s.guide);
         p.setProperty("thiefGoldFirst",""+(CombatObjective.thiefOrder()==VictoryOrder.GOLD_FIRST));
         p.setProperty("collapsed",""+s.collapsed);
@@ -178,6 +180,13 @@ public final class BattlePanel {
     }
     private static void choose(String id,String expectedId,int value) {
         switch(id) {
+            case "mode":
+                if(Gameplay.selectMode(sts1solver.search.QuickSession.Mode.values()[value])) {
+                    changedPolicy="求解模式";
+                    noticeUntil=System.currentTimeMillis()+3500;
+                    save();
+                }
+                break;
             case "seconds": Budget.write(value,Budget.nodes()); break;
             case "pace": AutoPace.write(value); break;
             default:
@@ -305,6 +314,8 @@ public final class BattlePanel {
     }
     private static void refresh(long now) {
         Solver.Result r=Gameplay.currentPlan();
+        s.mode=Gameplay.mode().ordinal();
+        s.engine=Gameplay.modeLabel();
         s.search=Gameplay.searching(); s.play=Gameplay.executing();
         s.settling=Gameplay.awaitingSettlement();
         s.autoSearch=Gameplay.autoSearch(); s.autoPlay=Gameplay.autoExecute();
@@ -314,7 +325,7 @@ public final class BattlePanel {
         s.hasPlan=r!=null || s.paused;
         s.won=!s.search && r!=null && r.win && !r.escaped && r.planVerified && !r.forcedUnsatisfied;
         s.current=s.search?0:Gameplay.currentStep();
-        s.refine=s.won && s.current==0 && r.projected>0;
+        s.refine=s.won && !r.engineSearch && s.current==0 && r.projected>0;
         if(r!=null) noticeUntil=0;
         s.notice=now>=noticeUntil?"":changedPolicy+(s.search?"已更新，正在重新搜索":"已更新，请重新搜索");
         s.noWin=!s.search && r!=null && !s.won;
@@ -341,7 +352,7 @@ public final class BattlePanel {
             s.message=s.won?"预计获胜     第 "+Math.min(s.current+1,r.plan.size())+" / "+r.plan.size()+" 步":
                 "可调整药水策略或延长搜索时间";
             if(s.paused && r.projected>0 && !s.won)
-                s.message="本轮未找到胜局，点「继续搜索」使用原生搜索";
+                s.message="本轮未找到胜局，点「继续搜索」保留进度";
             double ms=r.searchMillis>=0?r.searchMillis:r.millis;
             long nodes=r.searchWork>=0?r.searchWork:Math.max(r.totalNodes,r.nodes)+(long)r.projected;
             s.speed=RouteMetrics.speed(nodes,ms);

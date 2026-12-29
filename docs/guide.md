@@ -14,6 +14,20 @@ English | [中文](guide.zh-CN.md)
 
 Drag the title bar to move the panel or its edges to resize it. Scroll through turns and press **Home** to return to the current step.
 
+## Choose a search mode
+
+In the **local development build**, open **设置 → 求解模式**. The setting persists across battles. The header shows the path used by the current search or route.
+
+| Mode | Use |
+|---|---|
+| 自动 (Auto, default) | Uses numeric search for vanilla battles. Switches to game actions for eligible custom card packs at the start of a job. |
+| 极速 (Fast) | Uses only the numeric kernel. Stops on unsupported content. |
+| 兼容 (Compatibility) | Searches by running game actions in isolated copies, including on vanilla boards. All isolation checks still apply. |
+
+Changing modes discards old routes and paused work. Stop execution and let pending actions settle first. Timeouts, failed searches and replay mismatches never trigger a second search in another engine.
+
+Compatibility targets simple custom cards using standard game actions. Combat patches, combat subscribers and unisolated mutable objects can block it. It supports potion directives, pause and resume, and playback of verified wins. After the first verified win, it can spend the remaining time exploring alternatives to save HP or potions. It finishes early if it runs out of candidates. Growth budgets, gold priority and numeric refinement apply only to Fast.
+
 ## Search and execution
 
 - The general planner starts with a short beam search and switches to depth-first search within about half a second. The panel shows depth, pending branches and estimated cache use. Reaching the reward ceiling can end a search early. Turn count does not break ties.

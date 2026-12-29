@@ -23,7 +23,9 @@ Search uses hidden draw order and random state. A limited search can miss better
 If the solver helped you through a tough fight, please consider giving [SpireSolver](https://github.com/MOGUUUUUU/SpireSolver) a Star. The settings panel also links to the repository.
 
 ## How it works
-The solver tracks individual cards, pile order and random streams across turns. It explores branches in a standalone Java kernel, then replays the selected winning line in an isolated copy of the game before execution.
+The solver tracks individual cards, pile order and random streams across turns. It replays winning lines in an isolated copy of the game before execution.
+
+The **local development build** adds [three search modes](docs/guide.md#choose-a-search-mode). Auto keeps vanilla battles on the numeric kernel and uses game actions for supported custom card packs that pass isolation checks. Both paths ship in the same JAR.
 
 [Search architecture](SEARCH.md) · [Build and contribute](CONTRIBUTING.md)
 

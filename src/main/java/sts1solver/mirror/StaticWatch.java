@@ -120,6 +120,7 @@ public final class StaticWatch {
     private static int writes;
     /** B169: writes that only released a reference (set it to null) and were therefore left alone. */
     private static int released;
+    public static synchronized int detectedWrites() { return writes+released; }
     private static boolean forceSample;
 
     // ------------------------------------------------------------------ window hooks

@@ -26,7 +26,7 @@ import java.util.zip.ZipFile;
  * jar is then scanned like the game jar is: no initialisation ({@code Class.forName(name,false,...)}),
  * no behaviour, only field descriptors.
  *
- * <p>Boundary, stated honestly: only <b>scalars</b> (primitive, String, enum, Color) are mirrored.
+ * <p>Boundary, stated honestly: scalars and inspected content’s final int[] counters are mirrored.
  * A mod static that points at a mutable object (a manager singleton) is a CLONE candidate, not a
  * scalar, and is not handled here -- but combat state that hangs off the player, the monsters, the
  * card piles or an orb list travels with the object graph and is already isolated by the cloner.
@@ -34,6 +34,23 @@ import java.util.zip.ZipFile;
 public final class ModStatics {
 
     private static List<Object[]> rows;
+    private static final List<Field> combatFields=new ArrayList<>();
+
+    static void appendCombatState(StringBuilder out) {
+        for(Field field:combatFields) {
+            try {
+                Object value=field.get(null);
+                String text=value instanceof int[]?java.util.Arrays.toString((int[])value):String.valueOf(value);
+                // Digest.stable trims fields and strips volatile game tokens.
+                if(value instanceof String) text=java.util.Base64.getEncoder().encodeToString(
+                        text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.append(" | mod=").append(field.getDeclaringClass().getName()).append('#')
+                        .append(field.getName()).append('=').append(value==null?-1:text.length()).append(':').append(text);
+            } catch(IllegalAccessException e) {
+                throw new IllegalStateException(field.toString(),e);
+            }
+        }
+    }
     private static List<String> keys = new ArrayList<String>();
     private static String report = "mod statics: not scanned";
     /** Candidates the sweep deliberately does NOT mirror, named so the boundary is visible. */
@@ -60,7 +77,7 @@ public final class ModStatics {
     private ModStatics() {
     }
 
-    /** Rows of {Class, fieldName} for {@link Statics#specs()}. */
+    /** Rows of {Class, fieldName[, kind]} for {@link Statics#specs()}. */
     public static synchronized List<Object[]> rows() {
         build();
         return rows;
@@ -247,6 +264,16 @@ public final class ModStatics {
                         if (!Modifier.isStatic(mods)) {
                             continue;
                         }
+                        if ((!Modifier.isFinal(mods) || f.getType()==int[].class)
+                                && sts1solver.modsupport.ContentJar.covers(jars.get(j),type)) {
+                            f.setAccessible(true);
+                            combatFields.add(f);
+                            if(f.getType()==int[].class) {
+                                out.add(new Object[]{type,f.getName(),Statics.Kind.MUTABLE_CONTAINER});
+                                outKeys.add(className+'#'+f.getName());
+                                continue;
+                            }
+                        }
                         if (Modifier.isFinal(mods)) {
                             skippedFinal++;
                             if (containerType(f.getType())) {
@@ -432,7 +459,7 @@ public final class ModStatics {
     /** A JDK container a {@code static final} field can hold, whose contents could be state. */
     private static boolean containerType(Class<?> t) {
         if (t.isArray()) {
-            return !t.getComponentType().isPrimitive();
+            return true;
         }
         return java.util.List.class.isAssignableFrom(t)
                 || java.util.Map.class.isAssignableFrom(t)

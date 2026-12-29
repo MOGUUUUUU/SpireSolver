@@ -34,6 +34,8 @@ final class BattleView {
         String side="", hover="", outcome="", status="", message="", details="", notice="", speed="";
         String export="导出日志", dropdown="", menuBottle="";
         boolean linkFailed;
+        String engine="自动";
+        int mode;
         int seconds, pace, menuScroll=-1;
         boolean potionsAllowed=true;
         boolean noWin;
@@ -232,7 +234,8 @@ final class BattleView {
     private void header(int w) {
         hit("drag",0,0,w,54);
         text("尖塔求解",14,29,90,16,WHITE,0);
-        text(s.speed,108,29,w-388,13,SOFT,0);
+        text(s.engine,94,29,40,14,BLUE,0);
+        text(s.speed,134,29,w-408,13,SOFT,0);
         button("potion","药水",w-262,12,54,true);
         button("growth","成长",w-200,12,54,true);
         button("settings","设置",w-138,12,54,true);
@@ -410,13 +413,14 @@ final class BattleView {
         return true;
     }
     static boolean selector(String id) {
-        return id.equals("seconds") || id.equals("pace")
+        return id.equals("mode") || id.equals("seconds") || id.equals("pace")
                 || id.startsWith("growth.") || bottleSelector(id);
     }
     static String choiceLabel(String id,int value) {
         if(id.startsWith("growth.")) {
             for(Source source:SOURCES) if(!source.card() && source.key(false).equals(id)) return "遗物   "+value+" HP";
         }
+        if(id.equals("mode")) return sts1solver.search.QuickSession.Mode.values()[value].label;
         if(id.equals("seconds")) return value==0?"不限":value+" 秒";
         if(id.equals("pace")) return value==AutoPace.IMMEDIATE?"立即":value+" ms";
         if(id.equals("slot0")) return value==1?"允许":"禁用";
@@ -556,7 +560,8 @@ final class BattleView {
         hit("sidebar",0,0,w,h);
         boolean pot=s.side.equals("potion");
         boolean config=s.side.equals("settings");
-        text(config?"设置":pot?"药水策略":"局外成长",14,29,172,16,WHITE,0);
+        text(config?"求解模式":pot?"药水策略":"局外成长",14,29,172,16,WHITE,0);
+        if(config) select("mode",s.mode,MODES,92,12,104,!s.play && !s.settling);
         button("close","关闭",w-66,12,54,true);
         box(12,55,w-24,1,0,BORDER,BORDER);
         if(config) settings(w,h);

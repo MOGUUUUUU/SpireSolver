@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>尖塔求解 · 双引擎工坊横测</title>
+<style>
+:root{color-scheme:light;--ink:#102e38;--muted:#486570;--line:#cededb;--paper:#f9faf6;--teal:#077666;--gold:#ffc66d}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1080px,92%);margin:auto}header{color:white;background:var(--ink);padding:36px 0 44px}
+header b{letter-spacing:.12em;font-size:14px;color:var(--gold)}
+header h1{margin:18px 0 10px;font-size:clamp(25px,4.6vw,46px);line-height:1.25}
+header p{color:#d7e6e5;margin:0;max-width:54em}
+nav{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin:30px 0 20px}
+button,select{font:inherit;font-size:15px;background:transparent;padding:8px 15px;border:1px solid var(--line);color:var(--ink);border-radius:7px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink);font-weight:700}
+label{display:inline-flex;align-items:center;gap:10px}h2{line-height:1.3;margin:36px 0 14px;font-size:23px}
+.note,small{color:var(--muted);font-size:14px}
+#summary{margin:22px 0}
+.rank{display:grid;grid-template-columns:minmax(210px,1fr) 2fr 85px 150px;align-items:center;gap:22px;padding:15px 0;border-bottom:1px solid var(--line)}
+.rank>span,.rank>strong{text-align:right}
+.track{background:#e2ebe9;height:17px;border-radius:2px}
+.track div{height:100%;background:var(--color)}
+.head{font-size:14px;color:var(--muted);padding:8px 0}
+.rank b{color:var(--color)}.note a,a{color:var(--teal);text-underline-offset:4px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+td,th{padding:12px 8px;text-align:right;vertical-align:top;border-bottom:1px solid var(--line)}
+td:first-child, th:first-child{text-align:left}
+th{font-size:14px;background:#e8efeb}td b,td small{display:block}
+td em{color:var(--muted);font-style:normal;font-size:14px}
+details{border-block-start:1px solid var(--line);padding:15px 0}
+summary{cursor:pointer;font-weight:bold}
+#progress{border-block:1px solid var(--line);padding:18px 0;margin:16px 0 8px}
+#progress>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(204px,1fr));gap:15px}
+#progress strong{display:block;color:var(--teal);font-size:22px}
+#progress p{margin:12px 0 0}
+#progress ul{list-style:none;padding:0;margin-bottom:0}
+#progress li{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}
+#progress li small{white-space:nowrap}
+aside{border-left:4px solid var(--teal);padding:4px 0 4px 18px;margin:26px 0}
+footer{margin:44px 0 36px;color:var(--muted);font-size:14px}
+#pairs{overflow-x:auto;margin-top:15px}#pairs table{white-space:nowrap}
+#pairs th:first-child,#pairs td:first-child{position:sticky;left:0;background:var(--paper)}
+#pairs th:first-child{background:#e8efeb}
+@media(max-width:890px){.rank{grid-template-columns:1fr auto auto;gap:12px}.track,.rank.head>div{grid-column:1/-1;grid-row:2}.rank.head>div{display:none}
+.rank{font-size:14px}button,select{font-size:14px;padding:8px}nav{gap:12px}header{padding:25px 0}td,th{font-size:13px;padding:10px 3px}td small,td em{font-size:12px}#fights thead{display:none}#fights tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+#fights td:first-child{grid-column:1/-1;font-size:14px;border:0;padding-top:17px}#fights td{text-align:left}#fights td[data-solver]::before{content:attr(data-solver);color:var(--muted);font-size:12px}#fights td:first-child small{display:inline;padding-left:10px}}
+</style>
+<header><div>
+<b>尖塔求解 · 双引擎开发版　 /　 2026.12.29</b>
+<h1>同一场战斗，谁能找到胜局？</h1>
+<p>在 48 个原版起点上，分别运行开发版的自动和兼容模式、旧版 1.0.0 和两款工坊对照。切换预算和战斗类型，看看能赢几场、打完剩多少血。</p>
+</div></header>
+<main>
+<nav aria-label="筛选测试数据">
+<div role="group" aria-label="搜索预算"><button data-time="1000" aria-pressed="true">1 秒预算</button>
+<button data-time="5000" aria-pressed="false">5 秒预算</button></div>
+<label>战斗类型 <select id="fightType"><option value="all">全部</option><option value="easy">普通战斗</option><option value="elite">精英</option><option value="boss">首领</option><option value="potion">药水专项</option></select></label>
+</nav>
+<div aria-live="polite" id="summary"></div>
+<p class="note">耗时是单次搜索会话结束或暂停的实测中位数，包含没找到胜局的场次。首条提示可能更早。每场只运行一个求解器，未测 2.0 的四核模式、游戏帧率或整局胜率。</p>
+<h2>兼容模式优化前后</h2>
+<div id="progress" aria-live="polite"></div>
+<p class="note">左边是<a href="compat-before.csv" download>上一次兼容实测</a>，右边是新版本。相同起点分别从头搜索。战损和用药只比较共同胜局，耗时包括全部场次。</p>
+<h2>都找到胜局时，谁能多留血？</h2>
+<label>以此列为主 <select id="reference"></select></label>
+<div id="pairs"><table><thead><tr><th>对照</th><th>共同胜局</th><th>多留血</th><th>持平</th><th>少留血</th><th>平均生命差</th><th>用药总数</th></tr></thead><tbody></tbody></table></div>
+<p class="note">只比较双方都能重放获胜的相同起点。正数表示所选模式平均多留的生命。用药瓶数依次为所选模式和对照。</p>
+<h2>逐场复盘</h2>
+<p class="note">每个起点从 80 血开始。数字依次为战后生命、用药瓶数和会话耗时。未找到表示这次没有可验证的胜局。</p>
+<table id="fights"><thead><tr><th>局面及种子</th></tr></thead><tbody></tbody></table>
+<h2>你愿意花几滴血换下一层的优势？</h2>
+<aside>旧版 1.0.0 的另两场独立复盘中，A20 猎手打乐加维林，喝一瓶药比禁药多留 13 血。面对两只真菌兽，默认成长预算让「贪婪之手+」多赚 25 金，多掉 1 血。你可以在「药水」和「成长」里修改取舍。</aside>
+<details><summary>测试方法与局限</summary>
+<p>自动与兼容来自同一个未发布的 JAR。每场都核对了实际路径，自动走数值搜索，兼容直接模拟游戏动作。横测不加载内容 MOD。合成卡牌隔离测试单列在<a href="comparison.zh-CN.md">方法与结果</a>中。<a href="results.csv" download>逐场 CSV</a></p>
+<p>同一台 Ryzen 7 9700X，Java 8，2 GiB 堆上限。每款 MOD 每组用独立 JVM，预热两场。16 种第一幕构造局面各 3 个种子，轮换顺序。同场校验牌序、敌人意图、药水策略与随机流。</p>
+<p>以共同的 QuickSession 接口做同步测试。记录从采集起点到会话返回的时间，另做一次原版逐步重放。切片与收尾可能导致超时。时限是实验参数。未启动游戏界面、后台调度或自动出牌。每个组合测一次，无解结论和全局最优均未证明。</p>
+<p>Engine 1.0.27 为<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3839053516">工坊 3839053516</a>，Engine 2.0.0 为<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3850560272">工坊 3850560272</a>。两项均使用本地安装包版本。</p></details>
+<footer><a href="https://github.com/MOGUUUUUU/SpireSolver">GitHub 开源仓库</a>　·　喜欢尖塔求解，欢迎点个 Star。</footer>
+</main>
+<script>
+"use strict";
+const db={"1000":[{"title":"战士 · 起始牌组","seed":202612290,"group":"easy","data":[[80,0,6873,"won"],[80,0,111118,"won"],[80,0,7912,"won"],[80,0,999591,"won"],[80,0,1002456,"won"]],"prior":[76,0,527491]},{"title":"战士 · 起始牌组","seed":202613299,"group":"easy","data":[[80,0,2882,"won"],[80,0,23518,"won"],[80,0,2972,"won"],[76,0,1001926,"won"],[80,0,1001658,"won"]],"prior":[80,0,59255]},{"title":"战士 · 起始牌组","seed":202614308,"group":"easy","data":[[80,0,4335,"won"],[80,0,45671,"won"],[80,0,3848,"won"],[80,0,1003263,"won"],[80,0,1002567,"won"]],"prior":[78,0,496031]},{"title":"战士 · 双虱虫","seed":202612291,"group":"easy","data":[[78,0,12322,"won"],[78,0,212211,"won"],[78,0,12514,"won"],[78,0,1002793,"won"],[78,0,1002128,"won"]],"prior":[76,0,1001372]},{"title":"战士 · 双虱虫","seed":202613300,"group":"easy","data":[[78,0,6691,"won"],[78,0,124036,"won"],[78,0,7566,"won"],[78,0,1002204,"won"],[76,0,1001420,"won"]],"prior":[73,0,543987]},{"title":"战士 · 双虱虫","seed":202614309,"group":"easy","data":[[80,0,8609,"won"],[80,0,70513,"won"],[80,0,8215,"won"],[80,0,69485,"won"],[80,0,42430,"won"]],"prior":[75,0,1000674]},{"title":"猎手 · 毒","seed":202612292,"group":"easy","data":[[77,0,6920,"won"],[77,0,72570,"won"],[77,0,7790,"won"],[77,0,1002364,"won"],[77,0,1003032,"won"]],"prior":[77,0,245700]},{"title":"猎手 · 毒","seed":202613301,"group":"easy","data":[[80,0,6756,"won"],[80,0,54976,"won"],[80,0,8792,"won"],[80,0,106884,"won"],[80,0,49764,"won"]],"prior":[80,0,134631]},{"title":"猎手 · 毒","seed":202614310,"group":"easy","data":[[80,0,3985,"won"],[80,0,120339,"won"],[80,0,3647,"won"],[80,0,118668,"won"],[80,0,67530,"won"]],"prior":[77,0,890690]},{"title":"机器人 · 冰电","seed":202612293,"group":"easy","data":[[79,0,7510,"won"],[79,0,50694,"won"],[79,0,7182,"won"],[79,0,1001950,"won"],[79,0,1001928,"won"]],"prior":[79,0,627501]},{"title":"机器人 · 冰电","seed":202613302,"group":"easy","data":[[80,0,3395,"won"],[80,0,89260,"won"],[80,0,4588,"won"],[79,0,1001880,"won"],[80,0,51023,"won"]],"prior":[79,0,635266]},{"title":"机器人 · 冰电","seed":202614311,"group":"easy","data":[[79,0,2741,"won"],[79,0,24829,"won"],[79,0,2623,"won"],[79,0,1002687,"won"],[79,0,971623,"won"]],"prior":[79,0,513715]},{"title":"观者 · 姿态","seed":202612294,"group":"easy","data":[[80,0,5047,"won"],[80,0,67021,"won"],[80,0,5898,"won"],[80,0,59037,"won"],[80,0,34888,"won"]],"prior":[80,0,92573]},{"title":"观者 · 姿态","seed":202613303,"group":"easy","data":[[80,0,7420,"won"],[80,0,52664,"won"],[80,0,8021,"won"],[80,0,62572,"won"],[79,0,1001851,"won"]],"prior":[80,0,81358]},{"title":"观者 · 姿态","seed":202614312,"group":"easy","data":[[80,0,2959,"won"],[80,0,16445,"won"],[80,0,2047,"won"],[80,0,64896,"won"],[80,0,454214,"won"]],"prior":[80,0,36915]},{"title":"战士 · 邪教徒","seed":202612295,"group":"easy","data":[[80,0,16498,"won"],[80,0,37915,"won"],[80,0,16471,"won"],[80,0,139509,"won"],[80,0,107523,"won"]],"prior":[80,0,74457]},{"title":"战士 · 邪教徒","seed":202613304,"group":"easy","data":[[80,0,14659,"won"],[80,0,55579,"won"],[80,0,18475,"won"],[80,0,130122,"won"],[80,0,101840,"won"]],"prior":[80,0,110128]},{"title":"战士 · 邪教徒","seed":202614313,"group":"easy","data":[[80,0,6583,"won"],[80,0,32811,"won"],[80,0,5684,"won"],[80,0,76248,"won"],[80,0,1001547,"won"]],"prior":[80,0,65282]},{"title":"A20 猎手 · 小刀","seed":202612303,"group":"easy","data":[[80,0,9944,"won"],[80,0,148539,"won"],[80,0,9962,"won"],[78,0,1003363,"won"],[80,0,974529,"won"]],"prior":[78,0,742189]},{"title":"A20 猎手 · 小刀","seed":202613312,"group":"easy","data":[[73,0,7661,"won"],[73,0,540755,"won"],[73,0,7884,"won"],[73,0,998997,"won"],[73,0,1001607,"won"]],"prior":[73,0,840566]},{"title":"A20 猎手 · 小刀","seed":202614321,"group":"easy","data":[[80,0,14893,"won"],[80,0,325626,"won"],[80,0,20544,"won"],[76,0,1000118,"won"],[80,0,128252,"won"]],"prior":[80,0,263619]},{"title":"战士 · 智能火焰药水","seed":202612300,"group":"potion","data":[[78,0,4966,"won"],[78,0,273382,"won"],[78,0,7060,"won"],[78,0,1002987,"won"],[78,0,1003095,"won"]],"prior":[79,1,573851]},{"title":"战士 · 智能火焰药水","seed":202613309,"group":"potion","data":[[79,0,4381,"won"],[79,0,48891,"won"],[79,0,5802,"won"],[79,0,1002218,"won"],[79,0,1001661,"won"]],"prior":[79,1,634619]},{"title":"战士 · 智能火焰药水","seed":202614318,"group":"potion","data":[[79,0,9450,"won"],[79,0,180333,"won"],[79,0,9150,"won"],[75,0,1002751,"won"],[79,0,998507,"won"]],"prior":[79,1,627635]},{"title":"战士 · 强制火焰药水","seed":202612301,"group":"potion","data":[[74,1,2614,"won"],[74,1,13346,"won"],[74,1,3183,"won"],[0,0,1009879,"no-win"],[0,0,1004682,"no-win"]],"prior":[74,1,563279]},{"title":"战士 · 强制火焰药水","seed":202613310,"group":"potion","data":[[79,1,3008,"won"],[79,1,22675,"won"],[79,1,4066,"won"],[0,0,1010493,"no-win"],[0,0,1007066,"no-win"]],"prior":[79,1,530053]},{"title":"战士 · 强制火焰药水","seed":202614319,"group":"potion","data":[[74,1,4122,"won"],[74,1,25476,"won"],[74,1,4168,"won"],[0,0,1009505,"no-win"],[0,0,1006588,"no-win"]],"prior":[74,1,535583]},{"title":"A20 战士 · 大块头","seed":202612296,"group":"elite","data":[[25,0,6366,"won"],[25,0,1002158,"won"],[25,0,6906,"won"],[4,0,1002902,"won"],[18,0,999141,"won"]],"prior":[25,0,186048]},{"title":"A20 战士 · 大块头","seed":202613305,"group":"elite","data":[[25,0,9151,"won"],[25,0,1001309,"won"],[25,0,10474,"won"],[0,0,1005515,"no-win"],[24,0,1001091,"won"]],"prior":[25,0,202355]},{"title":"A20 战士 · 大块头","seed":202614314,"group":"elite","data":[[25,0,11375,"won"],[25,0,1001336,"won"],[25,0,8011,"won"],[18,0,998967,"won"],[21,0,1001571,"won"]],"prior":[25,0,155764]},{"title":"战士 · 三哨卫","seed":202612297,"group":"elite","data":[[76,0,31306,"won"],[76,0,1001219,"won"],[76,0,33286,"won"],[71,0,1002063,"won"],[76,0,1003500,"won"]],"prior":[71,0,1000755]},{"title":"战士 · 三哨卫","seed":202613306,"group":"elite","data":[[72,0,42851,"won"],[67,0,1001517,"won"],[72,0,50062,"won"],[63,0,1003904,"won"],[67,0,1003669,"won"]],"prior":[68,0,1001487]},{"title":"战士 · 三哨卫","seed":202614315,"group":"elite","data":[[71,0,40637,"won"],[71,0,338500,"won"],[71,0,40463,"won"],[71,0,1001998,"won"],[67,0,1001813,"won"]],"prior":[70,0,1001546]},{"title":"观者 · 大块头","seed":202612298,"group":"elite","data":[[58,0,22380,"won"],[58,0,1001278,"won"],[58,0,14945,"won"],[56,0,1003262,"won"],[0,0,999868,"no-win"]],"prior":[46,0,204651]},{"title":"观者 · 大块头","seed":202613307,"group":"elite","data":[[59,0,8442,"won"],[56,0,1000563,"won"],[59,0,7652,"won"],[4,0,1002703,"won"],[1,0,998659,"won"]],"prior":[31,0,232454]},{"title":"观者 · 大块头","seed":202614316,"group":"elite","data":[[52,0,23132,"won"],[52,0,1001536,"won"],[52,0,21474,"won"],[33,0,1003618,"won"],[0,0,1004516,"no-win"]],"prior":[0,0,224651]},{"title":"A20 机器人 · 大块头","seed":202612304,"group":"elite","data":[[58,0,4391,"won"],[58,0,1001148,"won"],[58,0,5471,"won"],[58,0,1002072,"won"],[58,0,1001660,"won"]],"prior":[58,0,181205]},{"title":"A20 机器人 · 大块头","seed":202613313,"group":"elite","data":[[58,0,11784,"won"],[58,0,1001730,"won"],[58,0,17068,"won"],[48,0,1000652,"won"],[53,0,1002118,"won"]],"prior":[53,0,159384]},{"title":"A20 机器人 · 大块头","seed":202614322,"group":"elite","data":[[51,0,10135,"won"],[51,0,1001815,"won"],[51,0,13620,"won"],[43,0,1002424,"won"],[51,0,1003571,"won"]],"prior":[51,0,262091]},{"title":"A20 观者 · 大块头","seed":202612305,"group":"elite","data":[[64,0,3307,"won"],[64,0,1001591,"won"],[64,0,3548,"won"],[10,0,1003280,"won"],[19,0,998410,"won"]],"prior":[2,0,190501]},{"title":"A20 观者 · 大块头","seed":202613314,"group":"elite","data":[[44,0,8017,"won"],[44,0,1000980,"won"],[44,0,7990,"won"],[28,0,1001872,"won"],[0,0,1002472,"no-win"]],"prior":[0,0,175405]},{"title":"A20 观者 · 大块头","seed":202614323,"group":"elite","data":[[20,0,20903,"won"],[20,0,1001550,"won"],[20,0,52206,"won"],[0,0,1000514,"no-win"],[0,0,1003572,"no-win"]],"prior":[0,0,169297]},{"title":"A10 战士 · 史莱姆老大","seed":202612299,"group":"boss","data":[[0,0,77599,"no-win"],[0,0,1001125,"no-win"],[0,0,87698,"no-win"],[0,0,1032163,"no-win"],[0,0,870911,"no-win"]],"prior":[0,0,404845]},{"title":"A10 战士 · 史莱姆老大","seed":202613308,"group":"boss","data":[[0,0,147630,"no-win"],[0,0,1002647,"no-win"],[0,0,127947,"no-win"],[0,0,1032728,"no-win"],[0,0,861688,"no-win"]],"prior":[0,0,389201]},{"title":"A10 战士 · 史莱姆老大","seed":202614317,"group":"boss","data":[[0,0,135046,"no-win"],[0,0,1001220,"no-win"],[0,0,125626,"no-win"],[0,0,1022341,"no-win"],[0,0,865307,"no-win"]],"prior":[0,0,585348]},{"title":"A20 战士 · 史莱姆老大","seed":202612302,"group":"boss","data":[[61,0,87429,"won"],[61,0,1001198,"won"],[61,0,81362,"won"],[0,0,1026757,"no-win"],[32,0,861211,"won"]],"prior":[24,0,864436]},{"title":"A20 战士 · 史莱姆老大","seed":202613311,"group":"boss","data":[[36,0,75431,"won"],[20,0,1000926,"won"],[36,0,86161,"won"],[0,0,1017197,"no-win"],[0,0,866315,"no-win"]],"prior":[19,0,786596]},{"title":"A20 战士 · 史莱姆老大","seed":202614320,"group":"boss","data":[[52,0,116805,"won"],[39,0,1001370,"won"],[52,0,114713,"won"],[0,0,1018045,"no-win"],[0,0,870369,"no-win"]],"prior":[0,0,624740]}],"5000":[{"title":"战士 · 起始牌组","seed":202612290,"group":"easy","data":[[80,0,8231,"won"],[80,0,148582,"won"],[80,0,6441,"won"],[80,0,5001783,"won"],[80,0,5001649,"won"]],"prior":[76,0,549972]},{"title":"战士 · 起始牌组","seed":202613299,"group":"easy","data":[[80,0,2256,"won"],[80,0,23139,"won"],[80,0,2955,"won"],[80,0,5001272,"won"],[80,0,5001400,"won"]],"prior":[80,0,60941]},{"title":"战士 · 起始牌组","seed":202614308,"group":"easy","data":[[80,0,3718,"won"],[80,0,42017,"won"],[80,0,4583,"won"],[80,0,5001859,"won"],[80,0,5001010,"won"]],"prior":[78,0,492503]},{"title":"战士 · 双虱虫","seed":202612291,"group":"easy","data":[[78,0,14713,"won"],[78,0,272990,"won"],[78,0,11822,"won"],[78,0,5002567,"won"],[78,0,4998467,"won"]],"prior":[76,0,1905279]},{"title":"战士 · 双虱虫","seed":202613300,"group":"easy","data":[[78,0,6341,"won"],[78,0,109575,"won"],[78,0,6584,"won"],[78,0,5002318,"won"],[76,0,5001840,"won"]],"prior":[73,0,564339]},{"title":"战士 · 双虱虫","seed":202614309,"group":"easy","data":[[80,0,6398,"won"],[80,0,67974,"won"],[80,0,7847,"won"],[80,0,70526,"won"],[80,0,41616,"won"]],"prior":[75,0,1674513]},{"title":"猎手 · 毒","seed":202612292,"group":"easy","data":[[77,0,8347,"won"],[77,0,85713,"won"],[77,0,6421,"won"],[77,0,5002744,"won"],[77,0,1071933,"won"]],"prior":[77,0,238146]},{"title":"猎手 · 毒","seed":202613301,"group":"easy","data":[[80,0,6047,"won"],[80,0,53246,"won"],[80,0,7213,"won"],[80,0,101696,"won"],[80,0,47291,"won"]],"prior":[80,0,142817]},{"title":"猎手 · 毒","seed":202614310,"group":"easy","data":[[80,0,2820,"won"],[80,0,112420,"won"],[80,0,4024,"won"],[80,0,134984,"won"],[80,0,69816,"won"]],"prior":[77,0,960211]},{"title":"机器人 · 冰电","seed":202612293,"group":"easy","data":[[79,0,7666,"won"],[79,0,55777,"won"],[79,0,6512,"won"],[79,0,2005055,"won"],[79,0,2250408,"won"]],"prior":[79,0,586200]},{"title":"机器人 · 冰电","seed":202613302,"group":"easy","data":[[80,0,3464,"won"],[80,0,87808,"won"],[80,0,3887,"won"],[80,0,2467227,"won"],[80,0,58973,"won"]],"prior":[79,0,645079]},{"title":"机器人 · 冰电","seed":202614311,"group":"easy","data":[[79,0,3328,"won"],[79,0,25378,"won"],[79,0,2774,"won"],[79,0,2810526,"won"],[79,0,1599141,"won"]],"prior":[79,0,510616]},{"title":"观者 · 姿态","seed":202612294,"group":"easy","data":[[80,0,6011,"won"],[80,0,64298,"won"],[80,0,5175,"won"],[80,0,64086,"won"],[80,0,48565,"won"]],"prior":[80,0,86436]},{"title":"观者 · 姿态","seed":202613303,"group":"easy","data":[[80,0,8397,"won"],[80,0,52033,"won"],[80,0,6625,"won"],[80,0,56962,"won"],[80,0,3573531,"won"]],"prior":[80,0,82040]},{"title":"观者 · 姿态","seed":202614312,"group":"easy","data":[[80,0,1654,"won"],[80,0,13844,"won"],[80,0,2077,"won"],[80,0,70803,"won"],[80,0,360491,"won"]],"prior":[80,0,37285]},{"title":"战士 · 邪教徒","seed":202612295,"group":"easy","data":[[80,0,20595,"won"],[80,0,49962,"won"],[80,0,14483,"won"],[80,0,164167,"won"],[80,0,144699,"won"]],"prior":[80,0,69947]},{"title":"战士 · 邪教徒","seed":202613304,"group":"easy","data":[[80,0,14036,"won"],[80,0,53145,"won"],[80,0,15914,"won"],[80,0,115706,"won"],[80,0,120943,"won"]],"prior":[80,0,106810]},{"title":"战士 · 邪教徒","seed":202614313,"group":"easy","data":[[80,0,7393,"won"],[80,0,35633,"won"],[80,0,7497,"won"],[80,0,74745,"won"],[80,0,2628779,"won"]],"prior":[80,0,56973]},{"title":"A20 猎手 · 小刀","seed":202612303,"group":"easy","data":[[80,0,12428,"won"],[80,0,184524,"won"],[80,0,9359,"won"],[78,0,5002041,"won"],[80,0,743239,"won"]],"prior":[78,0,762893]},{"title":"A20 猎手 · 小刀","seed":202613312,"group":"easy","data":[[73,0,6680,"won"],[73,0,521528,"won"],[73,0,7488,"won"],[73,0,5002323,"won"],[73,0,4998779,"won"]],"prior":[73,0,857513]},{"title":"A20 猎手 · 小刀","seed":202614321,"group":"easy","data":[[80,0,11804,"won"],[80,0,297421,"won"],[80,0,13866,"won"],[80,0,1065941,"won"],[80,0,145267,"won"]],"prior":[80,0,286425]},{"title":"战士 · 智能火焰药水","seed":202612300,"group":"potion","data":[[78,0,7284,"won"],[78,0,384132,"won"],[78,0,6157,"won"],[78,0,2002281,"won"],[78,0,5000193,"won"]],"prior":[79,1,582815]},{"title":"战士 · 智能火焰药水","seed":202613309,"group":"potion","data":[[79,0,4512,"won"],[79,0,51895,"won"],[79,0,5180,"won"],[79,0,2002690,"won"],[79,0,4997935,"won"]],"prior":[79,1,619751]},{"title":"战士 · 智能火焰药水","seed":202614318,"group":"potion","data":[[79,0,8784,"won"],[79,0,174332,"won"],[79,0,10089,"won"],[70,0,2002279,"won"],[79,0,4998988,"won"]],"prior":[79,1,654467]},{"title":"战士 · 强制火焰药水","seed":202612301,"group":"potion","data":[[74,1,2511,"won"],[74,1,24365,"won"],[74,1,2438,"won"],[0,0,2007525,"no-win"],[74,1,4999077,"won"]],"prior":[74,1,544956]},{"title":"战士 · 强制火焰药水","seed":202613310,"group":"potion","data":[[79,1,2614,"won"],[79,1,22287,"won"],[79,1,3085,"won"],[0,0,2009596,"no-win"],[79,1,4999162,"won"]],"prior":[79,1,506710]},{"title":"战士 · 强制火焰药水","seed":202614319,"group":"potion","data":[[74,1,3276,"won"],[74,1,23222,"won"],[74,1,3989,"won"],[0,0,2009944,"no-win"],[74,1,4999575,"won"]],"prior":[74,1,520883]},{"title":"A20 战士 · 大块头","seed":202612296,"group":"elite","data":[[25,0,9014,"won"],[25,0,5003277,"won"],[25,0,7718,"won"],[9,0,5002399,"won"],[25,0,4368165,"won"]],"prior":[25,0,182370]},{"title":"A20 战士 · 大块头","seed":202613305,"group":"elite","data":[[25,0,7760,"won"],[25,0,5002094,"won"],[25,0,9252,"won"],[13,0,4838316,"won"],[21,0,3931265,"won"]],"prior":[25,0,196240]},{"title":"A20 战士 · 大块头","seed":202614314,"group":"elite","data":[[25,0,7220,"won"],[25,0,5002835,"won"],[25,0,9844,"won"],[21,0,5002406,"won"],[21,0,4298766,"won"]],"prior":[25,0,144554]},{"title":"战士 · 三哨卫","seed":202612297,"group":"elite","data":[[76,0,39792,"won"],[76,0,5002194,"won"],[76,0,40751,"won"],[71,0,5003280,"won"],[76,0,5002953,"won"]],"prior":[71,0,2686857]},{"title":"战士 · 三哨卫","seed":202613306,"group":"elite","data":[[72,0,47390,"won"],[72,0,5002647,"won"],[72,0,46175,"won"],[71,0,5002133,"won"],[68,0,5002458,"won"]],"prior":[68,0,2825144]},{"title":"战士 · 三哨卫","seed":202614315,"group":"elite","data":[[71,0,30969,"won"],[71,0,357368,"won"],[71,0,41506,"won"],[71,0,4999036,"won"],[70,0,5002480,"won"]],"prior":[70,0,2583357]},{"title":"观者 · 大块头","seed":202612298,"group":"elite","data":[[58,0,18561,"won"],[58,0,5002440,"won"],[58,0,14018,"won"],[56,0,4997612,"won"],[42,0,4865160,"won"]],"prior":[46,0,221521]},{"title":"观者 · 大块头","seed":202613307,"group":"elite","data":[[59,0,7086,"won"],[59,0,3701780,"won"],[59,0,7312,"won"],[10,0,5002123,"won"],[59,0,4551316,"won"]],"prior":[31,0,202187]},{"title":"观者 · 大块头","seed":202614316,"group":"elite","data":[[52,0,15211,"won"],[52,0,5002694,"won"],[52,0,20686,"won"],[33,0,5003097,"won"],[50,0,4915873,"won"]],"prior":[0,0,232471]},{"title":"A20 机器人 · 大块头","seed":202612304,"group":"elite","data":[[58,0,5351,"won"],[58,0,3056217,"won"],[58,0,4481,"won"],[58,0,5002002,"won"],[58,0,3191296,"won"]],"prior":[58,0,184573]},{"title":"A20 机器人 · 大块头","seed":202613313,"group":"elite","data":[[58,0,10877,"won"],[58,0,5001734,"won"],[58,0,12351,"won"],[50,0,5002910,"won"],[54,0,3730628,"won"]],"prior":[53,0,145722]},{"title":"A20 机器人 · 大块头","seed":202614322,"group":"elite","data":[[51,0,7338,"won"],[51,0,4628683,"won"],[51,0,10257,"won"],[43,0,5003582,"won"],[51,0,3355196,"won"]],"prior":[51,0,243176]},{"title":"A20 观者 · 大块头","seed":202612305,"group":"elite","data":[[64,0,3593,"won"],[64,0,3730347,"won"],[64,0,2915,"won"],[10,0,5003115,"won"],[19,0,3838703,"won"]],"prior":[2,0,193033]},{"title":"A20 观者 · 大块头","seed":202613314,"group":"elite","data":[[44,0,8675,"won"],[44,0,5003220,"won"],[44,0,7373,"won"],[28,0,5002526,"won"],[33,0,2842847,"won"]],"prior":[0,0,194163]},{"title":"A20 观者 · 大块头","seed":202614323,"group":"elite","data":[[20,0,19778,"won"],[20,0,5002791,"won"],[20,0,20268,"won"],[7,0,5001593,"won"],[17,0,4926564,"won"]],"prior":[0,0,173802]},{"title":"A10 战士 · 史莱姆老大","seed":202612299,"group":"boss","data":[[0,0,92688,"no-win"],[0,0,5002256,"no-win"],[0,0,117937,"no-win"],[0,0,5023712,"no-win"],[0,0,4259351,"no-win"]],"prior":[0,0,409727]},{"title":"A10 战士 · 史莱姆老大","seed":202613308,"group":"boss","data":[[0,0,108596,"no-win"],[0,0,5002541,"no-win"],[0,0,138446,"no-win"],[0,0,5018282,"no-win"],[0,0,4260358,"no-win"]],"prior":[0,0,378035]},{"title":"A10 战士 · 史莱姆老大","seed":202614317,"group":"boss","data":[[0,0,99304,"no-win"],[0,0,5003567,"no-win"],[0,0,162839,"no-win"],[0,0,5017053,"no-win"],[0,0,4268634,"no-win"]],"prior":[0,0,618071]},{"title":"A20 战士 · 史莱姆老大","seed":202612302,"group":"boss","data":[[61,0,84571,"won"],[61,0,5002464,"won"],[61,0,60077,"won"],[31,0,5010415,"won"],[32,0,4258765,"won"]],"prior":[24,0,879067]},{"title":"A20 战士 · 史莱姆老大","seed":202613311,"group":"boss","data":[[36,0,60514,"won"],[25,0,5005184,"won"],[36,0,76531,"won"],[24,0,5012551,"won"],[8,0,4260815,"won"]],"prior":[19,0,793910]},{"title":"A20 战士 · 史莱姆老大","seed":202614320,"group":"boss","data":[[52,0,92874,"won"],[54,0,5002243,"won"],[52,0,122734,"won"],[34,0,5009514,"won"],[31,0,4263720,"won"]],"prior":[0,0,626304]}]};
+const {labels,short,colors,compat}={"labels": ["尖塔求解 · 自动（极速）", "尖塔求解 · 兼容", "尖塔求解 · 旧版 1.0.0", "Engine Solver 1.0.27", "Engine Solver 2.0.0"], "short": ["自动（极速）", "兼容", "旧版 1.0.0", "Engine 1.0.27", "Engine 2.0.0"], "colors": ["#077666", "#b1521e", "#5e706e", "#456584", "#76548a"], "compat": 1};
+const $=s=>document.querySelector(s);
+const buttons=document.querySelectorAll("[data-time]");
+let time=1000;
+function ms(n){return (n/1000).toLocaleString("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1})+" ms"}
+function median(times){
+  times.sort((a,b)=>a-b);
+  return (times[Math.floor(times.length/2)]+times[Math.floor((times.length-1)/2)])/2;
+}
+function compareCompat(rows){
+  const pair=rows.map(r=>[r.prior,r.data[compat]]);
+  const both=pair.filter(([a,b])=>a[0]&&b[0]);
+  const total=(i,k)=>both.reduce((s,p)=>s+p[i][k],0);
+  const metric=(name,f)=>"<div><small>"+name+"</small><strong>"+f(0)+" → "+f(1)+"</strong></div>";
+  const changes=rows.filter(r=>Boolean(r.prior[0])!==Boolean(r.data[compat][0]));
+  const hp=n=>n?n+" 血":"未找到";
+  const better=both.filter(([a,b])=>a[0]<b[0]).length;
+  const worse=both.filter(([a,b])=>a[0]>b[0]).length;
+  $("#progress").innerHTML="<div>"+
+    metric("通过重放的胜局 / "+rows.length,i=>pair.filter(p=>p[i][0]).length)+
+    metric("每场平均战损",i=>both.length?(80-total(i,0)/both.length).toFixed(2):"—")+
+    metric("用药总数",i=>both.length?total(i,1)+" 瓶":"—")+
+    metric("会话中位数",i=>ms(median(pair.map(p=>p[i][2]))))+"</div>"+
+    "<p>共同赢下 "+both.length+" 场。优化后 "+better+" 场多留血，"+(both.length-better-worse)+" 场持平，"+worse+" 场少留血。</p>"+
+    (changes.length?"<ul>"+changes.map(r=>"<li><span>"+r.title+"　<small>"+r.seed+"</small></span><b>"+
+      hp(r.prior[0])+" → "+hp(r.data[compat][0])+"</b></li>").join("")+"</ul>":"");
+}
+function redraw(){
+  const category=$("#fightType").value;
+  const rows=db[time].filter(r=>category==="all"||r.group===category);
+  const n=rows.length;
+  compareCompat(rows);
+  $("#summary").innerHTML='<div class="rank head"><b>求解器</b><div>通过整场重放的胜局数</div><span>胜局数</span><span>耗时中位数</span></div>'+labels.map((s,i)=>{
+    const series=rows.map(r=>r.data[i]), wins=series.filter(d=>d[0]).length;
+    const mid=median(series.map(d=>d[2]));
+    return '<div class="rank" style="--color:'+colors[i]+'"><b>'+s+'</b><div class="track"><div style="width:'+100*wins/n+'%"></div></div><strong>'+wins+' / '+n+'</strong><span>'+ms(mid)+'</span></div>';
+  }).join("");
+  const ref=Number($("#reference").value);
+  $("#pairs table tbody").innerHTML=labels.map((_,i)=>{
+    if(i===ref)return "";
+    const both=rows.filter(r=>r.data[ref][0]&&r.data[i][0]);
+    const d=both.map(r=>r.data[ref][0]-r.data[i][0]);
+    const pots=k=>both.reduce((sum,r)=>sum+r.data[k][1],0);
+    const delta=d.reduce((sum,x)=>sum+x,0)/d.length;
+    return "<tr><td>"+short[i]+"</td><td>"+d.length+"</td>"+[1,0,-1].map(sign=>"<td>"+(d.length?d.filter(x=>Math.sign(x)===sign).length:"—")+"</td>").join("")+
+      "<td>"+(d.length?(delta>0?"+":"")+delta.toFixed(1):"—")+"</td><td>"+(d.length?pots(ref)+" / "+pots(i):"—")+"</td></tr>";
+  }).join("");
+  $("#fights tbody").innerHTML=rows.map(r=>'<tr><td>'+r.title+'<small>'+r.seed+'</small></td>'+r.data.map(([hp,pot,us,status],i)=>
+    '<td data-solver="'+short[i]+'">'+(hp?'<b>'+hp+' HP · '+pot+' 药</b>':'<b><em>'+(status==="no-win"?"未找到":"复核失败")+'</em></b>')+'<small>'+ms(us)+'</small></td>').join("")+'</tr>').join("");
+}
+buttons.forEach(b=>b.onclick=()=>{
+  time=Number(b.dataset.time);
+  buttons.forEach(btn=>btn.setAttribute("aria-pressed",String(btn===b)));
+  redraw();
+});
+$("#fights thead tr").innerHTML="<th>局面及种子</th>"+short.map(s=>"<th>"+s+"</th>").join("");
+$("#reference").innerHTML=labels.map((s,i)=>'<option value="'+i+'">'+s+'</option>').join("");
+$("#reference").onchange=redraw;
+$("#fightType").onchange=redraw;
+redraw();
+</script>
+</html>

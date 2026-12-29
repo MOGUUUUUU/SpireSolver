@@ -11,12 +11,32 @@ import sts1solver.mirror.World;
 import sts1solver.util.Log;
 
 /**
- * One numeric search session. The root may only be installed once to import
- * the fight, and forked to check a locked winning line. No game action can
- * be used to rank branches, supply a forecast or repair a failed replay.
+ * One immutable routing decision per grant. Only the isolated engine path
+ * expands real actions. Numeric jobs still use the game only for import and
+ * locked verification, never for ranking or repairing a failed replay.
  */
 public final class QuickSession {
+    public enum Mode {
+        AUTO("自动"), FAST("极速"), COMPAT("兼容");
+        public final String label;
+        Mode(String label) { this.label=label; }
+    }
+
     private final World root;
+    private final Mode requested;
+    private final boolean narrow;
+    private boolean routed;
+    private Solver.Session engine;
+    private String engineRoot;
+    private long restorationMark;
+
+    private static long restorationErrors() {
+        return World.restoreErrors()+sts1solver.mirror.LiveGuard.dirtyWindows()
+                +sts1solver.mirror.StaticWatch.detectedWrites();
+    }
+
+    public Mode requestedMode() { return requested; }
+    public Mode actualMode() { return engine!=null?Mode.COMPAT:routed && !"unsupported".equals(status)?Mode.FAST:requested; }
     private NativeTactics tactics;
     private String path="numeric",status="incomplete",detail="";
     private Solver.Result best,retained;
@@ -27,7 +47,8 @@ public final class QuickSession {
     private int resumeCount,passes=1,priorWork;
     private boolean background;
     private NumericSlice running;
-    private String snapshotCounters="",snapshotProgress="";
+    // Rejection at the route gate precedes both a planner and a replay.
+    private String snapshotCounters=" proposals=0 attempts=0 rejected=0",snapshotProgress="";
     private int publications;
 
     // Keep the game and the world snapshot on the calling thread. The
@@ -85,7 +106,7 @@ public final class QuickSession {
         if(running==null) snapshotCounters=tactics==null?"":tactics.counters();
         running=null;
         tactics=null;
-        path=shown.reason;
+        path=engine!=null?"engine":shown.reason;
         status="verified";
         detail="已采用当前复核胜局";
         finished=true;
@@ -93,19 +114,28 @@ public final class QuickSession {
     }
 
     public QuickSession(World world,long ms,boolean narrow) {
+        this(world,ms,narrow,Mode.AUTO);
+    }
+
+    public QuickSession(World world,long ms,boolean narrow,Mode mode) {
+        requested=java.util.Objects.requireNonNull(mode);
+        this.narrow=narrow;
         root=world;
         budgetMs=Math.max(1L,ms);
     }
 
-    // Compatibility with diagnostic callers. The legacy flags and native
-    // node limit cannot enable a game-backed search.
+    // Legacy flags do not override the automatic routing decision.
     public QuickSession(World w,long ms,boolean narrow,boolean optimize) { this(w,ms,narrow); }
     public QuickSession(World w,long ms,boolean narrow,boolean optimize,int limit) { this(w,ms,narrow); }
     public QuickSession(World w,long ms,boolean narrow,boolean optimize,int limit,boolean plan) { this(w,ms,narrow); }
 
     public static QuickSession refine(World world,long ms,boolean narrow,int limit,Solver.Result winner) {
-        if(!eligible(winner)) throw new IllegalArgumentException("A verified victory is required");
-        QuickSession job=new QuickSession(world,ms,narrow);
+        return refine(world,ms,narrow,limit,winner,Mode.AUTO);
+    }
+
+    public static QuickSession refine(World world,long ms,boolean narrow,int limit,Solver.Result winner,Mode mode) {
+        if(!eligible(winner) || winner.engineSearch || mode==Mode.COMPAT) throw new IllegalArgumentException("A verified victory is required");
+        QuickSession job=new QuickSession(world,ms,narrow,mode);
         job.best=job.retained=winner;
         job.refinePass=true;
         return job;
@@ -113,7 +143,11 @@ public final class QuickSession {
 
     /** Blocking front end for callers without a frame pump. */
     public static Solver.Result solve(World root,long ms) {
-        QuickSession job=new QuickSession(root,ms,false);
+        return solve(root,ms,Mode.AUTO);
+    }
+
+    public static Solver.Result solve(World root,long ms,Mode mode) {
+        QuickSession job=new QuickSession(root,ms,false,mode);
         while(!job.advance(40L) && !job.paused()) { /* continue this grant */ }
         return job.result();
     }
@@ -123,11 +157,13 @@ public final class QuickSession {
                 r.plan!=null && !r.plan.isEmpty() && r.plan.get(r.plan.size()-1).endsInVictory();
     }
 
-    public boolean numericOnly() { return true; }
+    public boolean numericOnly() { return engine==null; }
     public String numericStatus() { return status; }
     public String diagnostic() { return detail; }
+    public int engineRefills() { return engine==null?0:engine.engineWaves(); }
     public String planningSummary() {
-        return "gate="+(tactics==null?"pending":tactics.stage())+" path="+path+" numericStatus="+status+
+        if(engine!=null) return "gate=engine path="+path+" status="+status+" nodes="+nodes()+" refills="+engineRefills();
+        return "gate="+(tactics==null?(finished?"closed":"pending"):tactics.stage())+" path="+path+" numericStatus="+status+
                 " retained="+(retained!=null && best==retained);
     }
     public String tacticalCounters() {
@@ -154,15 +190,15 @@ public final class QuickSession {
     public void compensatePause(long ms) { /* excluded by construction */ }
     public long elapsedMs() { return activeNs()/1000000L; }
     public double measuredMs() { return activeNs()/1000000.0; }
-    public int nodes() { return 0; } // game-backed search nodes, historical CSV unit
-    public long workNodes() { return tactics==null?priorWork:tactics.generated; }
+    public int nodes() { return engine==null?0:engine.nodes(); } // game-backed search nodes, historical CSV unit
+    public long workNodes() { return engine!=null?engine.nodes():tactics==null?priorWork:tactics.generated; }
     public int passNodes() { return (int)workNodes(); }
     public int rungsForTest() { return passes; }
     public int rungForTest() { return passes-1; }
     public long nodesPerSecond() { return elapsedMs()<1?0:workNodes()*1000L/elapsedMs(); }
     public long stalledMs() { return Math.max(0L,elapsedMs()-lastProgress); }
     public int bestActions() { return best==null?0:best.plan.size(); }
-    public int layers() { return tactics==null || running!=null?0:tactics.genericDepth(); }
+    public int layers() { return engine!=null?engine.layersRun():tactics==null || running!=null?0:tactics.genericDepth(); }
     public boolean previewWin() { return eligible(best); }
     public int previewHpLoss() { return previewWin()?best.hpLoss:-1; }
     public int previewNetHpLoss() { return previewWin()?Solver.netOf(best):-1; }
@@ -174,6 +210,7 @@ public final class QuickSession {
     }
     public String phase() {
         if(finished || paused) return detail;
+        if(engine!=null) return "引擎模拟 · 已检查 "+nodes()+" 个局面";
         if(running!=null) return snapshotProgress+" · 已检查 "+workNodes()+" 个候选";
         return (tactics==null?"数值推演":tactics.progress())+" · 已检查 "+workNodes()+" 个候选";
     }
@@ -202,6 +239,7 @@ public final class QuickSession {
 
     public boolean resume(long extra) {
         if(!paused || finished || extra<=0) return false;
+        if(engine!=null && !engine.resume(extra)) return false;
         if(tactics!=null && !tactics.pending) {
             if(!tactics.canContinue()) return false;
             tactics.resumeNumeric();
@@ -245,9 +283,90 @@ public final class QuickSession {
                 eligible(best)?"已保留复核胜局，可继续优化":"暂未找到胜局，已保存数值进度，可继续搜索",true);
     }
 
+    private static String position() {
+        return sts1solver.mirror.Digest.stable(sts1solver.mirror.Digest.ofCurrent())+"|"+
+                sts1solver.mirror.RngStamp.of()+"|"+PotionPolicy.cacheTag();
+    }
+
+    // Only a positive content inspection can select the engine automatically.
+    // Numeric timeouts, unsupported vanilla boards and mismatches never come here.
+    private boolean route(long sliceMs) {
+        routed=true;
+        if(requested==Mode.FAST || requested==Mode.AUTO
+                && com.evacipated.cardcrawl.modthespire.Loader.MODINFOS!=null
+                && com.evacipated.cardcrawl.modthespire.Loader.MODINFOS.length==0) return false;
+        startSlice=System.nanoTime();
+        try {
+            if(requested==Mode.AUTO && sts1solver.modsupport.CombatMods.unsupportedMod()==null) return false;
+            String blocked=sts1solver.modsupport.CombatMods.engineBlocker();
+            if(blocked!=null || retained!=null) {
+                stop("unsupported","unsupported","无法安全隔离 · "+(blocked==null?"求解模式已变化":blocked),false);
+                return true;
+            }
+            restorationMark=restorationErrors();
+            engineRoot=position();
+            Solver.resetGuards();
+            BossSplit.noteSearchStart();
+            engine=new Solver.Session(root,narrow?16:24,160,budgetMs,0,0,true);
+            path="engine";
+            if(restorationErrors()!=restorationMark || !engineRoot.equals(position()))
+                return stop("mismatch","engine","引擎启动时现场恢复不一致",false);
+            return activeNs()>=Math.min(60000L,Math.max(1L,sliceMs))*1000000L;
+        } catch(RuntimeException | LinkageError error) {
+            World.forceRestore();
+            return stop("unsupported","unsupported","兼容检查失败 · "+error,false);
+        } finally {
+            spent+=System.nanoTime()-startSlice;
+            startSlice=0;
+        }
+    }
+
+    private boolean advanceEngine(long sliceMs) {
+        startSlice=System.nanoTime();
+        try {
+            if(sts1solver.modsupport.CombatMods.engineHookBlocker()!=null || !engineRoot.equals(position()))
+                return stop("mismatch","engine","战斗或药水策略已变化，已停止",false);
+            if(stopRequested) engine.requestStop();
+            engine.alignClock(elapsedMs());
+            long grant=Math.max(1,Math.min(Math.min(60000,sliceMs),budgetMs-elapsedMs()));
+            engine.advance(grant);
+            if(restorationErrors()!=restorationMark || World.anyInstalled() || sts1solver.drive.Driver.isInstalled()
+                    || !engineRoot.equals(position()) || engine.replayMismatch()) {
+                World.forceRestore();
+                return stop("mismatch","engine","引擎复核或现场恢复不一致，已停止",false);
+            }
+            Solver.Result checked=engine.result();
+            if(checked!=null && checked!=best) {
+                if(!eligible(checked)) return stop("mismatch","engine","引擎胜局未通过复核",false);
+                best=checked;
+                best.searchWork=nodes();
+                best.searchMillis=measuredMs();
+                status="verified";
+                publications++;
+            }
+            if(nodes()!=priorWork) { priorWork=nodes(); lastProgress=elapsedMs(); }
+            if(!engine.finished() && !engine.paused()) return false;
+            return stop(eligible(best)?"verified":"incomplete","engine",eligible(best)?
+                    "引擎胜局已复核，尚未证明最优":engine.paused()?"已保留引擎进度，可继续搜索":"引擎未找到胜局，未证明无解",
+                    engine.paused());
+        } catch(RuntimeException | LinkageError error) {
+            World.forceRestore();
+            return stop("mismatch","engine","引擎模拟中止 · "+error,false);
+        } finally {
+            spent+=System.nanoTime()-startSlice;
+            startSlice=0;
+        }
+    }
+
     /** Returns true on completion. A paused job returns false without consuming time. */
     public boolean advance(long sliceMs) {
         if(finished || paused) return finished;
+        if(!routed) {
+            if(stopRequested) return stop("incomplete","pending","已暂停，尚未开始搜索",true);
+            if(route(sliceMs)) return finished;
+            if(engine!=null) sliceMs=Math.max(1,sliceMs-elapsedMs());
+        }
+        if(engine!=null) return advanceEngine(sliceMs);
         if(running!=null) {
             NumericSlice slice=running;
             if(!slice.complete) return false;

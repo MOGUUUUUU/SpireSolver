@@ -221,6 +221,12 @@ public class BattleViewTest {
         s.side="settings"; s.seconds=10; s.pace=AutoPace.IMMEDIATE;
         view=new BattleView(s);
         save(view,"settings");
+        check("mode".equals(view.at(left+130,29)),"Search mode selector");
+        s.dropdown="mode";
+        BattleView modes=new BattleView(s);
+        for(int i=0;i<3;i++) check(("pick:mode:"+i).equals(modes.at(left+130,66+i*28)),
+                "Mode selection "+i);
+        s.closeMenu();
         s.dropdown="seconds";
         BattleView menu=new BattleView(s,view.image);
         check(menu.image==view.image,"Refresh reuses the full panel bitmap");

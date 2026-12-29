@@ -879,8 +879,8 @@ public final class Solver {
         if (b == null) return true;
         if (!a.win && !b.win) return a.score > b.score;
         if (a.win != b.win) return a.win;
-        return CombatObjective.compare(true, false, a.hpLoss-a.postHeal, a.potionCost(), usedBy(a), a.turn,
-                true, false, b.hpLoss-b.postHeal, b.potionCost(), usedBy(b), b.turn) < 0;
+        return CombatObjective.compare(true, false, a.hpLoss-a.postHeal, a.potionCost(), usedBy(a)+a.deathSaves, a.turn,
+                true, false, b.hpLoss-b.postHeal, b.potionCost(), usedBy(b)+b.deathSaves, b.turn) < 0;
     }
 
     private static int usedBy(Node n) {
@@ -1116,6 +1116,7 @@ public final class Solver {
         // Only a unique non-root world with no outstanding siblings may be
         // consumed. A selection can need an intact parent for other answers.
         private boolean consume;
+        private boolean engine;
         private boolean ownFinalAnswer;
         private boolean probeDone;
         private boolean done;
@@ -1195,6 +1196,7 @@ public final class Solver {
                 long readBackStart = System.nanoTime();
                 probeWorld.readBack();
                 Solver.readChoice(probe);
+                if(engine) EngineBeam.inspect(probe);
                 Solver.profile.readBack += System.nanoTime() - readBackStart;
                 // B129: the escape belongs to THIS action, not to the session's best node.
                 if (this.action != null) {
@@ -1304,6 +1306,7 @@ public final class Solver {
                     w.trimPresentation();
                     w.readBack();
                     Solver.readChoice(choice);
+                    if(engine) EngineBeam.inspect(choice);
                     // B208: one answer per screen THIS branch answered, never folded.
                     choice.choice = Solver.joinSegments(this.ids, pick);
                     choice.choiceDisplay = Solver.joinSegments(this.displays, pick);
@@ -1921,6 +1924,8 @@ public final class Solver {
     private static String combatKey(String digest, boolean settled) {
         StringBuilder key = settled ? Digest.stableKey(digest,576)
                 : new StringBuilder((digest==null?0:digest.length())+576).append(positionKey(digest,false));
+        if(AbstractDungeon.player!=null && AbstractDungeon.player.stance!=null)
+            key.append("|stance=").append(AbstractDungeon.player.stance.ID);
         key.append("|rng=").append(sts1solver.mirror.RngStamp.of()).append("|pot=");
         if (AbstractDungeon.player != null && AbstractDungeon.player.potions != null) {
             for (com.megacrit.cardcrawl.potions.AbstractPotion p : AbstractDungeon.player.potions) {
@@ -2585,6 +2590,10 @@ public final class Solver {
                             replayStep.victory = replayStep.hp > 0 && !Driver.playerDead() && Solver.monstersDead();
                             // Read victory effects before uninstalling this route's world.
                             if (replayStep.victory) replayStep.postHeal = PostCombatHealing.bound();
+                        }
+                        if(action.expectedPosition!=null && !action.expectedPosition.equals(
+                                combatKey(replayStep.digest,Driver.settled()))) {
+                            throw new ReplayException("state-mismatch","engine successor diverged at "+i);
                         }
                         stats.finish(replayStep);
                         replayStep.handPosition = handPosition;
@@ -3606,6 +3615,7 @@ public final class Solver {
          * and a save-scum got the same half answer again).
          */
         public boolean terminal;
+        public boolean engineSearch;
 
         /**
          * m00448 (user m00448 #2): the line does not drink every potion the per-slot policy marked
@@ -3849,7 +3859,7 @@ public final class Solver {
         int retained;
         Source(World board) { this.board=board; }
     }
-    private static final class Choice {
+    static final class Choice {
         Source source;
         World child;
         String digest;
@@ -3859,6 +3869,7 @@ public final class Solver {
         /** Sum of PotionBook.valueHp over the bar: what the potions still held are worth. */
         int potionHp;
         int mhp;
+        EngineBeam.Rank engineRank;
         /** P2-35: the player's own max HP and gold inside this node (growth is measured on them). */
         int maxHealth;
         int gold;
@@ -3929,12 +3940,13 @@ public final class Solver {
         }
     }
 
-    private static final class Node {
+    static final class Node {
         World world;
         Source source;
         final List<Action> path;
         final int score;
         final int rank;
+        EngineBeam.Rank engineRank;
         final int hpLoss;
         final int turn;
         final boolean win;
@@ -4852,6 +4864,7 @@ public final class Solver {
         }
 
         private boolean dominated(int loss,int turn) {
+            if(engine) return engineBeam.dominated(loss);
             return certifiedLoss != Integer.MAX_VALUE && VictoryCut.dominated(
                     loss,turn,minLoss,healAllowance,certifiedLoss,certifiedTurn);
         }
@@ -5064,6 +5077,21 @@ public final class Solver {
          * WARNING - Removed try catching itself - possible behaviour change.
          */
         public Session(World world, int n, int n2, long l, int n3, int n4) {
+            this(world,n,n2,l,n3,n4,false);
+        }
+
+        // The compatibility session always expands real actions. In particular it
+        // must never project a vanilla edge, assume a healing bound or extend a
+        // losing path outside the grant. Only a checked victory is publishable.
+        private final boolean engine;
+        private final EngineBeam engineBeam;
+        private ReplayCursor proof, rebuild;
+        private Node published;
+        private boolean mismatch;
+
+        Session(World world, int n, int n2, long l, int n3, int n4, boolean engine) {
+            this.engine=engine;
+            this.engineBeam=engine?new EngineBeam(n):null;
             Node node;
             this.root = world;
             this.beamWidth = n;
@@ -5076,6 +5104,7 @@ public final class Solver {
             world.install();
             try {
                 this.startHp = Solver.hp();
+                this.startMaxHp = AbstractDungeon.player.maxHealth;
                 this.startDigest = Digest.ofCurrent();
                 this.startMonsterHp = Solver.monsterHp();
                 this.startBlock = Solver.block();
@@ -5084,7 +5113,8 @@ public final class Solver {
                 // Bind forced slots to this search's root, including when
                 // the live belt has changed since the snapshot was captured.
                 this.mustUse = PotionPolicy.mustUse();
-                if (accelerated) {
+                if(engine) lastChildMayOwn=engineBeam.captureBound();
+                if (accelerated && !engine) {
                     try {
                         ContinuationBound rules = ContinuationBound.installed();
                         ContinuationBound selection=rules.healAllowance<0
@@ -5338,10 +5368,11 @@ public final class Solver {
             sts1solver.util.ConsoleMute.push();
             try {
                 long sliceStart = System.nanoTime();
-                long l2 = System.currentTimeMillis() + Math.max(4L, l);
+                long l2 = System.currentTimeMillis() + Math.max(engine?1L:4L, l);
                 Driver.begin();
                 try {
                     while (!this.done && System.currentTimeMillis() < l2) {
+                        if(engine && best.win && published!=best) break;
                         this.microStep();
                     }
                 }
@@ -5357,6 +5388,7 @@ public final class Solver {
                             + " node=" + this.nodeIndex + "/" + this.frontier.size()
                             + " budget=" + Math.max(4L, l) + "ms (B170)");
                 }
+                if(engine) return finishEngineSlice(sliceStart+Math.max(1L,l)*1000000L);
                 if (this.done) {
                     // B177 (user m23168): a rung ending is not a search ending. Widen in place and keep
                     // the frontier/layer this session already reached; only the last rung finishes.
@@ -5375,6 +5407,89 @@ public final class Solver {
             }
         }
 
+        // QuickSession owns the active-time clock, including inspection, creation
+        // and proof. Never charge an idle frame, or issue a second grant.
+        void alignClock(long activeMs) {
+            startedAt=System.currentTimeMillis()-activeMs;
+        }
+
+        boolean replayMismatch() { return mismatch; }
+
+        int engineWaves() { return engineBeam.waves(); }
+
+        private ReplayCursor engineReplay(Node node) {
+            // Replay annotates its actions. A queued prefix can share its
+            // actions with both a sibling and a victory already on display.
+            List<Action> path=new ArrayList<>(node.path.size());
+            for(Action a:node.path) {
+                Action copy=a.withCardPrint(a.cardPrint);
+                copy.screenOffered=a.screenOffered;
+                copy.replayLive=a.replayLive;
+                copy.expectedPosition=a.expectedPosition;
+                path.add(copy);
+            }
+            return new ReplayCursor(path,null,null);
+        }
+
+        private void restorePrefix(Node node) {
+            if(rebuild==null) rebuild=engineReplay(node);
+            // Force a yield after a single transaction, so the session can
+            // observe its normal budget, frame boundary or stop request.
+            if(!rebuild.advance(root,Long.MIN_VALUE)) return;
+            if(lastReplayFailedAt()>=0 || rebuild.steps.size()!=node.path.size()) {
+                result=null;
+                mismatch=done=finished=true;
+            } else {
+                node.world=rebuild.fork;
+                node.world.setDigest(node.digest);
+            }
+            rebuild=null;
+        }
+
+        private boolean finishEngineSlice(long deadline) {
+            if(mismatch) return true;
+            if(stopRequested) {
+                paused=true;
+                pausedAt=System.currentTimeMillis();
+                return false;
+            }
+            if(best.win && published!=best) {
+                if(proof==null) proof=engineReplay(best);
+                if(!proof.advance(root,deadline)) return false;
+                List<Step> steps=proof.steps;
+                Step end=steps.isEmpty()?null:steps.get(steps.size()-1);
+                if(lastReplayFailedAt()>=0 || steps.size()!=best.path.size() || end==null
+                        || !end.endsInVictory() || end.hp!=startHp-best.hpLoss || end.turnAfter!=best.turn
+                        || end.postHeal!=best.postHeal || !PotionPolicy.satisfied(mustUse,best.path)) {
+                    result=null;
+                    mismatch=finished=true;
+                    return true;
+                }
+                result=buildResult(best,false,false);
+                result.engineSearch=true;
+                published=best;
+                engineBeam.verified(best,mustUse.size());
+                proof=null;
+                // Stop at full health with only required drinks. No optimality claim.
+                if(end.hp+end.postHeal>=startMaxHp && result.potionsUsed==mustUse.size()) {
+                    done=true;
+                    reason="win";
+                }
+            }
+            if(done) {
+                finished=converged();
+                paused=!finished;
+                if(paused) pausedAt=System.currentTimeMillis();
+                if(result!=null) {
+                    result.pausedSnapshot=paused;
+                    result.terminal=finished;
+                }
+            }
+            return finished;
+        }
+
+        private int startMaxHp;
+
         private void microStep() {
             if (this.stopRequested) {
                 this.reason = "stopped";
@@ -5382,7 +5497,7 @@ public final class Solver {
                 return;
             }
             // B179: a rung gets its own deadline; the session's total budget is still the outer wall.
-            if (System.currentTimeMillis() - this.startedAt > this.budgetNow()) {
+            if (System.currentTimeMillis() - this.startedAt >= this.budgetNow()) {
                 this.reason = "time";
                 this.done = true;
                 return;
@@ -5456,10 +5571,10 @@ public final class Solver {
                         return node.digest.compareTo(node2.digest);
                     }
                 });
-                ArrayList<Node> arrayList2 = new ArrayList<Node>();
+                List<Node> arrayList2 = new ArrayList<>();
                 int beam = Solver.effectiveBeam(this.beamWidth);
                 // A1: same optional rollout re-ranking as the blocking path (deep search).
-                if (Solver.rolloutEnabled()) {
+                if (!engine && Solver.rolloutEnabled()) {
                     for(Node candidate:arrayList) if(candidate.source!=null) {
                         restartNative();
                         return;
@@ -5477,10 +5592,11 @@ public final class Solver {
                             : "memory guard: heap " + Solver.heapUsedMb() + "MB, limit " + Solver.effectiveHeapLimitMb() + "MB";
                     Log.info("beam " + this.beamWidth + " -> " + beam + " (" + why + ")");
                 }
-                for (int i = n = Math.min(this.bandOffset, arrayList.size()); i < arrayList.size() && arrayList2.size() < beam; ++i) {
+                if(engine) arrayList2=engineBeam.select(arrayList,this.layer+1,beam);
+                else for (int i = n = Math.min(this.bandOffset, arrayList.size()); i < arrayList.size() && arrayList2.size() < beam; ++i) {
                     arrayList2.add((Node)arrayList.get(i));
                 }
-                if (Solver.deferredEnabled()) {
+                if (!engine && Solver.deferredEnabled()) {
                     java.util.Set<Node> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Node, Boolean>());
                     kept.addAll(arrayList2);
                     for (int i = 0; i < arrayList.size(); ++i) {
@@ -5514,6 +5630,10 @@ public final class Solver {
                     return;
                 }
                 String visitKey = node.positionKey == null ? node.digest : node.positionKey;
+                if(engine && node.world==null && !seen.contains(visitKey)) {
+                    restorePrefix(node);
+                    return;
+                }
                 if (!this.seen.add(visitKey)) {
                     if (!visitKey.equals(node.digest)) {
                         ++this.mergedByPhase;
@@ -5572,6 +5692,7 @@ public final class Solver {
                 return;
             }
             this.expandRun = new Solver.ExpandRun(node.world, action, 2, true);
+            this.expandRun.engine=engine;
             this.expandRun.ownFinalAnswer = accelerated && this.actionIndex==this.currentActs.size()
                     && node.world!=this.root && !leased;
             this.expandRun.consume = this.lastChildMayOwn && this.expandRun.ownFinalAnswer
@@ -5665,7 +5786,9 @@ public final class Solver {
                 }
                 if(choice.child!=null) choice.child.setDigest(choice.digest);
                 ArrayList<Action> arrayList = new ArrayList<Action>(node.path);
-                arrayList.add(Solver.actionFor(choice, action));
+                Action chosen=Solver.actionFor(choice, action);
+                if(engine) chosen.expectedPosition=choice.positionKey;
+                arrayList.add(chosen);
                 if (!choice.dead && arrayList.size() > this.deepestActions) {
                     this.deepestActions = arrayList.size();
                     this.deepest = choice;
@@ -5675,14 +5798,17 @@ public final class Solver {
                 int saves = DeathSaves.used(this.startFairies, choice.fairies, choice.lizardTail);
                 int n3 = Solver.score(n, 0, choice.win, choice.dead, this.layer + 1,
                         choice.mhp, choice.block, choice.alive, saves);
+                int rank=engine ? EngineBeam.rank(choice,n+node.potionCost()+PotionPolicy.cost(action))
+                        : Solver.rankOf(n3,choice.block,choice.energy,choice.powers);
                 Node node3 = new Node(choice.child, arrayList, n3,
-                        Solver.rankOf(n3, choice.block, choice.energy, choice.powers), n,
+                        rank, n,
                         Math.max(choice.turn, action.turnBefore), choice.win, choice.dead, choice.monsters,
                         saves, choice.digest);
                 // P9: carry the running potion count so the next expansion's quota costs O(1).
                 node3.potionsUsed = node.potionsUsed >= 0
                         ? node.potionsUsed + ("potion".equals(action.kind) ? 1 : 0)
                         : Solver.potionUses(node3.path);
+                node3.engineRank=choice.engineRank;
                 node3.positionKey = choice.positionKey;
                 node3.source=choice.source;
                 node3.postHeal = choice.postHeal;
@@ -5707,6 +5833,7 @@ public final class Solver {
                 this.noteExact(node3, forcedOk);
                 if (choice.win || choice.dead || choice.escaped) continue;
                 String layerKey = choice.positionKey == null ? choice.digest : choice.positionKey;
+                if(engine && seen.contains(layerKey)) continue;
                 if ((node2 = this.next.get(layerKey)) != null && n3 <= node2.score) {
                     if (!layerKey.equals(choice.digest)) {
                         ++this.mergedByPhase;
@@ -5729,6 +5856,15 @@ public final class Solver {
          * count bound it, so a dry frontier still terminates.
          */
         private boolean promote() {
+            if(engine) {
+                List<Node> retry=engineBeam.refill(seen,Solver.effectiveBeam(beamWidth));
+                if(retry.isEmpty()) return false;
+                frontier=retry;
+                next=null;
+                layer=retry.get(0).path.size();
+                layersRun=layer;
+                return true;
+            }
             boolean ok = promoteOne();
             // B103: one line per pass, whatever the refusal was. Logging only after the scan finished
             // left every early refusal (no budget, quota used, clock spent) silent -- which is how
@@ -6109,7 +6245,7 @@ public final class Solver {
                     lineFinished = Boolean.TRUE.equals(LINE_FINISHED.get());
                 }
             }
-            List<Step> list4 = Solver.replay(this.root, list);
+            List<Step> list4 = engine ? proof.steps : Solver.replay(this.root, list);
             int failedAt = Solver.lastReplayFailedAt();
             boolean verified = failedAt < 0 && list4 != null && list4.size() == list.size();
             String failedOn = Solver.lastReplayFailedOn();
@@ -6167,7 +6303,7 @@ public final class Solver {
             // the ranking and the printed plan are untouched.
             // P7 (T6): a tiered run reports its own tier-0 baseline instead; the extra counterfactual
             // replay would just re-search the same fight a fifth time.
-            if (!this.tiered) {
+            if (!engine && !this.tiered) {
                 String counterfactual = Solver.potionCounterfactual(this.root, list, list4, this.startHp);
                 if (!counterfactual.isEmpty()) {
                     Log.info(counterfactual);

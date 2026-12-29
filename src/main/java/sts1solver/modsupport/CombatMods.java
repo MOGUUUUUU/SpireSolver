@@ -62,6 +62,38 @@ public final class CombatMods {
         return reason;
     }
 
+    /** Unknown sources and incomplete inspections must also fail in forced mode. */
+    public static String engineBlocker() {
+        ModInfo[] mods=Loader.MODINFOS;
+        if(mods==null) return "无法确认 MOD 列表";
+        java.util.Set<Class<?>> classes=new java.util.HashSet<>();
+        for(ModInfo mod:mods) {
+            if(mod==null || mod.ID==null || mod.ID.isEmpty()) return "未知 MOD";
+            if(reviewed(mod) || inspect(mod).isEmpty()) continue;
+            if(mod.jarURL==null || !"file".equals(mod.jarURL.getProtocol())) return mod.ID+" 缺少本地包";
+            try {
+                ContentJar jar=ContentJar.read(new File(mod.jarURL.toURI()));
+                String reason=jar.blocker(classes);
+                if(reason!=null) return mod.ID+" · "+reason;
+            } catch(Exception | LinkageError e) {
+                return mod.ID+" · "+e;
+            }
+        }
+        String hook=engineHookBlocker();
+        return hook!=null?hook:ContentJar.unaccounted(classes);
+    }
+
+    public static String engineHookBlocker() {
+        ModInfo[] mods=Loader.MODINFOS;
+        if(mods==null) return "未知 MOD";
+        return mods.length==0?null:ModHooks.combatHookBlocker();
+    }
+
+    private static boolean reviewed(ModInfo mod) {
+        return "basemod".equals(mod.ID) || "sts1-battle-solver".equals(mod.ID)
+                || "AchievementEnabler".equals(mod.ID) || "HighlightPath2.0".equals(mod.ID);
+    }
+
     /** First incompatible mod for the panel, or null when eligible. */
     public static String unsupportedMod() {
         ModInfo[] mods=Loader.MODINFOS;
@@ -70,8 +102,7 @@ public final class CombatMods {
         for(ModInfo mod:mods) {
             if(mod==null || mod.ID==null || mod.ID.isEmpty()) return "未知";
             // These reviewed integrations use instrumentation or reflection.
-            if("basemod".equals(mod.ID) || "sts1-battle-solver".equals(mod.ID)
-                    || "AchievementEnabler".equals(mod.ID) || "HighlightPath2.0".equals(mod.ID)) continue;
+            if(reviewed(mod)) continue;
             if(!inspect(mod).isEmpty()) return mod.ID;
             automatic=true;
         }

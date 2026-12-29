@@ -58,6 +58,12 @@ function Invoke-CombatVerification {
                 Tee-Object -FilePath "$run\$mode.txt" | Write-Output
             if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
         }
+        # New content must use the same frozen binary as the numeric guards.
+        & python -B "$PSScriptRoot\tools\bench\hybrid\run.py" "$run\hybrid" --jar "$run\solver.jar" --game $GameDir --workshop $WorkshopDir |
+            Tee-Object -FilePath "$run\hybrid.txt" | Write-Output
+        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
+            throw 'Dual-engine isolation or replay check failed.'
+        }
         # A winning route can legitimately save its bottles. Exercise each
         # actual potion effect independently with and without Sacred Bark.
         & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Potion.' -Compiled -Jar "$run\solver.jar" |

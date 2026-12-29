@@ -45,6 +45,7 @@ public final class LiveGuard {
     private static List<Entry> entries = new ArrayList<Entry>();
     private static long clean;
     private static long dirty;
+    public static synchronized long dirtyWindows() { return dirty; }
     private static String lastDirty = "";
     private static long lastLogAt;
 

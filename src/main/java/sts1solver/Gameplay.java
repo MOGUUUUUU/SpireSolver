@@ -30,6 +30,8 @@ import sts1solver.search.EscapePolicy;
 import sts1solver.search.GrowthCredit;
 import sts1solver.search.Limits;
 import sts1solver.search.PlanCache;
+import sts1solver.search.QuickSession;
+import sts1solver.search.QuickSession.Mode;
 import sts1solver.search.PotionPolicy;
 import sts1solver.search.PostCombatHealing;
 import sts1solver.search.Solver;
@@ -47,6 +49,21 @@ public final class Gameplay {
     // A failed or interrupted replacement search can leave the old route on screen.
     // Never bind it to the replacement search's live position.
     private static Solver.Result executablePlan;
+    private static Mode mode=Mode.AUTO, rootMode;
+    public static Mode mode() { return mode; }
+    public static String modeLabel() {
+        QuickSession job=quick!=null?quick:deep!=null?deep:parked;
+        if(job!=null) return job.actualMode().label;
+        if(plan!=null) return plan.engineSearch?Mode.COMPAT.label:Mode.FAST.label;
+        return mode.label;
+    }
+
+    public static boolean selectMode(Mode choice) {
+        if(choice==null || mode==choice || pending!=null || executing() || deep!=null) return false;
+        mode=choice;
+        afterPolicyChange("求解模式");
+        return true;
+    }
     private static String routeRoot;
 
     public static boolean autoSearch() { return automation.autoSearch(); }
@@ -58,7 +75,7 @@ public final class Gameplay {
     public static boolean showBattlePanel() { return inRoomCombat() && !pauseMenuUp(); }
     public static String battleStatus() { return status == null || "idle".equals(status) ? "" : status; }
     public static long searchElapsed() {
-        return quick != null ? quick.elapsedMs() : deep != null ? now() - deepStartedAt : 0;
+        return quick != null ? quick.elapsedMs() : deep != null ? deep.elapsedMs() : 0;
     }
     public static int searchNodes() { return deep != null ? deep.passNodes() : quickNodesForTest(); }
     public static String searchSpeed() {
@@ -66,7 +83,7 @@ public final class Gameplay {
                 : RouteMetrics.speed(Math.max(0,searchNodes()), searchElapsed());
     }
     public static String searchProgress() {
-        return quick!=null && quick.planning()?quick.phase():deep!=null?deep.phase():"已展开 "+Math.max(0,searchNodes())+" 个节点";
+        return quick!=null && (quick.planning() || !quick.numericOnly())?quick.phase():deep!=null?deep.phase():"已展开 "+Math.max(0,searchNodes())+" 个节点";
     }
     public static boolean refiningPlan() { return quick!=null && quick.refining() || deep!=null && deep.refining(); }
 
@@ -84,7 +101,9 @@ public final class Gameplay {
     }
 
     private static boolean winningRoute() {
-        return hasPlan() && executablePlan == plan && CombatAutomation.allowed(plan.win, plan.escaped,
+        return hasPlan() && executablePlan == plan &&
+                (!plan.engineSearch || sts1solver.modsupport.CombatMods.engineHookBlocker()==null)
+                && CombatAutomation.allowed(plan.win, plan.escaped,
                 plan.planVerified, plan.forcedUnsatisfied);
     }
 
@@ -93,6 +112,7 @@ public final class Gameplay {
             sts1solver.search.QuickSession job=quick!=null?quick:deep;
             Solver.Result shown=previewReplay;
             if(job==null || shown==null || job.verifiedWinner()!=shown || quickRestartRequested ||
+                    shown.engineSearch && sts1solver.modsupport.CombatMods.engineHookBlocker()!=null ||
                     executing() || pending!=null || !inFight() || !cacheFits(shown,true)
                     || !CombatAutomation.allowed(shown.win,shown.escaped,shown.planVerified,shown.forcedUnsatisfied)
                     || !sameSearchPolicy() || !automation.matches(livePosition())) return false;
@@ -176,13 +196,14 @@ public final class Gameplay {
     private static sts1solver.fast.VictoryOrder rootOrder;
     private static AbstractPlayer rootPlayer;
     private static boolean sameSearchPolicy() {
-        return rootPlayer==AbstractDungeon.player && rootGrowth==CombatObjective.growth()
+        return rootMode==mode && rootPlayer==AbstractDungeon.player && rootGrowth==CombatObjective.growth()
                 && rootOrder==CombatObjective.thiefOrder() && PotionPolicy.cacheTag().equals(rootBelt);
     }
 
     private static void rememberRoot(String digest) {
         executablePlan = null;
         routeRoot = position(digest);
+        rootMode=mode;
         rootPlayer=AbstractDungeon.player;
         rootBelt=PotionPolicy.cacheTag();
         rootGrowth=CombatObjective.growth();
@@ -192,14 +213,17 @@ public final class Gameplay {
 
     // Include the same belt and stream state in cache lookups, pause/resume and execution.
     private static String battleCacheKey(String digest) {
+        // Never reuse a result in place of checking the live mod hooks and
+        // content mirror. Numeric entries remain scoped to the selected mode.
+        if(mode==Mode.COMPAT || sts1solver.modsupport.CombatMods.unsupportedMod()!=null) return null;
         return PlanCache.key(digest, AbstractDungeon.ascensionLevel,
-                EscapePolicy.mode().label + "|" + PotionPolicy.cacheTag(),
+                mode.name()+"|"+EscapePolicy.mode().label + "|" + PotionPolicy.cacheTag(),
                 (origin == null ? "?" : origin.describe()) + "|" + position(""));
     }
 
     private static String position(String digest) {
         StringBuilder key = new StringBuilder(Digest.stable(digest));
-        key.append('|').append(CombatObjective.thiefOrder()).append('|').append(AbstractDungeon.player.gold);
+        key.append('|').append(mode).append('|').append(CombatObjective.thiefOrder()).append('|').append(AbstractDungeon.player.gold);
         for (AbstractMonster m : AbstractDungeon.getMonsters().monsters) {
             if ("Looter".equals(m.id) || "Mugger".equals(m.id))
                 key.append('|').append(Reflect.get(m.getClass(), "stolenGold", m));
@@ -652,7 +676,7 @@ public final class Gameplay {
             deepBudgetMs = deepened(deepBudgetMs());
             sts1solver.search.Solver.resetSlowSteps(); // B170
             clearPreview();
-            deep = new sts1solver.search.QuickSession(root, deepBudgetMs, true).background();
+            deep = new QuickSession(root, deepBudgetMs, true, mode).background();
             autopilot = false;
             nextActionAtMs = 0L;
             pending = null;
@@ -721,7 +745,7 @@ public final class Gameplay {
         String numericMessage = deep.diagnostic();
         long elapsed = now() - deepStartedAt;
         if (r != null) {
-            r.searchMillis = elapsed;
+            r.searchMillis = job.measuredMs();
             r.searchWork = deep.workNodes();
         }
         String before = deepBefore;
@@ -1431,7 +1455,7 @@ public final class Gameplay {
         if (!Gameplay.inFight()) {
             return false;
         }
-        if (parkedPlayer != AbstractDungeon.player) {
+        if (parked.requestedMode()!=mode || parkedPlayer != AbstractDungeon.player) {
             return false;
         }
         // B222 (user m01003): a policy change makes the tree stale even though the board did not move.
@@ -1494,6 +1518,7 @@ public final class Gameplay {
     }
 
     private static void rememberRefinement(sts1solver.search.QuickSession job,String key) {
+        if(!job.numericOnly()) return;
         refinable=job;
         refinementKey=key;
         refinementPlayer=AbstractDungeon.player;
@@ -1635,7 +1660,10 @@ public final class Gameplay {
      * separate job and it stores under the key it started with.
      */
     private static void afterPolicyChange(String policy) {
-        executablePlan = null;
+        smartPlan=executablePlan=null;
+        refinable=null;
+        refinementPlayer=null;
+        refinementKey=null;
         plan = null;
         step = 0;
         stepTarget = -1;
@@ -1736,7 +1764,7 @@ public final class Gameplay {
     }
 
     public static void refinePlan() {
-        if (searching() || plan==null || step!=0 || parked!=null || !canExecute() || plan.projected<=0) return;
+        if (searching() || plan==null || plan.engineSearch || step!=0 || parked!=null || !canExecute() || plan.projected<=0) return;
         startQuickSolve(false,plan);
     }
 
@@ -1905,9 +1933,9 @@ public final class Gameplay {
                     && cacheKey!=null && cacheKey.equals(refinementKey) && refinable.optimize(retained,budgetMs)) {
                 quick=refinable;
             } else {
-                quick = retained==null ? new sts1solver.search.QuickSession(liveRoot,budgetMs,expensive)
+                quick = retained==null ? new QuickSession(liveRoot,budgetMs,expensive,mode)
                         : sts1solver.search.QuickSession.refine(liveRoot,budgetMs,expensive,
-                                Integer.getInteger("sts1solver.quickNodes",0),retained);
+                                Integer.getInteger("sts1solver.quickNodes",0),retained,mode);
             }
             quick.background();
             refinable=null;
@@ -2283,7 +2311,7 @@ public final class Gameplay {
             return "";
         }
         StringBuilder b = new StringBuilder();
-        b.append("已检查 ").append(job.workNodes()).append(" 个数值候选");
+        b.append("已检查 ").append(job.workNodes()).append(job.numericOnly()?" 个数值候选":" 个引擎局面");
         if(job.passes()>1) b.append("（第 ").append(job.passes()).append(" 轮）");
         if (job.nodesPerSecond() > 0) {
             b.append("（").append(job.nodesPerSecond()).append(" 候选/秒）");
@@ -2532,14 +2560,14 @@ public final class Gameplay {
         if (!"clean".equals(vfxSweep)) {
             Log.warn("vfx guard after quick search: " + vfxSweep);
         }
-        if (job!=null && job.numericOnly() && !r.planVerified) {
+        if (job!=null && (!r.planVerified || !r.win || r.escaped || r.forcedUnsatisfied)) {
             autoplayArmed=autopilot=false;
             smartPlan=executablePlan=plan=null;
             quickIsReplan=false;
             quickReason=null;
             if ("mismatch".equals(job.numericStatus()) && key!=null) PlanCache.remove(key);
             status=job.diagnostic();
-            Log.info("numeric search: "+status+" | "+job.planningSummary());
+            Log.info("search: "+status+" | "+job.planningSummary());
             Hud.set(lines());
             return;
         }
@@ -3133,7 +3161,8 @@ public final class Gameplay {
         if (!AutoPace.due(now(), nextActionAtMs)) {
             return;
         }
-        if (guardedExecution && !automation.matches(livePosition())) {
+        if (guardedExecution && (!automation.matches(livePosition()) || plan!=null && plan.engineSearch
+                && sts1solver.modsupport.CombatMods.engineHookBlocker()!=null)) {
             stopAutopilot("局面已变化，已停止执行");
             return;
         }
@@ -3622,8 +3651,6 @@ public final class Gameplay {
         if (lastRisk != null) {
             rows.add(lastRisk.describe());
         }
-        // Every mod is accepted (m11229), so there is no "uncertified" wording any more; the panel
-        // still says when the fight contains mod content, because that is worth knowing.
         boolean modContent = origin != null && !origin.vanilla;
         if (!history.isEmpty()) {
             int first = Math.max(0, history.size() - 3);
@@ -3896,7 +3923,7 @@ public final class Gameplay {
             quickIsReplan = true;
             quickReason = reason;
             sts1solver.search.Solver.resetSlowSteps(); // B170
-            quick = new sts1solver.search.QuickSession(liveRoot, budgetMs, expensive).background();
+            quick = new QuickSession(liveRoot, budgetMs, expensive, mode).background();
             Gameplay.clearPreview();
             Hud.markStep(-1, -1, false);
             status = reason + "：正在重算（用满预算）…";
@@ -4005,8 +4032,8 @@ public final class Gameplay {
                 // a missing monster list just means the single-monster budget
             }
             long budgetMs = bossRoom ? 8000L : (aliveMonsters >= 5 ? 12000L : (aliveMonsters >= 3 ? 8000L : (aliveMonsters >= 2 ? 5000L : 3000L)));
-            found = sts1solver.search.QuickSession.solve(liveRoot,budgetMs);
-            if (found != null && (found.win || found.lineFinished)) {
+            found = QuickSession.solve(liveRoot,budgetMs,mode);
+            if (found != null && found.win && found.planVerified && !found.escaped && !found.forcedUnsatisfied) {
                 PlanCache.putRun(cacheKey, new PlanCache.Run(found,
                         new Solver.Result[0], new boolean[0], new boolean[0], false));
             } else {

@@ -101,6 +101,7 @@ public final class Digest {
             // such root: "sc=Osty#1a2b3c4d" with the pet's HP/max/block/death flags folded in. Empty
             // when no static root is owned, so a vanilla fight's digest is unchanged.
             sb.append(StaticEntities.fingerprintLine());
+            ModStatics.appendCombatState(sb);
         } catch (Throwable t) {
             sb.append(" | unreadable:").append(t.getClass().getSimpleName());
         }
@@ -299,7 +300,7 @@ public final class Digest {
     // Cache resolved metadata only. Retry a failed lookup on the next monster.
     private static volatile java.lang.reflect.Field hitsField;
 
-    private static int intentHits(AbstractMonster m) {
+    public static int intentHits(AbstractMonster m) {
         try {
             java.lang.reflect.Field field = hitsField;
             if (field == null) {

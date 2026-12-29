@@ -13,23 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Which content is participating in the current fight.
- *
- * <p>The product decision is (user, m11229): <b>every mod is accepted</b>. There is no whitelist
- * gate any more -- a mod card, relic, potion, monster, character, orb or any other new mechanic is
- * simulated by running its own code in the sandbox, so the mod is just as real as vanilla here.
- * This class therefore answers one question -- "is anything in this fight outside the vanilla
- * game?" -- and names what it found, for the log and for the panel. It no longer decides whether
- * the answer may be trusted: nothing is refused. {@link ModProfile} survives as optional metadata
- * (a human-readable name for a class prefix), not as a permission list.
- *
- * <p>Vanilla detection is by package: every shipped class lives under
- * {@code com.megacrit.cardcrawl.}; a mod that reuses those base classes still declares its cards,
- * relics, potions, monsters and characters in its own package. That is a reliable signal in
- * practice, and a mistake here can only ever be too *permissive* (we would say "mod content" for
- * something unusual), never silently wrong: the panel shows the names it found.
- */
+/** Descriptive panel metadata only. CombatMods checks actual engine eligibility. */
 public final class ContentOrigin {
 
     private static final String VANILLA_PREFIX = "com.megacrit.cardcrawl.";
@@ -57,17 +41,17 @@ public final class ContentOrigin {
             this.hookProfiles = hookProfiles;
         }
 
-        /** One log/panel line. Nothing here is a warning: every mod is simulated for real. */
+        /** One log/panel line. No routing decision is implied. */
         public String describe() {
             if (vanilla) {
                 if (hookCount == 0) {
                     return "来源: 原版";
                 }
-                // Vanilla classes but mod code is listening: worth naming, no longer a refusal.
+                // Report listeners separately from card and monster origins.
                 return "来源: 原版 + " + hookCount + " 个 mod 战斗钩子"
                         + (hooks.isEmpty() ? "" : ": " + join(hooks));
             }
-            StringBuilder sb = new StringBuilder("来源: 含 mod 内容（按真实引擎模拟）");
+            StringBuilder sb = new StringBuilder("来源: 含 mod 内容");
             if (!profiles.isEmpty()) {
                 sb.append("，已识别 mod: ").append(join(profiles));
             }
@@ -165,7 +149,6 @@ public final class ContentOrigin {
         List<String> hookClasses = ModHooks.combatHookClasses();
         List<String> hookProfiles = hookCount == 0 ? new ArrayList<String>()
                 : ModProfile.covering(hookClasses);
-        // No gate: a mod is accepted by default (m11229). The names above are information.
         return new Status(names.isEmpty(), shown, covered, hooks, hookCount, hookProfiles);
     }
 

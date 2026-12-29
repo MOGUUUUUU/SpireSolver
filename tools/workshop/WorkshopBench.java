@@ -39,7 +39,7 @@ public final class WorkshopBench extends ApplicationAdapter {
         new HeadlessApplication(new WorkshopBench(),config);
     }
 
-    private static void open(String name,long seed) {
+    static void open(String name,long seed) {
         if(World.anyInstalled()) throw new IllegalStateException("Leaked world");
         effectList=new ArrayList<>();
         effectsQueue=new ArrayList<>();
@@ -149,7 +149,7 @@ public final class WorkshopBench extends ApplicationAdapter {
     }
 
     // Independent of the different mods' digest formats. Include RNG words, not just counters.
-    private static String signature() throws Exception {
+    static String signature() throws Exception {
         StringBuilder b=new StringBuilder().append(ascensionLevel).append('|').append(player.chosenClass)
             .append('|').append(player.currentHealth).append('/').append(player.maxHealth)
             .append('|').append(player.currentBlock).append('|').append(EnergyPanel.totalCount)
@@ -180,7 +180,7 @@ public final class WorkshopBench extends ApplicationAdapter {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
     }
 
-    private static String replay(String name,Solver.Result r) {
+    static String replay(String name,Solver.Result r) {
         if(r==null || !r.win || r.escaped || r.forcedUnsatisfied || r.plan==null || r.plan.isEmpty()) return "no-win";
         List<Action> path=new ArrayList<>();
         int used=0;
@@ -204,21 +204,49 @@ public final class WorkshopBench extends ApplicationAdapter {
         return "won,"+(end.hp+heal)+","+used+","+end.turnAfter+","+steps.size();
     }
 
+    // Keep new API references out of the class loaded by older solver JVMs.
+    private static final class Dual {
+        static QuickSession force(World root,long budget,boolean boss) {
+            return new QuickSession(root,budget,boss,QuickSession.Mode.COMPAT);
+        }
+        static String check(QuickSession job,boolean force) {
+            boolean engine=job.actualMode()==QuickSession.Mode.COMPAT;
+            if(engine!=force || job.numericOnly()==engine || (job.nodes()>0)!=engine
+                    || engine!=job.searchPath().equals("engine") || job.result()==null
+                    || "unsupported".equals(job.numericStatus()) || "mismatch".equals(job.numericStatus())
+                    || job.result().win && (job.result().engineSearch!=engine || job.verifiedWinner()!=job.result()))
+                throw new IllegalStateException("Wrong path or invalid result: "+job.planningSummary()+" "+job.diagnostic());
+            return engine?"engine":"numeric";
+        }
+    }
+
     private static void measure(PrintWriter out,String name,long seed,int budget) throws Exception {
         open(name,seed);
         String key=signature();
+        String solver=System.getProperty("solver");
+        boolean compat="compat".equals(solver);
         long t=System.nanoTime();
-        QuickSession job=new QuickSession(World.captureLive(),budget,name.endsWith("boss"));
+        World root=World.captureLive();
+        QuickSession job=compat?Dual.force(root,budget,name.endsWith("boss")):
+                new QuickSession(root,budget,name.endsWith("boss"));
         while(!job.advance(10L) && !job.paused()) {
             if(System.nanoTime()-t>(budget+10000L)*1000000L) throw new IllegalStateException("Stalled");
         }
         Solver.Result result=job.result();
         long us=(System.nanoTime()-t)/1000;
-        if(World.anyInstalled() || !key.equals(signature())) throw new IllegalStateException("Search altered opening");
+        String path=compat || "spire".equals(solver)?Dual.check(job,compat):"external";
+        if("before".equals(solver)) {
+            if(!job.numericOnly() || job.nodes()!=0) throw new IllegalStateException("Expected numeric baseline");
+            path="numeric";
+        }
+        if(World.anyInstalled() || Driver.isInstalled() || !key.equals(signature())) throw new IllegalStateException("Search altered opening");
         String verdict=replay(name,result);
-        if(World.anyInstalled() || !key.equals(signature())) throw new IllegalStateException("Replay altered opening");
+        if(World.anyInstalled() || Driver.isInstalled() || !key.equals(signature())) throw new IllegalStateException("Replay altered opening");
+        if(!verdict.startsWith("won,") && !"no-win".equals(verdict)) throw new IllegalStateException(verdict);
+        if(!"external".equals(path) && result.win && (!result.planVerified || result.predictedTurns!=
+                result.plan.get(result.plan.size()-1).turnAfter)) throw new IllegalStateException("Unverified prediction");
         if(!verdict.startsWith("won,")) verdict+=",,,,";
-        out.println(name+","+seed+","+key+","+budget+","+us+","+verdict);
+        out.println(name+","+seed+","+key+","+budget+","+us+","+verdict+","+path);
         out.flush();
         if(out.checkError()) throw new IOException("CSV write failed");
     }
@@ -231,7 +259,7 @@ public final class WorkshopBench extends ApplicationAdapter {
             Limits.setPotionsBanned(false);
             int budget=Integer.getInteger("budget"), block=Integer.getInteger("block");
             long base=202612290L+block*1009L;
-            out.println("scenario,seed,root,budgetMs,elapsedUs,status,hp,potions,turn,steps");
+            out.println("scenario,seed,root,budgetMs,elapsedUs,status,hp,potions,turn,steps,path");
             measure(out,"starter",17,500);
             measure(out,"silent",29,500);
             for(int i=0;i<CASES.length;i++) {

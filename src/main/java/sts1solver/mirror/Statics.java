@@ -461,11 +461,10 @@ public final class Statics {
             sts1solver.util.Log.info("mirror: mod combat container(s) mirrored by content: "
                     + mirroredContainers);
         }
-        // Mod-owned statics (m11229): every mod is accepted, so a mod's own globals have to be
-        // sandboxed as well. Scalars only -- see ModStatics for the stated boundary.
+        // Scalars swap by value. Inspected final arrays keep their identity.
         int modStatics = 0;
         for (Object[] row : ModStatics.rows()) {
-            if (add(out, seen, (Class<?>) row[0], (String) row[1], Kind.VALUE)) {
+            if (add(out, seen, (Class<?>) row[0], (String) row[1], row.length==3?(Kind)row[2]:Kind.VALUE)) {
                 modStatics++;
             }
         }
