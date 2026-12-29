@@ -141,6 +141,10 @@ class GuardTests(unittest.TestCase):
         (run / "solver.sha256").write_text(digest + "  solver.jar")
         for name in ("execution-check", "numeric-check"):
             (run / (name + ".json")).write_text(json.dumps(dict(passed=True, solverSha256=digest)))
+        guards.write_rows(run / "stability.csv", [
+            dict(case=name, rootKey=self.baselines["encounter-guards", name]["rootKey"], solverSha256=digest,
+                 status="verified", discovery="raw", repeats=2, limit=limit, workNodes=limit, done="false")
+            for name, limit in guards.stability_cases().items()])
         for group in guards.GROUPS:
             rows = [dict(old, potions=old["resources"], passive=0, verified="1", solverSha256=digest,
                          budgetMs=30000 if group in guards.BENEFIT_GROUPS else 20000, sliceMs=10,

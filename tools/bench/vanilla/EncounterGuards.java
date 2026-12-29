@@ -167,7 +167,7 @@ public final class EncounterGuards {
     // Compare the historical HP objective with all allowances set to zero.
     // Reward fixtures also get an independent solve, native replay and restoration
     // check under the player defaults, before the scored run on the same opening.
-    private static GrowthPolicy zeroBudget() {
+    static GrowthPolicy zeroBudget() {
         java.util.Properties prices=new java.util.Properties();
         GrowthPolicy.DEFAULT.save(prices);
         prices.replaceAll((key,value)->"0");
@@ -188,6 +188,7 @@ public final class EncounterGuards {
 
     public static void run() throws Exception {
         String only=System.getProperty("sts1bench.only","");
+        String queue=System.getProperty("sts1bench.queue");
         List<String> lines=Files.readAllLines(Paths.get("encounter-guards.tsv"));
         if(lines.isEmpty() || !HEADER.equals(lines.get(0))) throw new AssertionError("Invalid encounter header");
         // The first dungeon constructor applies new-run ascension HP penalties.
@@ -199,11 +200,21 @@ public final class EncounterGuards {
             GrowthPolicy zero=zeroBudget();
             int count=0;
             List<String> failures=new ArrayList<>();
-            for(String line:lines.subList(1,lines.size())) {
+            int assigned=0;
+            for(int index=1;index<lines.size();index++) {
+                String line=lines.get(index);
                 String[] row=line.split("\t",-1);
                 if(row.length!=15) throw new AssertionError("Invalid encounter row "+line);
                 String id=row[0];
                 if(!only.isEmpty() && !id.equals(only)) continue;
+                // An atomic claim is never reissued, even if its owner fails.
+                // Only the manifest and claim files are shared between JVMs.
+                if(queue!=null) {
+                    java.nio.file.Path claim=Paths.get(queue,Integer.toString(index));
+                    if(!claim.toFile().createNewFile()) continue;
+                    Files.write(claim,Arrays.asList(Paths.get("").toAbsolutePath().getFileName().toString()));
+                }
+                assigned++;
                 try {
                     open(row);
                     String deck=deckCounts(AbstractDungeon.player);
@@ -229,7 +240,7 @@ public final class EncounterGuards {
                     failures.add(id);
                 }
             }
-            if(!failures.isEmpty() || count!=(only.isEmpty()?lines.size()-1:1) || csv.checkError())
+            if(!failures.isEmpty() || count!=assigned || (!only.isEmpty() && count!=1) || csv.checkError())
                 throw new AssertionError("Encounter guards passed="+count+" failed="+failures);
         }
     }

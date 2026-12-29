@@ -31,6 +31,30 @@ def encounters():
     return fixtures
 
 
+def stability_cases():
+    with BASELINES.with_name("guard-stability.tsv").open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    limits = {r["case"]: int(r["candidates"]) for r in rows}
+    if (not limits or len(limits) != len(rows) or min(limits.values()) <= 0
+            or not limits.keys() <= encounters().keys()):
+        raise ValueError("Invalid stability fixtures")
+    return limits
+
+
+def check_stability(rows, baselines, digest):
+    limits = stability_cases()
+    if [row["case"] for row in rows] != list(limits):
+        raise ValueError("Incomplete or duplicate stability results")
+    for row in rows:
+        name = row["case"]
+        work = int(row["workNodes"])
+        if (row["solverSha256"].upper() != digest or row["rootKey"] != baselines["encounter-guards", name]["rootKey"]
+                or row["discovery"] != "raw" or row["status"] != "verified" or int(row["repeats"]) < 2
+                or int(row["limit"]) != limits[name] or not 0 < work <= limits[name]
+                or work < limits[name] and row["done"] != "true"):
+            raise ValueError(f"Invalid fixed-work result for {name}")
+
+
 def write_rows(path, rows):
     with path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, list(rows[0]), lineterminator="\n")
@@ -111,7 +135,8 @@ def compare(baselines, group, rows, only=None, digest=None):
             row["hpLoss"] = start - new_score[0]
             row["highLoss"] = int(row["hpLoss"] >= 10 and 2 * row["hpLoss"] >= start)
         if new_score < old_score:
-            raise ValueError(f"Guard regression {name}: {new_score} below {old_score}")
+            work = f" after {row['workNodes']} candidates in {row['measuredMs']} ms" if "measuredMs" in row else ""
+            raise ValueError(f"Guard regression {name}: {new_score} below {old_score}{work}")
         if new_score > old_score:
             better[group, name] = {key: row[key] for key in FIELDS}
         row["victoryHp"] = new_score[0]
@@ -122,25 +147,32 @@ def compare(baselines, group, rows, only=None, digest=None):
     return better
 
 
-def promote(run, path=BASELINES):
+def audit(run, baselines):
+    """Validate the assembled batch, including grants and binary identity, without writing."""
     jar = run / "solver.jar"
     digest = hashlib.sha256(jar.read_bytes()).hexdigest().upper()
     if (run / "solver.sha256").read_text(encoding="ascii").split()[0].upper() != digest:
         raise ValueError("Frozen solver changed")
-    with ZipFile(jar) as binary:
-        metadata = json.loads(binary.read("ModTheSpire.json"))
-    if metadata["modid"] != "sts1-battle-solver" or not metadata["version"]:
-        raise ValueError("Expected a versioned solver JAR")
     for stage in ("execution-check", "numeric-check"):
         report = json.loads((run / (stage + ".json")).read_text(encoding="utf-8-sig"))
         if report["passed"] is not True or report["solverSha256"].upper() != digest:
             raise ValueError(f"Failed or unrelated {stage}")
-    original = path.read_bytes()
-    baselines = load(path)
     changes = {}
     for group in GROUPS:
         rows = read_rows(run / (group + ".csv"))
         changes.update(compare(baselines, group, rows, digest=digest))
+    check_stability(read_rows(run / "stability.csv"), baselines, digest)
+    return digest, changes
+
+
+def promote(run, path=BASELINES):
+    with ZipFile(run / "solver.jar") as binary:
+        metadata = json.loads(binary.read("ModTheSpire.json"))
+    if metadata["modid"] != "sts1-battle-solver" or not metadata["version"]:
+        raise ValueError("Expected a versioned solver JAR")
+    original = path.read_bytes()
+    baselines = load(path)
+    digest, changes = audit(run, baselines)
     if changes:
         for key, fields in changes.items():
             baselines[key].update(fields, version=metadata["version"], solverSha256=digest)
@@ -164,9 +196,15 @@ def main():
     check.add_argument("group", choices=GROUPS)
     check.add_argument("report", type=Path)
     check.add_argument("--only")
+    commands.add_parser("audit").add_argument("run", type=Path)
     commands.add_parser("promote").add_argument("run", type=Path)
     args = parser.parse_args()
-    if args.command == "promote":
+    if args.command == "audit":
+        baselines = load(BASELINES)
+        _, changes = audit(args.run, baselines)
+        total = sum(GROUPS.values())
+        print(f"Fixed wins={total} tied={total-len(changes)} improved={len(changes)} unsupported=1")
+    elif args.command == "promote":
         changed = promote(args.run)
         print(f"Updated {len(changed)} fixed victories", *changed)
     else:

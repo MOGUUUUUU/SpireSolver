@@ -8,7 +8,7 @@ param(
     [ValidateSet('unit','stress','quick','numeric-release','legacy','belt','complex','coverage','extended','challenge','holdout','validation','crosscheck','shuffle','varied','catalog','defaults','full','release')][string]$Suite='quick',
     [string]$SolverJar,
     [string]$BaselineJar,
-    [ValidateRange(1,8)][int]$Workers=4,
+    [ValidateRange(1,8)][int]$Workers=([Math]::Min(7,[Math]::Max(1,[int][Math]::Floor([Environment]::ProcessorCount/2.0)))),
     [ValidateRange(1,900000000)][int]$ChallengeSeed=34385807,
     [switch]$SeparateProcesses,
     [string]$ReferenceDir,
@@ -52,83 +52,112 @@ function Invoke-CombatVerification {
     Set-Content -LiteralPath "$run\solver.sha256" -Encoding ASCII -Value "$sha256  solver.jar"
     if ($Suite -eq 'quick') {
         Write-Host "Numeric verification: $run | $sha256"
-        # execution-check includes the full kernel, split and recapture comparisons.
-        foreach ($mode in 'execution-check','numeric-check') {
-            & "$PSScriptRoot\bench.ps1" @locationArgs -Mode $mode -TimeoutSeconds 180 -SolverJar "$run\solver.jar" -Report "$run\$mode.json" |
-                Tee-Object -FilePath "$run\$mode.txt" | Write-Output
-            if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
+        $elapsed=[Diagnostics.Stopwatch]::StartNew()
+        Write-Host "Quick verification uses up to $Workers concurrent processes"
+        # One isolated PowerShell process runs the checks and fixed-work studies
+        # while the other slots are shared by the two timed battle groups.
+        $checks = {
+            param($root,$run,$sha256,$game,$workshop)
+            $ErrorActionPreference='Stop'
+            Set-Location -LiteralPath $root
+            $locationArgs=@{GameDir=$game; WorkshopDir=$workshop}
+            # execution-check includes the full kernel, split and recapture comparisons.
+            foreach ($mode in 'execution-check','numeric-check') {
+                & "$root\bench.ps1" @locationArgs -Mode $mode -TimeoutSeconds 180 -SolverJar "$run\solver.jar" -Report "$run\$mode.json" |
+                    Tee-Object -FilePath "$run\$mode.txt" | Write-Output
+                if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
+            }
+            # New content must use the same frozen binary as the numeric guards.
+            & python -B "$root\tools\bench\hybrid\run.py" "$run\hybrid" --jar "$run\solver.jar" --game $game --workshop $workshop |
+                Tee-Object -FilePath "$run\hybrid.txt" | Write-Output
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
+                throw 'Dual-engine isolation or replay check failed.'
+            }
+            # A winning route can legitimately save its bottles. Exercise each
+            # actual potion effect independently with and without Sacred Bark.
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Potion.' -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\potions.txt" | Write-Output
+            if (!(Select-String -LiteralPath "$run\potions.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete potion checks or changed solver.' }
+            # Timed fights use unpatched DiscoveryAction. Verify its discarded
+            # draws separately as well as the installed mod's single-offer path.
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Potion.' -RawDiscovery -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\potions-raw.txt" | Write-Output
+            if (!(Select-String -LiteralPath "$run\potions-raw.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete raw potion checks or changed solver.' }
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases 'master-offers,generate-hand' -RawDiscovery -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\discovery-raw.txt" | Write-Output
+            if (!(Select-String -LiteralPath "$run\discovery-raw.txt" -Pattern 'CARD INTERACTIONS roots=2 .* errors=0$' -Quiet) -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete raw Discovery checks or changed solver.' }
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Enemy.parasite.' -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\growth-relics.txt" | Write-Output
+            if (!(Select-String -LiteralPath "$run\growth-relics.txt" -Pattern 'ITEM GROUP relic passed=2 failed=0 steps=4' -Quiet) -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete growth relic checks or changed solver.' }
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Victory.' -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\victory-relics.txt" | Write-Output
+            if (!(Select-String -LiteralPath "$run\victory-relics.txt" -Pattern 'ITEM GROUP victory passed=16 failed=0 steps=16' -Quiet) -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete victory checks or changed solver.' }
+            # Compare both continuous and freshly imported decisions. The
+            # existing card harness uses the installed Discovery hook. The
+            # queue checks and the timed victory suites use the raw engine.
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases all -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\card-interactions.txt" | Write-Output
+            $cards=Select-String -LiteralPath "$run\card-interactions.txt" -Pattern 'CARD INTERACTIONS roots=(\d+) .* errors=0$'
+            if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 231 -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete card interactions or changed solver.' }
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases Queue -RawDiscovery -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\end-turn-queue.txt" | Write-Output
+            $queue=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS cases=(\d+) .* failed=0$'
+            if (!$queue -or [int]$queue.Matches[0].Groups[1].Value -lt 21 -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete end-turn queue checks or changed solver.' }
+            & "$root\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
+                Tee-Object -FilePath "$run\guards.txt" | Write-Output
+            if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during guards" }
+            # This development corpus is separate from the timed release scores.
+            # A second, observed solve must reproduce each independent solve exactly.
+            & "$root\bench.ps1" @locationArgs -Mode loss-study -Candidates 6500000 -Repeats 1 -Trace -SolverJar "$run\solver.jar" -Report "$run\loss-study.csv" |
+                Tee-Object -FilePath "$run\loss-study.txt" | Write-Output
+            $study = @(Import-Csv -LiteralPath "$run\loss-study.csv")
+            if ($study.Count -ne 30 -or @($study | Where-Object {
+                $_.status -ne 'verified' -or $_.discovery -ne 'raw' -or $_.solverSha256 -ne $sha256 -or !$_.reason -or $_.reason -eq 'NO_BEAM'
+            }).Count -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
+                throw 'Incomplete loss study or changed solver'
+            }
+            # Reproduce known replay failures from their unopened encounter,
+            # including the original deck, random streams and candidate cap.
+            & "$root\bench.ps1" @locationArgs -Mode loss-study -ReplayChecks -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\loss-replays.csv" |
+                Tee-Object -FilePath "$run\loss-replays.txt" | Write-Output
+            $replays = @(Import-Csv -LiteralPath "$run\loss-replays.csv")
+            if ($replays.Count -ne 30 -or @($replays | Where-Object {
+                $_.status -ne 'verified' -or $_.discovery -ne 'raw' -or $_.solverSha256 -ne $sha256
+            }).Count -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
+                throw 'Incomplete replay checks or changed solver'
+            }
+            # Diagnostic only. Both DFS runs start from scratch. Their scores
+            # never substitute for the timed guard or enter a release baseline.
+            & "$root\bench.ps1" @locationArgs -Mode loss-study -StabilityChecks -Repeats 2 -SolverJar "$run\solver.jar" -Report "$run\stability.csv" |
+                Tee-Object -FilePath "$run\stability.txt" | Write-Output
         }
-        # New content must use the same frozen binary as the numeric guards.
-        & python -B "$PSScriptRoot\tools\bench\hybrid\run.py" "$run\hybrid" --jar "$run\solver.jar" --game $GameDir --workshop $WorkshopDir |
-            Tee-Object -FilePath "$run\hybrid.txt" | Write-Output
-        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
-            throw 'Dual-engine isolation or replay check failed.'
+        $params=@($PSScriptRoot,$run,$sha256,$GameDir,$WorkshopDir)
+        $job=$null
+        try {
+            if ($Workers -eq 1) { & $checks @params }
+            else { $job=Start-Job -ScriptBlock $checks -ArgumentList $params }
+            $slots=[Math]::Max(1,$Workers-1)
+            & "$PSScriptRoot\bench.ps1" @locationArgs -Mode encounter-guards -Workers $slots `
+                -SolverJar "$run\solver.jar" -LocalReport "$run\local-guards.csv" -Report "$run\encounter-guards.csv" |
+                Tee-Object -FilePath "$run\encounter-guards.txt" | Write-Output
+            if ($job) {
+                Receive-Job -Job $job -Wait -ErrorAction Stop
+                if ($job.State -ne 'Completed') { throw "Quick checks failed: $($job.State)" }
+            }
+        } finally {
+            if ($job) { Remove-Job -Job $job -Force }
         }
-        # A winning route can legitimately save its bottles. Exercise each
-        # actual potion effect independently with and without Sacred Bark.
-        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Potion.' -Compiled -Jar "$run\solver.jar" |
-            Tee-Object -FilePath "$run\potions.txt" | Write-Output
-        if (!(Select-String -LiteralPath "$run\potions.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
-            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete potion checks or changed solver.' }
-        # Timed fights use unpatched DiscoveryAction. Verify its discarded
-        # draws separately as well as the installed mod's single-offer path.
-        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Potion.' -RawDiscovery -Compiled -Jar "$run\solver.jar" |
-            Tee-Object -FilePath "$run\potions-raw.txt" | Write-Output
-        if (!(Select-String -LiteralPath "$run\potions-raw.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
-            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete raw potion checks or changed solver.' }
-        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases 'master-offers,generate-hand' -RawDiscovery -Compiled -Jar "$run\solver.jar" |
-            Tee-Object -FilePath "$run\discovery-raw.txt" | Write-Output
-        if (!(Select-String -LiteralPath "$run\discovery-raw.txt" -Pattern 'CARD INTERACTIONS roots=2 .* errors=0$' -Quiet) -or
-            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete raw Discovery checks or changed solver.' }
-        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Enemy.parasite.' -Compiled -Jar "$run\solver.jar" |
-            Tee-Object -FilePath "$run\growth-relics.txt" | Write-Output
-        if (!(Select-String -LiteralPath "$run\growth-relics.txt" -Pattern 'ITEM GROUP relic passed=2 failed=0 steps=4' -Quiet) -or
-            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete growth relic checks or changed solver.' }
-        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Victory.' -Compiled -Jar "$run\solver.jar" |
-            Tee-Object -FilePath "$run\victory-relics.txt" | Write-Output
-        if (!(Select-String -LiteralPath "$run\victory-relics.txt" -Pattern 'ITEM GROUP victory passed=16 failed=0 steps=16' -Quiet) -or
-            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete victory checks or changed solver.' }
-        # Compare both continuous and freshly imported decisions. The
-        # existing card harness uses the installed Discovery hook. The
-        # queue checks and the timed victory suites use the raw engine.
-        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases all -Compiled -Jar "$run\solver.jar" |
-            Tee-Object -FilePath "$run\card-interactions.txt" | Write-Output
-        $cards=Select-String -LiteralPath "$run\card-interactions.txt" -Pattern 'CARD INTERACTIONS roots=(\d+) .* errors=0$'
-        if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 231 -or
-            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete card interactions or changed solver.' }
-        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases Queue -RawDiscovery -Compiled -Jar "$run\solver.jar" |
-            Tee-Object -FilePath "$run\end-turn-queue.txt" | Write-Output
-        $queue=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS cases=(\d+) .* failed=0$'
-        if (!$queue -or [int]$queue.Matches[0].Groups[1].Value -lt 21 -or
-            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete end-turn queue checks or changed solver.' }
-        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
-            Tee-Object -FilePath "$run\guards.txt" | Write-Output
-        if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during guards" }
-        foreach ($mode in 'local-guards','encounter-guards') {
-            & "$PSScriptRoot\bench.ps1" @locationArgs -Mode $mode -Workers $Workers -SolverJar "$run\solver.jar" -Report "$run\$mode.csv" |
-                Tee-Object -FilePath "$run\$mode.txt" | Write-Output
-            if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
-        }
-        # This development corpus is separate from the timed release scores.
-        # A second, observed solve must reproduce each independent solve exactly.
-        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode loss-study -Candidates 6500000 -Repeats 1 -Trace -SolverJar "$run\solver.jar" -Report "$run\loss-study.csv" |
-            Tee-Object -FilePath "$run\loss-study.txt" | Write-Output
-        $study = @(Import-Csv -LiteralPath "$run\loss-study.csv")
-        if ($study.Count -ne 30 -or @($study | Where-Object {
-            $_.status -ne 'verified' -or $_.discovery -ne 'raw' -or $_.solverSha256 -ne $sha256 -or !$_.reason -or $_.reason -eq 'NO_BEAM'
-        }).Count -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
-            throw 'Incomplete loss study or changed solver'
-        }
-        # Reproduce known replay failures from their unopened encounter,
-        # including the original deck, random streams and candidate cap.
-        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode loss-study -ReplayChecks -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\loss-replays.csv" |
-            Tee-Object -FilePath "$run\loss-replays.txt" | Write-Output
-        $replays = @(Import-Csv -LiteralPath "$run\loss-replays.csv")
-        if ($replays.Count -ne 30 -or @($replays | Where-Object {
-            $_.status -ne 'verified' -or $_.discovery -ne 'raw' -or $_.solverSha256 -ne $sha256
-        }).Count -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
-            throw 'Incomplete replay checks or changed solver'
-        }
+        if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Solver binary changed during quick' }
+        & python -B "$PSScriptRoot\tools\guard_baselines.py" audit $run
+        if ($LASTEXITCODE -ne 0) { throw 'Invalid fixed battle batch' }
+        Write-Host "Quick combat checks completed in $($elapsed.Elapsed)"
         if ($BaselineJar) {
             & "$PSScriptRoot\tools\deep_bench.ps1" @locationArgs -Numeric -Set smoke -Rounds 1 -Baseline $BaselineJar -Jar "$run\solver.jar" -Output "$run\paired"
         } else {

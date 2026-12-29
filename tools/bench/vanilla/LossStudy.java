@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import sts1solver.drive.Driver;
 import sts1solver.fast.vanilla.BattlePlanner;
+import sts1solver.fast.vanilla.GrowthPolicy;
 import sts1solver.fast.vanilla.Move;
 import sts1solver.fast.vanilla.PrefixTrace;
 import sts1solver.fast.vanilla.State;
@@ -24,6 +25,7 @@ public final class LossStudy {
     private static final int REPEATS=Integer.getInteger("sts1bench.repeats",1);
     private static final int OFFSET=Integer.getInteger("sts1bench.seedOffset",0);
     private static final boolean REPLAYS=Boolean.getBoolean("sts1bench.replayChecks");
+    private static final boolean STABILITY=Boolean.getBoolean("sts1bench.stability");
     private static final String DISCOVERY=Boolean.getBoolean("sts1bench.discovery")?"installed":"raw";
 
     private static List<Move> reference(String[] row) {
@@ -75,12 +77,15 @@ public final class LossStudy {
         String name=row[0],before=LocalGuards.signature();
         State opening=VanillaSnapshot.forSearch();
         String key=LocalGuards.fingerprint(before,opening);
-        if(OFFSET==0 && !key.equals(row[3]))
+        if(!STABILITY && OFFSET==0 && !key.equals(row[3]))
             throw new AssertionError("Different opening "+name);
         String expected=null;
         long start=System.nanoTime();
         for(int i=0;i<REPEATS;i++) {
-            String result=solve(new BattlePlanner(opening),opening,before,limit);
+            BattlePlanner planner=STABILITY
+                    ?new BattlePlanner(opening).searchToLimit()
+                    :new BattlePlanner(opening);
+            String result=solve(planner,opening,before,limit);
             if(expected!=null && !result.equals(expected)) throw new AssertionError("Unstable search "+name);
             expected=result;
         }
@@ -141,6 +146,24 @@ public final class LossStudy {
             PrintWriter phases=detail!=null?new PrintWriter("phases.csv","UTF-8"):null) {
             results.println("case,rootKey,limit,repeats,referenceHp,prefix,reason,workNodes,expanded,kernelSteps,done,"+
                     "status,victoryHp,hpLoss,resources,price,cost,gold,turn,moves,discrepancy,measuredMs,seed,deckSource,discovery");
+            if(STABILITY) {
+                // Exercise the same full DFS as timed sessions, without using
+                // the timed winner or its score. The batch audit checks roots.
+                GrowthPolicy saved=CombatObjective.growth();
+                try {
+                    CombatObjective.setGrowth(EncounterGuards.zeroBudget());
+                    List<String> cases=Files.readAllLines(Paths.get("guard-stability.tsv"));
+                    for(String line:cases.subList(1,cases.size())) {
+                        String[] spec=line.split("\t",-1);
+                        if(spec.length!=2 || !names.add(spec[0])) throw new AssertionError(line);
+                        String[] fixture=fixtures.get(spec[0]);
+                        EncounterGuards.open(fixture);
+                        study(new String[]{spec[0],spec[0],fixture[4],"","",""},results,null,null,
+                                spec[0],Integer.parseInt(spec[1]));
+                    }
+                } finally { CombatObjective.setGrowth(saved); }
+                return;
+            }
             if(OFFSET!=0) {
                 if(detail!=null) throw new IllegalArgumentException("Fresh seeds have no reference");
                 seeded(fixtures,only,results);

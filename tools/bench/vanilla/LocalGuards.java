@@ -454,7 +454,7 @@ public final class LocalGuards {
         this.csv=csv;
         csv.println("case,startHp,hp,potions,passive,turn,gold,price,witnessHp,witnessTurn,startTurn,budgetMs,"+
                 "sliceMs,rootKey,verified,postHeal,maxHpGain,upgrades,dagger,genetic,bottleDelta,"+
-                "workNodes,measuredMs"+extraColumns);
+                "workNodes,measuredMs,winningWork,winningMs"+extraColumns);
         Class<?> bench=Class.forName("sts1solver.probe.BattleBench");
         replay=bench.getDeclaredMethod("check",World.class,Solver.Result.class,java.util.function.BiFunction.class);
         replay.setAccessible(true);
@@ -488,7 +488,14 @@ public final class LocalGuards {
         int budget=Integer.getInteger("sts1bench.budgetMs",id.equals("slavers-regen")?600000:30000);
         QuickSession q=new QuickSession(root,budget,false);
         int slice=Integer.getInteger("sts1bench.sliceMs",10);
-        while(!q.finished() && !q.paused()) q.advance(slice);
+        // Check the scheduler only between complete grants. QuickSession
+        // charges all time inside advance(), including GC and native replay.
+        java.io.File pause=new java.io.File("pause");
+        int frames=0;
+        while(!q.finished() && !q.paused()) {
+            if(frames++%20==0) while(pause.isFile()) Thread.sleep(100);
+            q.advance(slice);
+        }
         Solver.Result r=q.result();
         if(!"verified".equals(q.numericStatus()) || q.nodes()!=0 || r==null || !r.win || !r.planVerified ||
                 !r.completeVictory || r.escaped || r.forcedUnsatisfied || !r.lineFinished || !Solver.expandFailures().isEmpty())
@@ -545,7 +552,8 @@ public final class LocalGuards {
                 passive+","+r.predictedTurns+","+gold+","+r.potionHpSpent+","+witness+","+
                 opening.turn+","+budget+","+slice+","+fingerprint+",1,"+r.postHeal+","+(last.maxHp-initial.maxHp)+","+
                 (last.upgrades-initial.upgrades)+","+(last.dagger-initial.dagger)+","+(last.genetic-initial.genetic)+","+
-                (last.bottles-initial.bottles)+","+q.workNodes()+","+q.measuredMs()+extra);
+                (last.bottles-initial.bottles)+","+q.workNodes()+","+q.measuredMs()+","+
+                r.searchWork+","+r.searchMillis+extra);
         csv.flush();
         count++;
         return r;
@@ -615,7 +623,10 @@ public final class LocalGuards {
             suite.check("guardian");
             suite.check("parasite");
             suite.check("slavers");
-            suite.check("slavers-regen");
+            // In a split run a separate JVM owns the full ten-minute grant
+            // and the independent witness. Keep all other checks here.
+            boolean split=Boolean.getBoolean("sts1bench.separateLong");
+            if(!split) suite.check("slavers-regen");
             suite.check("sphere");
             suite.check("sphere-turn2");
             suite.check("lagavulin");
@@ -628,7 +639,7 @@ public final class LocalGuards {
             suite.check("heart");
             suite.check("heart-turn3");
             suite.check("collector-branch");
-            if(suite.count!=(suite.only.isEmpty()?26:1) || out.checkError())
+            if(suite.count!=(suite.only.isEmpty()?(split?25:26):1) || out.checkError())
                 throw new AssertionError("Incomplete local results for "+suite.only);
             if(suite.only.isEmpty() || suite.only.startsWith("heart")) witnesses();
             if(suite.only.isEmpty() || suite.only.equals("parasite")) checkPublication();

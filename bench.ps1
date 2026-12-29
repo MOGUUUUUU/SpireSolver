@@ -56,8 +56,10 @@ param(
     [ValidateRange(1,60000)][int]$PhaseMs,
     [string]$SolverJar,
     [string]$Report,
+    [string]$LocalReport,
     [ValidateRange(1,1000000000)][int]$Candidates,
     [switch]$ReplayChecks,
+    [switch]$StabilityChecks,
     [switch]$InstalledDiscovery
 )
 $ErrorActionPreference='Stop'
@@ -82,6 +84,10 @@ function Test-FixedVictories([string]$Group, [string]$File) {
 }
 $fixedBattles = $Mode -in @('local-guards','encounter-guards')
 $study = $Mode -eq 'loss-study'
+if ($StabilityChecks -and (!$study -or $Only -or $Repeats -lt 2 -or $ReplayChecks -or $Candidates -or
+        $SeedOffset -or $VaryDecks -or $Trace -or $InstalledDiscovery)) {
+    throw 'Use -Mode loss-study -StabilityChecks -Repeats 2 with the fixed openings and budgets.'
+}
 if ($ReplayChecks -and (!$study -or $Candidates -or $SeedOffset -or $VaryDecks -or $Trace -or $InstalledDiscovery)) {
     throw 'Use -Mode loss-study -ReplayChecks with the fixed seeds, decks and budgets.'
 }
@@ -89,7 +95,7 @@ if ($InstalledDiscovery -and (!$study -or !$SeedOffset)) {
     throw '-InstalledDiscovery is only for a separate seeded loss study.'
 }
 if ($study) {
-    if ((!$Candidates -and !$ReplayChecks) -or $Nodes -or $Legacy -or $Audit -or $SeedStep -or
+    if ((!$Candidates -and !$ReplayChecks -and !$StabilityChecks) -or $Nodes -or $Legacy -or $Audit -or $SeedStep -or
             $PSBoundParameters.ContainsKey('BudgetMs') -or $PSBoundParameters.ContainsKey('SliceMs')) {
         throw 'Use -Mode loss-study -Candidates N with no time or native node budget.'
     }
@@ -99,6 +105,10 @@ if ($study) {
         $TimeoutSeconds=if ($SeedOffset) { 7200 } else { 1200 }
     }
 } elseif ($Candidates) { throw '-Candidates is for loss-study only' }
+if ($LocalReport -and ($Mode -ne 'encounter-guards' -or $Only -or !$Report -or
+        $PSBoundParameters.ContainsKey('BudgetMs') -or $PSBoundParameters.ContainsKey('SliceMs'))) {
+    throw 'LocalReport requires both complete fixed groups with their own default budgets.'
+}
 if ($fixedBattles) {
     if ($Legacy -or $Audit -or $Nodes -or $SeedOffset -or $SeedStep -or
         ($Repeats -ne 1 -and $PSBoundParameters.ContainsKey('Repeats'))) {
@@ -107,7 +117,12 @@ if ($fixedBattles) {
     $Repeats=1
     if (!$PSBoundParameters.ContainsKey('BudgetMs')) { $BudgetMs=30000 }
     if (!$PSBoundParameters.ContainsKey('SliceMs')) { $SliceMs=10 }
-    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds=1200 }
+    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
+        $TimeoutSeconds=if ($Mode -eq 'encounter-guards' -and !$Only) {
+            $extra=if ($LocalReport) { 1000 } else { 0 }
+            [Math]::Max(1200,[int][Math]::Ceiling(5400.0/$Workers)+$extra)
+        } else { 1200 }
+    }
 }
 $numericGuards=$Mode -eq 'guards' -and !$Legacy
 if ($numericGuards) {
@@ -186,6 +201,7 @@ Write-Host "Harness directory $work"
     continueNoWin = $ContinueNoWin.IsPresent
     varyDecks = $VaryDecks.IsPresent
     replayChecks = $ReplayChecks.IsPresent
+    stabilityChecks = $StabilityChecks.IsPresent
     installedDiscovery = $InstalledDiscovery.IsPresent
     sliceMs = if (!$study) { $SliceMs }
     phaseMs = $PhaseMs
@@ -238,7 +254,7 @@ if ($Mode -eq 'belt' -or $referenceFire) {
     $entry += Join-Path $PSScriptRoot 'tools\bench\BeltBenchmark.java'
 }
 if ($study) {
-    $studyFile=if ($ReplayChecks) { 'loss-replays.tsv' } else { 'loss-study.tsv' }
+    $studyFile=if ($StabilityChecks) { 'guard-stability.tsv' } elseif ($ReplayChecks) { 'loss-replays.tsv' } else { 'loss-study.tsv' }
     Copy-Item -LiteralPath "$PSScriptRoot\tests\$studyFile" -Destination $work
     $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\LossStudy.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\PrefixTrace.java'
@@ -279,11 +295,12 @@ $argv = @('-Xms384m','-Xmx2048m','-Djava.awt.headless=true','-Dfile.encoding=UTF
     "-Dsts1bench.rawSpine=$($RawSpine.IsPresent)","-Dsts1bench.audit=$($Audit.IsPresent)","-Dsts1bench.baseline=$Baseline","-Dsts1bench.only=$Only","-Dsts1bench.trace=$($Trace.IsPresent)",
     "-Dsts1bench.repeats=$Repeats","-Dsts1bench.nodes=$Nodes","-Dsts1bench.seedOffset=$SeedOffset","-Dsts1bench.seedStep=$SeedStep",'-cp',$classpath,'BenchBoot',$Mode)
 # Local reconstructions use their own fixed budgets unless explicitly overridden.
-if ($Mode -ne 'local-guards' -or $PSBoundParameters.ContainsKey('BudgetMs')) {
+if (!$LocalReport -and ($Mode -ne 'local-guards' -or $PSBoundParameters.ContainsKey('BudgetMs'))) {
     $argv = @("-Dsts1bench.budgetMs=$BudgetMs") + $argv
 }
 if ($study) { $argv = @("-Dsts1bench.candidates=$Candidates") + $argv }
 if ($ReplayChecks) { $argv = @('-Dsts1bench.replayChecks=true') + $argv }
+if ($StabilityChecks) { $argv = @('-Dsts1bench.stability=true') + $argv }
 if ($InstalledDiscovery) { $argv = @('-Dsts1bench.discovery=true') + $argv }
 if ($PauseCandidate) {
     if (!$Audit -or !$TimedResume) { throw 'Scheduling fault test requires a timed audit' }
@@ -304,7 +321,7 @@ if ($AuditGroups) { $argv = @("-Dsts1bench.groups=$AuditGroups") + $argv }
 if ($PhaseSafety) { $argv = @("-Dsts1bench.phaseSafety=$PhaseSafety") + $argv }
 if ($PhaseWidth) { $argv = @("-Dsts1bench.phaseWidth=$PhaseWidth") + $argv }
 if ($PhaseMs) { $argv = @("-Dsts1bench.phaseMs=$PhaseMs", "-Dsts1bench.phaseLimit=50000000") + $argv }
-function Write-FixedResults {
+function Write-FixedResults([string]$Mode, [string]$Report) {
     $rows = @(Import-Csv -LiteralPath "$work\$Mode.csv")
     if (!$Report) { $Report = Join-Path $work ($Mode.Replace('-guards','-results.csv')) }
     $rows | Select-Object *,@{Name='solverSha256';Expression={$solverHash}} |
@@ -317,12 +334,21 @@ function Write-FixedResults {
     if (!$rows.Count -or ($improved + $tied) -ne $rows.Count) { throw "Invalid $Mode results. See $Report" }
     Write-Host "$Mode victories verified=$($rows.Count) improved=$improved tied=$tied, $Report"
 }
-if ($Mode -eq 'encounter-guards') {
-    @{java=$java; args=$argv; workers=$Workers; timeout=$TimeoutSeconds; only=$Only} |
+$splitLocal = $LocalReport -or ($Mode -eq 'local-guards' -and !$Only -and $Workers -gt 1)
+if ($Mode -eq 'encounter-guards' -or $splitLocal) {
+    @{java=$java; args=$argv; workers=$Workers; timeout=$TimeoutSeconds; only=$Only; local=$splitLocal} |
         ConvertTo-Json -Depth 3 | Set-Content -Encoding UTF8 -LiteralPath "$work\workers.json"
     & python -B "$PSScriptRoot\tools\encounter_workers.py" $work
-    if ($LASTEXITCODE -ne 0) { throw "Encounter regression failed, see $work" }
-    Write-FixedResults
+    if ($LASTEXITCODE -ne 0) { throw "Fixed regression failed, see $work" }
+    if ((Get-FileHash -LiteralPath "$work\solver.jar").Hash -ne $solverHash) { throw 'Fixed solver changed' }
+    if ($splitLocal) {
+        Select-String -LiteralPath "$work\local-rest\home\sts1-battle-solver\solver.log" -Pattern 'LOCAL witness' |
+            ForEach-Object { Write-Output $_.Line }
+    }
+    if ($LocalReport) {
+        Write-FixedResults 'local-guards' $LocalReport | Tee-Object -FilePath ([IO.Path]::ChangeExtension($LocalReport,'txt'))
+    }
+    Write-FixedResults $Mode $Report
     return
 }
 $argv = $argv | ForEach-Object { '"' + $_ + '"' }
@@ -353,12 +379,13 @@ try {
     }
     if ($study) {
         $rows = @(Import-Csv -LiteralPath "$work\loss-study.csv" -Encoding UTF8)
-        $expected = if ($Only) { 1 } elseif ($ReplayChecks) {
-            @(Import-Csv -LiteralPath "$work\loss-replays.tsv" -Delimiter "`t").Count
+        $expected = if ($Only) { 1 } elseif ($ReplayChecks -or $StabilityChecks) {
+            @(Import-Csv -LiteralPath "$work\$studyFile" -Delimiter "`t").Count
         } elseif ($SeedOffset) { 140 } else { 30 }
         $discovery = if ($InstalledDiscovery) { 'installed' } else { 'raw' }
         if ($rows.Count -ne $expected -or @($rows | Where-Object {
-                $_.discovery -ne $discovery -or (!$ReplayChecks -and [int]$_.limit -ne $Candidates) -or
+                $_.discovery -ne $discovery -or (!$ReplayChecks -and !$StabilityChecks -and [int]$_.limit -ne $Candidates) -or
+                    ($StabilityChecks -and $_.status -ne 'verified') -or
                     [int]$_.repeats -ne $Repeats
             }).Count -or (Get-FileHash -LiteralPath "$work\solver.jar").Hash -ne $solverHash) {
             throw "Incomplete loss study or changed solver. See $work"
@@ -371,13 +398,13 @@ try {
         $rows | Select-Object *,@{Name='solverSha256';Expression={$solverHash}} |
             Export-Csv -LiteralPath $Report -NoTypeInformation -Encoding UTF8
         $rows | Format-Table case,workNodes,status,victoryHp,price,cost,referenceHp,prefix,reason | Out-String | Write-Output
-        $limits=if ($ReplayChecks) { 'per fixture' } else { $Candidates }
+        $limits=if ($ReplayChecks -or $StabilityChecks) { 'per fixture' } else { $Candidates }
         Write-Host "Loss study cases=$expected repetitions=$Repeats candidates=$limits, $Report"
         return
     }
     if ($fixedBattles) {
         Select-String -LiteralPath $log -Pattern 'LOCAL witness' | ForEach-Object { Write-Output $_.Line }
-        Write-FixedResults
+        Write-FixedResults $Mode $Report
         return
     }
     # The upstream CostProbe always prints "passed=1", even when FTUE, a
