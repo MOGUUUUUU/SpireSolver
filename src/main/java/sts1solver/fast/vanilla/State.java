@@ -1,6 +1,7 @@
 package sts1solver.fast.vanilla;
 
 import java.util.Arrays;
+import java.util.Objects;
 import sts1solver.fast.CombatRng;
 
 /**
@@ -189,11 +190,17 @@ public final class State {
         shareCards();
     }
     /** Fast bucket lookup only. No merging of colliding states without same(). */
-    public int hash() { return hash(false); }
+    public int hash() { return hash(false,player.hp); }
     // Keep exploration hints out of the physical opening fingerprint.
-    int tacticalHash() { return hash(true); }
-    private int hash(boolean tactical) {
-        int h=player.hash(turn*1009+energy+played*97+used*31+stance.hashCode());
+    int tacticalHash() { return hash(true,player.hp); }
+    // The histories already participate in equality. Index them too so
+    // different play orders do not keep evicting each other in DFS.
+    int searchHash(boolean monotone) {
+        int h=playedCards.hash(drawn.hash(hash(false,monotone?0:player.hp)));
+        return h^(h>>>16);
+    }
+    private int hash(boolean tactical,int hp) {
+        int h=player.hash(turn*1009+energy+played*97+used*31+stance.hashCode(),hp);
         for(Unit enemy:enemies) h=enemy.hash(h);
         h=limbo.hash(exhaust.hash(discard.hash(draw.hash(hand.hash(h)))));
         h=vars.hash(relics.hash(h));
@@ -212,8 +219,19 @@ public final class State {
         return h^(h>>>16);
     }
     public boolean same(State o) {
+        return o!=null && player.hp==o.player.hp && sameExceptHp(o);
+    }
+    // Only DFS may reuse a higher-HP state. Native comparisons stay exact.
+    boolean covers(State o,boolean monotone) {
+        if(growth!=o.growth || (monotone?player.hp<o.player.hp:player.hp!=o.player.hp)
+                || !sameExceptHp(o)) return false;
+        // Picker ordering can use the display name of an individual copy.
+        for(int i=1;i<=count;i++) if(cards[i]!=o.cards[i] && !Objects.equals(cards[i].name,o.cards[i].name)) return false;
+        return true;
+    }
+    private boolean sameExceptHp(State o) {
         if(this==o) return true;
-        if(o==null || turn!=o.turn || energy!=o.energy || played!=o.played || count!=o.count ||
+        if(turn!=o.turn || energy!=o.energy || played!=o.played || count!=o.count ||
                 growthHp!=o.growthHp || brewed!=o.brewed || brewedPlus!=o.brewedPlus ||
                 consumed!=o.consumed || required!=o.required || used!=o.used || potionPrice!=o.potionPrice ||
                 attacks!=o.attacks || skills!=o.skills || powers!=o.powers || discarded!=o.discarded ||
@@ -222,7 +240,7 @@ public final class State {
                 orbSlots!=o.orbSlots || stanceTurns!=o.stanceTurns || mantra!=o.mantra ||
                 playerTurn!=o.playerTurn || ended!=o.ended || escaped!=o.escaped || fastConfirm!=o.fastConfirm ||
                 discoveryRerolls!=o.discoveryRerolls ||
-                !stance.equals(o.stance) || !player.same(o.player) || enemies.length!=o.enemies.length ||
+                !stance.equals(o.stance) || !player.sameExceptHp(o.player) || enemies.length!=o.enemies.length ||
                 !hand.same(o.hand) || !draw.same(o.draw) || !discard.same(o.discard) ||
                 !exhaust.same(o.exhaust) || !limbo.same(o.limbo) || !drawn.same(o.drawn) ||
                 !playedCards.same(o.playedCards) || !playedThisTurn.same(o.playedThisTurn) ||

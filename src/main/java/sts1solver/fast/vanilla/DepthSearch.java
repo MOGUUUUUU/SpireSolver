@@ -66,7 +66,7 @@ final class DepthSearch {
         int[][] answers=new int[0][];
         int index,size,take,page,allowance,hash;
         long work;
-        boolean cut;
+        boolean cut,suffix;
 
         void open(State s,int hash,Path path,int left,long generated) {
             state.copyFrom(s);
@@ -74,7 +74,7 @@ final class DepthSearch {
             allowance=left;
             this.hash=hash;
             work=generated;
-            cut=false;
+            cut=suffix=false;
             page=index=size=take=0;
             moves.clear();
             BattlePlanner.legalMoves(legality,moves,false);
@@ -102,6 +102,7 @@ final class DepthSearch {
         if(!guided) started=guideDone=true;
         else if(guide.longFight()) opening=new BattlePlanner(root,order,false);
         bound=new VictoryBound(root);
+        memory.monotoneHp=bound.monotoneHp();
         simulation.choices.reuseOrders();
     }
     int depth() { return top<0?0:stack.get(top).state.turn-root.turn; }
@@ -113,7 +114,8 @@ final class DepthSearch {
     String counters() {
         return " opening="+openingWork+" handoff="+handoff+" dfs="+generated+" dfsExpanded="+(expanded-openingExpanded)+" backtracks="+backtracks+
                 " bounded="+pruned+" memoHits="+memory.hits+" memoStores="+memory.writes+
-                " parked="+parked+" reopened="+reopened+" compressed="+compressed+
+                " memoDeferred="+memory.deferredHits+" memoDeferredStores="+memory.deferredWrites+
+                " memoDominated="+memory.hpHits+" parked="+parked+" reopened="+reopened+" compressed="+compressed+
                 " restored="+restored+" releasedPages="+memory.dropped+
                 pending.counters()+
                 " snapshotNew="+memory.created+" snapshotReuse="+memory.reused+
@@ -246,20 +248,33 @@ final class DepthSearch {
         reopened++;
         try {
             if(bound.excludes(s,pruningTarget())) { pruned++; return; }
-            int hash=s.hash();
+            int hash=memory.hash(s);
             if(memory.closed(s,hash)) return;
             push(s,hash,queue.prefix,discrepancies);
         } finally { memory.recycle(hot); }
         Frame f=stack.get(top);
-        f.cut=true; // This task owns only a suffix, never the entire parent.
+        f.cut=f.suffix=true; // This task owns only a suffix, never the entire parent.
         f.index=f.moves.size();
         if(f.index!=queue.slots) throw new IllegalStateException("DFS checkpoint changed");
         System.arraycopy(queue.answers,0,f.answers,0,f.index);
         f.size=queue.count;
         for(int i=0;i<f.size;i++) f.edges[i].move=queue.moves[i];
     }
+    private boolean covered(Frame f,State s,int hash) {
+        SearchMemory.Match match=memory.lookup(s,hash,restart?0:rounds);
+        // A dependency on a queued suffix also prevents closing its parent.
+        if(match==SearchMemory.Match.DEFERRED) f.cut=true;
+        return match!=SearchMemory.Match.MISS;
+    }
     private void pop(Frame f) {
-        if(!f.cut && generated-f.work>=8) memory.remember(f.state,f.hash);
+        // A complete frame may have delegated work to the pending queues.
+        // Reuse that coverage within this round only. Never promote a
+        // resumed suffix to a complete frame, even when all its edges ran.
+        long work=generated-f.work;
+        if(work>=2 && !f.suffix) {
+            if(!f.cut) memory.remember(f.state,f.hash,0,work>=8);
+            else if(!restart && invalid==0) memory.remember(f.state,f.hash,rounds,false);
+        }
         for(int j=f.take;j<f.size;j++) drop(f.edges[j]);
         f.prefix=null;
         top--; backtracks++;
@@ -357,8 +372,8 @@ final class DepthSearch {
     private void rank(Frame f,Move base,int[] ranks) {
         State s=simulation.s;
         if(bound.excludes(s,pruningTarget())) { pruned++; return; }
-        int hash=s.hash();
-        if(memory.closed(s,hash)) return;
+        int hash=memory.hash(s);
+        if(covered(f,s,hash)) return;
         long score=guide.priority(simulation,f.state,base);
         // Transfer the ordering to finishing tasks only after a learned
         // beam has actually improved a line. Keep ordinary DFS independent.
@@ -414,7 +429,7 @@ final class DepthSearch {
                 restart=false;
             }
             rounds++;
-            push(root,root.hash(),null,discrepancies);
+            push(root,memory.hash(root),null,discrepancies);
             return;
         }
         Frame f=stack.get(top);
@@ -442,8 +457,8 @@ final class DepthSearch {
             else {
                 // Hot states are immutable copies of the exact offer. Packed
                 // queue edges have no cached hash, so hash their replay.
-                int hash=e.hot==null?s.hash():e.hash;
-                if(!memory.closed(s,hash)) push(s,hash,new Path(f.prefix,e.move),f.allowance-penalty);
+                int hash=e.hot==null?memory.hash(s):e.hash;
+                if(!covered(f,s,hash)) push(s,hash,new Path(f.prefix,e.move),f.allowance-penalty);
             }
             drop(e);
             return;

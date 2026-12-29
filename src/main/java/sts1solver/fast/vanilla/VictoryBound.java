@@ -109,6 +109,23 @@ final class VictoryBound {
         }
     }
 
+    // With the same block, powers and hit counters, every nonlethal hit
+    // on a winning line costs both players the same amount. Capped heals
+    // and ordinary settlement preserve HP order. Do not extrapolate across
+    // thresholds, revives, variable intents or unbounded reward generators.
+    boolean monotoneHp() {
+        if(!known || meat || tail || urn || idol || root.relic(RED_SKULL.id)
+                || ItemFlags.get(root,ItemFlags.SKULL)) return false;
+        // These attacks can heal in the same action as a lethal reaction.
+        for(int i=0;i<size;i++) {
+            int kind=root.card(tracked[i]).kind;
+            if(kind==BITE || kind==FEED) return false;
+        }
+        for(String id:root.potions) if(Potion.FAIRY_POTION.id.equals(id)) return false;
+        for(Unit m:root.enemies) if(EnemyOps.kind(m)==EnemyCatalog.HEXAGHOST) return false;
+        return true;
+    }
+
     private void fatal(Source effect,int bit,Face card,boolean upgrade) {
         int gain=root.growth.hp(effect,card.upgraded);
         if(upgrade) gain=Math.max(gain,root.growth.hp(effect,true));
