@@ -26,7 +26,7 @@ In the **local development build**, open **设置 → 求解模式**. The settin
 
 Changing modes discards old routes and paused work. Stop execution and let pending actions settle first. Timeouts, failed searches and replay mismatches never trigger a second search in another engine.
 
-Compatibility targets simple custom cards using standard game actions. Combat patches, combat subscribers and unisolated mutable objects can block it. It supports potion directives, pause and resume, and playback of verified wins. After the first verified win, it can spend the remaining time exploring alternatives to save HP or potions. It finishes early if it runs out of candidates. Growth budgets, gold priority and numeric refinement apply only to Fast.
+Compatibility targets simple custom cards using standard game actions. Combat patches, combat subscribers and unisolated mutable objects can block it. It supports potion directives, pause and resume, and playback of verified wins. After the first verified win, it can spend the remaining time exploring alternatives to save HP or potions. It finishes early if it runs out of candidates. Both modes use the budgets for lost gold and new curses. Card and relic growth allowances and numeric refinement apply only to Fast.
 
 ## Search and execution
 
@@ -40,19 +40,26 @@ Compatibility targets simple custom cards using standard game actions. Combat pa
 
 ## Potions and growth
 
-Open **药水** to disable all active potion use or set each slot to **智能** (smart), **强制** (required) or **禁用** (disabled). In smart mode, scroll the **预期省血** list to set the HP value of saving a potion from 0 to 99. Apply changes with **重新搜索**.
+Open **药水** to set each bottle to **智能** (smart), **强制** (required) or **禁用** (disabled). In smart mode, use the − / + buttons next to **预期省血** to set the HP value of saving a potion from 0 to 99. Apply changes with **重新搜索**.
 
 ![Potion settings](images/potions.png)
 
-**血量优先** (default) accounts for healing after victory from effects such as Burning Blood, Meat on the Bone and Self Repair. When comparing wins, the solver subtracts the value of smart potions used. A potion valued at 9 HP is kept if it saves exactly 9 HP and used if it saves 10, all else equal. This value leaves the displayed HP unchanged.
+The solver accounts for healing after victory from effects such as Burning Blood, Meat on the Bone and Self Repair. When comparing wins, the solver subtracts the value of smart potions used. A potion valued at 9 HP is kept if it saves exactly 9 HP and used if it saves 10, all else equal. This value leaves the displayed HP unchanged.
 
 Using Fairy in a Bottle, Lizard Tail or a charge of Omamori also carries a cost. Passive triggers still work when active use is disabled. They cannot satisfy a required drink.
 
-Open **成长** to set a separate 0–99 HP allowance for each source of lasting growth. Owned cards and relics appear first in green, even before they trigger. Every successful trigger adds 2 HP by default, or 3 HP for an upgraded card. Repeated triggers stack too. Two fatal hits with the same *Hand of Greed+* give a total allowance of 6 HP. With other costs equal, a base *Wish* for gold and *Genetic Algorithm+* together justify up to 5 extra HP of damage, including exactly 5. The panel still reports actual HP. Set an allowance to zero to avoid spending extra HP on that effect.
+Open **成长** and use − / + to adjust each card or relic allowance from 0 to 99 HP. Relevant encounters, cards and relics appear first in green.
 
-The solver counts max HP from *Feed*, *Face of Cleric* and *Darkstone Periapt*, permanent deck changes from *Lesson Learned*, *Ritual Dagger* and *Genetic Algorithm*, gold from *Hand of Greed*, *Wish* and *Ceramic Fish*, net potion gains from *Alchemize*, and future starting Strength from *Du-Vu Doll*. Healing already affects final HP. Temporary buffs and later reward choices earn no allowance.
+![Lasting rewards](images/growth.png)
 
-In Looter and Mugger fights, **成长** lets you choose **金币优先** to prioritize net gold, including recoverable stolen gold and the normal gold reward. This may cost HP or potions. The panel saves your choice and invalidates the old route. Other fights use your growth and potion settings.
+Every successful trigger adds 2 HP by default, or 3 HP for an upgraded card. Repeated triggers stack too. Two fatal hits with the same *Hand of Greed+* give a total allowance of 6 HP. With other costs equal, a base *Wish* for gold and *Genetic Algorithm+* together justify up to 5 extra HP of damage, including exactly 5. The panel still reports actual HP. Set an allowance to zero to avoid spending extra HP on that effect.
+
+The solver counts max HP from *Feed* and *Face of Cleric*, permanent deck changes from *Lesson Learned*, *Ritual Dagger* and *Genetic Algorithm*, gold from *Hand of Greed* and *Wish*, and net potion gains from *Alchemize*. Healing already affects final HP. Temporary buffs and later reward choices earn no allowance.
+
+**保护金币** and **避免诅咒** have separate budgets from −99 to 0 HP. Each defaults to −5. All else equal, the solver will spend up to and including 5 HP to avoid one loss. Set a budget to 0 to spend no extra HP.
+
+- Each Looter or Mugger who escapes with recoverable stolen gold counts once. Recovered gold incurs no penalty.
+- Writhing Mass counts only when *Parasite* enters your permanent deck. Existing curses, temporary cards and curses blocked by *Omamori* do not count. *Darkstone Periapt*, *Ceramic Fish* and *Du-Vu Doll* keep their actual effects without earning a growth allowance. The route summary shows any new curses.
 
 ## Source code
 
