@@ -84,7 +84,7 @@ class EvidenceTest(unittest.TestCase):
         jar = (self.root / "full" / "solver.jar").read_bytes()
         files = dict(self.files)
         files["benchmark-040.html"] = b"verified"
-        files["STS1-Solver-040.sha256"] = f"{self.digest}  STS1-Solver.jar\n".encode()
+        files["SpireSolver-040.sha256"] = f"{self.digest}  SpireSolver.jar\n".encode()
         with patch("builtins.print"):
             release.portable.package(archive, self.root, dist, "0.4.0", jar, files)
         saved = archive.read_bytes()

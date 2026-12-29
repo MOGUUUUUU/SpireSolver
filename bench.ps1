@@ -61,7 +61,7 @@ param(
     [switch]$InstalledDiscovery
 )
 $ErrorActionPreference='Stop'
-if (!$SolverJar) { $SolverJar=Join-Path $PSScriptRoot 'dist\STS1-Solver.jar' }
+if (!$SolverJar) { $SolverJar=Join-Path $PSScriptRoot 'dist\SpireSolver.jar' }
 $java = Join-Path $GameDir 'jre\bin\java.exe'
 $javac = (Get-Command javac.exe).Source
 if ($Flight) { $java=(Get-Command java.exe).Source }

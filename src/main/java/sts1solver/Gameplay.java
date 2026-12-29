@@ -1084,7 +1084,7 @@ public final class Gameplay {
     /** P9 (m00853): the text 复制计划 puts on the clipboard (header + the panel's own route rows). */
     private static String planClipboardText(Solver.Result r) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【STS1 战斗求解器】");
+        sb.append("【尖塔求解】");
         try {
             sb.append("A").append(AbstractDungeon.ascensionLevel).append(" · ");
             sb.append(AbstractDungeon.player == null ? "?" : AbstractDungeon.player.name);
@@ -1105,7 +1105,7 @@ public final class Gameplay {
                         ? "已复核胜局" : "本轮未确认胜局").append('\n');
         sb.append("计划：\n");
         sb.append(sts1solver.search.PlanClipboard.routeText(route, step));
-        sb.append("— 尖塔求解 · STS1 · ")
+        sb.append("— 尖塔求解 · SpireSolver · ")
                 .append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)
                         .format(new java.util.Date()));
         return sb.toString();
@@ -3518,14 +3518,14 @@ public final class Gameplay {
         // the panel must never look like.
         if (paused && (quick != null || deep != null)) {
             ArrayList<String> held = new ArrayList<String>();
-            held.add("STS1 Engine Solver  [计算已暂停]");
+            held.add("尖塔求解 · SpireSolver  [计算已暂停]");
             held.add("游戏暂停中：计算和自动出牌一起停住，恢复游戏后接着算（暂停时间不计入预算）");
             return held;
         }
         if (deep != null) {
             ArrayList<String> progress = new ArrayList<String>();
             long elapsed = now() - deepStartedAt;
-            progress.add("STS1 Engine Solver  [深度搜索中]");
+            progress.add("尖塔求解 · SpireSolver  [深度搜索中]");
             progress.add("已用 " + (elapsed / 1000) + "s / " + budgetText(deepBudgetMs) + "   节点 "
                     + deep.workNodes() + "   最优 " + deep.bestActions() + " 步");
             progress.add(deep.phase());
@@ -3546,7 +3546,7 @@ public final class Gameplay {
             if (sts1solver.ui.DeepBudget.unlimited(cap)) {
                 // Unlimited: no percentage bar, because there is nothing to be a percentage of.
                 // The worldline line below is the progress indicator (P2-12).
-                progress.add("STS1 Engine Solver  ["
+                progress.add("尖塔求解 · SpireSolver  ["
                         + (quick.resumeCount() > 0 ? "继续计算中" : "计算中") + "]");
                 progress.add("已用 " + (elapsed / 1000) + "s（不限，一直算到分叉跑完或再点「计算」）"
                         + (quick.extraGrantedMs() > 0L
@@ -3558,7 +3558,7 @@ public final class Gameplay {
                 for (int i = 0; i < 20; i++) {
                     bar.append(i < filled ? '\u2588' : '\u2591');
                 }
-                progress.add("STS1 Engine Solver  ["
+                progress.add("尖塔求解 · SpireSolver  ["
                         + (quick.resumeCount() > 0 ? "继续计算中 " : "计算中 ")
                         + pct + "%]");
                 progress.add(bar + " " + pct + "%   已用 " + (elapsed / 1000) + "s / " + (cap / 1000) + "s");
@@ -3591,7 +3591,7 @@ public final class Gameplay {
         // m19237: the player does not want the internal bookkeeping on screen. "渲染已修复 6" and
         // "UI状态已还原" were already written to solver.log (where they belong); showing them here only
         // raised the question of what they meant.
-        rows.add("STS1 Engine Solver" + (plan == null && !status.isEmpty() ? "  [" + status + "]" : "")
+        rows.add("尖塔求解 · SpireSolver" + (plan == null && !status.isEmpty() ? "  [" + status + "]" : "")
                 + (Hud.failures() > 0 ? "   HUD ERRORS: " + Hud.failures() : ""));
         if (!riskNote.isEmpty()) {
             // m00448: visible, because the gate no longer acts on it.

@@ -7,7 +7,7 @@ try {
     $dir = (New-Item -ItemType Directory -Path "build/deep/$Name").FullName
     Copy-Item -LiteralPath src,tests,tools,resources,build.ps1,bench.ps1,verify.ps1,LICENSE,THIRD-PARTY-NOTICES.md -Destination $dir -Recurse
     & "$dir/build.ps1" -Test:$Test -Stress:$Stress *> "$dir/build.log"
-    $jar = "$dir/dist/STS1-Solver.jar"
+    $jar = "$dir/dist/SpireSolver.jar"
     $hash = (Get-FileHash -LiteralPath $jar).Hash
     Write-Host "$Name $hash"
     if ($Costs) {

@@ -456,7 +456,7 @@ def markdown(suites, runs, audits, coverage):
         f"新版有 {len(main)-g['optWins']} 场未找到胜局，其中 {g['pausedDefeats']} 场在复验战败路线后暂停。"
         "主测试衡量首次返回结果的时间，继续搜索的成本单列。**这批结果不能证明全局最优，也不能保证每场都提速。**", "",
         " · ".join((link("离线查看逐场结果", "benchmark", "html"), link("完整分组", "qualification"),
-                    link("汇总 JSON", "qualification", "json"), link("构建校验值", "STS1-Solver", "sha256"))), "",
+                    link("汇总 JSON", "qualification", "json"), link("构建校验值", "SpireSolver", "sha256"))), "",
         "## 计时与分组", "",
         "表中箭头按基线 → 新版排列。整体加速等于基线总耗时除以新版总耗时。"
         "中位数和 P95 按各版的单场耗时分别计算，P95 取从小到大第 ⌈0.95 × 场次⌉ 项。", "",

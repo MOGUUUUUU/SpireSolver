@@ -330,7 +330,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Numeric comparison tests failed.' }
     if ($Suite -in @('unit','stress')) { return }
     $run = Join-Path $PSScriptRoot ('build\verify\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
-    $outputJar=if ($SolverJar) { $SolverJar } else { Join-Path $PSScriptRoot 'dist\STS1-Solver.jar' }
+    $outputJar=if ($SolverJar) { $SolverJar } else { Join-Path $PSScriptRoot 'dist\SpireSolver.jar' }
     if ($Suite -eq 'numeric-release') {
         Invoke-CombatVerification -Suite quick -Run $run -Jar $outputJar
         Update-FixedVictories $run

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<configuration version="2.0" label="Local solver profile" description="CPU and allocation samples only" provider="STS1 solver">
+<configuration version="2.0" label="Local solver profile" description="CPU and allocation samples only" provider="SpireSolver">
   <event name="jdk.ExecutionSample">
     <setting name="enabled">true</setting>
     <setting name="period">1 ms</setting>

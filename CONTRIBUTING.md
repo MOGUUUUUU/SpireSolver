@@ -10,7 +10,7 @@ For the mod, install Slay the Spire, ModTheSpire and BaseMod through Steam. Inst
 ./verify.ps1 -Suite quick
 ```
 
-This builds `dist/STS1-Solver.jar`, runs the Java tests and checks all four combat groups. Reports go under `build/verify/`.
+This builds `dist/SpireSolver.jar`, runs the Java tests and checks all four combat groups. Reports go under `build/verify/`.
 
 For a fixed-work comparison, run `./bench.ps1 -Mode loss-study -Candidates 6500000 -Repeats 3 -Trace`. The [search roadmap](ROADMAP.md) describes the 30 diagnostic openings. Each `quick` run also solves them once and checks a separate traced run. It also checks 30 seeded replays with their original candidate limits. These results are reported separately from the four timed groups.
 

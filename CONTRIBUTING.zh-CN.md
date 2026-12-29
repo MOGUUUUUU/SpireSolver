@@ -10,7 +10,7 @@
 ./verify.ps1 -Suite quick
 ```
 
-该命令构建 `dist/STS1-Solver.jar`，运行 Java 测试和完整战斗回归。报告位于 `build/verify/`。
+该命令构建 `dist/SpireSolver.jar`，运行 Java 测试和完整战斗回归。报告位于 `build/verify/`。
 
 研究已有胜局时，用 `./bench.ps1 -Mode loss-study -Candidates 6500000 -Repeats 3 -Trace` 按候选数做对照。`quick` 另外运行一遍这 30 个诊断起点及独立追踪，并按原候选上限检查 30 个重放起点。诊断与四组计时回归分开报告，见[搜索路线图](ROADMAP.md)。
 
