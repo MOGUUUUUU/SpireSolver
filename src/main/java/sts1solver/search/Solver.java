@@ -4708,7 +4708,7 @@ public final class Solver {
         public final Action action;
         public final String digest;
         // Optional per-slot end-turn numbers for inert exhaust batches.
-        // Filled only on a verified line whose future never reads them.
+        // Exhume binds these cards by state within their original batch.
         int[] fadedBatches;
         /**
          * B147 (user m12327): where the game's random streams stood when this step finished, as the

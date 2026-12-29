@@ -212,13 +212,16 @@ final class CardOps {
     }
 
     static void havoc(Combat c) {
+        queueTop(c,c.randomEnemy(),true);
+    }
+    static void queueTop(Combat c,Unit target,boolean exhaust) {
         State s=c.s;
-        Unit target=c.randomEnemy();
         if (s.draw.n==0 && s.discard.n>0) c.shuffle();
         if (s.draw.n==0) return;
         int serial=s.draw.pop();
-        s.edit(serial).exhaustOnce=true;
-        s.vars.put("card.havoc",serial);
-        s.vars.put("card.havoc.target",s.slot(target));
+        if (exhaust) s.edit(serial).exhaustOnce=true;
+        // applyPowers observes the pile immediately after reservation.
+        CardRules.refreshCard(s,s.card(serial),false);
+        c.queueAuto(serial,target,false);
     }
 }

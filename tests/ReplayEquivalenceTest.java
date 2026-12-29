@@ -23,11 +23,9 @@ public final class ReplayEquivalenceTest {
         s.hand.add(s.create("Ghostly Armor",upgraded));
         s.hand.add(s.create("Dazed",false));
         s.hand.add(s.create("Ghostly Armor",upgraded));
-        State root=s.copy();
         Combat combat=new Combat(s);
         combat.exhaust(s.hand.a[0]);
         combat.step(Move.END_TURN);
-        assert ReplayEquivalence.canCompareFadeBatches(root,s);
         int[] times=ReplayEquivalence.batches(s);
         assert Arrays.equals(times,new int[]{0,6,6});
         String armor=upgraded?"Ghostly Armor+":"Ghostly Armor";
@@ -42,9 +40,12 @@ public final class ReplayEquivalenceTest {
         assert !ReplayEquivalence.sameBatches(a,b.replace("Dazed","Wound"),times);
         assert !ReplayEquivalence.sameBatches(sample("Ghostly Armor,Dazed,Ghostly Armor+"),
                 sample("Ghostly Armor,Ghostly Armor,Dazed+"),times);
+        combat.choices.begin(true);
         combat.playAuto(s.create("Exhume",false),null,true,false);
         assert combat.choices.count()==1;
-        assert !ReplayEquivalence.canCompareFadeBatches(root,s);
+        assert Arrays.equals(combat.choices.windows().get(0).fadeTurns,times);
+        // Exhume is exhausted separately after the selected card returns.
+        assert Arrays.equals(ReplayEquivalence.batches(s),new int[]{6,6,0});
     }
     public static void main(String[] args) {
         ghostlyArmor(false);

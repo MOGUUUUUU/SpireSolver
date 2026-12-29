@@ -32,6 +32,12 @@ public final class LocalGuards {
     private static final long WATCHER=-5785806405763922018L, IRONCLAD=-6514534059209808824L;
     private static final long SILENT=-716456677736894593L;
     private static final long COLLECTOR=117702033407027858L+33;
+    private static final long EXHUME_RUN=3036626082872782709L;
+    private static final long BRANCH_RUN=8307023947103525698L;
+    private static final String BRANCH_RELICS="Burning Blood,Ornamental Fan,Magic Flower,Sozu,Nloth's Gift,"+
+            "Molten Egg 2,Bottled Lightning,Dead Branch,Coffee Dripper,TungstenRod,Question Card,Strawberry";
+    private static final String EXHUME_RELICS="Burning Blood,Oddly Smooth Stone,MawBank,Whetstone,Pandora's Box,"+
+            "Red Mask,Letter Opener,Anchor,Bag of Preparation,Potion Belt,Busted Crown,Toy Ornithopter,Self Forming Clay,HornCleat";
     private static final String WATER="PureWater,Boot,Nunchaku,VioletLotus";
     private static final String LATE=WATER+",Vajra,Bag of Preparation,Sundial,Blood Vial,Membership Card,Runic Pyramid,Meat on the Bone,Pen Nib";
     private static final String EYE="Burning Blood,Bag of Preparation,Vajra,Snecko Eye";
@@ -82,12 +88,12 @@ public final class LocalGuards {
         p.gameHandSize=p.masterHandSize=p.hasRelic("Snecko Eye")?7:5;
         PotionHelper.potions=new ArrayList<>();
         PotionHelper.initialize(p.chosenClass);
-        p.potionSlots=2;
+        p.potionSlots=Math.max(2,belt.length);
         p.potions.clear();
-        for(int i=0;i<2;i++) {
+        for(int i=0;i<p.potionSlots;i++) {
             AbstractPotion item=i<belt.length?belt[i]:new PotionSlot(i);
             p.potions.add(item);
-            if(i<belt.length) {
+            if(i<belt.length && !(item instanceof PotionSlot)) {
                 item.setAsObtained(i);
                 PotionPolicy.setMode(i,item.ID,PotionPolicy.Mode.SMART);
             }
@@ -173,6 +179,35 @@ public final class LocalGuards {
             p.gold=55;
             for(int i=0;i<3;i++) enemy(i).currentHealth=enemy(i).maxHealth=i==1?63:49;
             break;
+        case "shapes-exhume": case "awakened-havoc":
+            boolean boss=id.equals("awakened-havoc");
+            if(boss) {
+                p=room("Ironclad",20,EXHUME_RUN+50,68,78,"Awakened One",
+                        EXHUME_RELICS+",Bag of Marbles,TheAbacus,Bronze Scales",
+                        "Fire Breathing,Rage+,Shockwave+,Perfected Strike,Exhume,Armaments+,Offering+",
+                        "Heavy Blade,Juggernaut,Body Slam+,Second Wind,Warcry+,AscendersBane,Limit Break,Exhume,"+
+                        "Evolve,Ghostly,Offering,Pommel Strike,Ghostly,Power Through,Second Wind+,True Grit+,Ghostly,Finesse,Havoc+,Feed+",
+                        new ExplosivePotion(),new ExplosivePotion(),new PotionSlot(2),new BlockPotion());
+                p.gold=21;
+            } else {
+                p=room("Ironclad",20,EXHUME_RUN+44,73,74,"beyond.Exploder,beyond.Spiker,beyond.Spiker,beyond.Repulsor",
+                        EXHUME_RELICS,"Second Wind+,Limit Break,Armaments+,Exhume,Exhume,Ghostly,Perfected Strike",
+                        "Power Through,Second Wind,Body Slam+,Juggernaut,Ghostly,True Grit+,Havoc+,Offering,Heavy Blade,Rage+,"+
+                        "Warcry+,Fire Breathing,Bash,Evolve,Shockwave+,Pommel Strike,Feed+,AscendersBane,Ghostly,Offering+",
+                        new DistilledChaosPotion(),new ExplosivePotion(),new SwiftPotion(),new BlockPotion());
+                p.gold=397;
+                for(int i=1;i<=3;i++) {
+                    byte move=(byte)(i==3?1:2);
+                    enemy(i).setMove(move,i==3?AbstractMonster.Intent.DEBUFF:AbstractMonster.Intent.BUFF);
+                    enemy(i).moveHistory.set(0,move);
+                    enemy(i).createIntent();
+                }
+            }
+            p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=4;
+            p.getRelic("MawBank").counter=-2;
+            int[] health=boss?new int[]{54,55,320}:new int[]{33,50,48,31};
+            for(int i=0;i<health.length;i++) enemy(i).currentHealth=enemy(i).maxHealth=health[i];
+            break;
         case "repto-thorns":
             long seed=-214537863583139945L+40;
             p=room("Ironclad",20,seed,52,68,"Reptomancer",
@@ -194,6 +229,45 @@ public final class LocalGuards {
             enemy(1).currentHealth=enemy(1).maxHealth=AbstractDungeon.monsterHpRng.random(190,200);
             enemy(2).currentHealth=enemy(2).maxHealth=AbstractDungeon.monsterHpRng.random(20,25);
             break;
+        case "book-havoc":
+            p=room("Ironclad",20,2636168396956859780L+23,68,68,"Book of Stabbing",
+                    "Burning Blood,Centennial Puzzle,Art of War,Toy Ornithopter,Boot,Runic Dome,Incense Burner",
+                    "Brutality,Strike_R,Defend_R,Feel No Pain,Rampage",
+                    "Defend_R,Dark Embrace+,Impervious,AscendersBane,Strike_R,Bloodletting+,Defend_R,Havoc+,"+
+                    "Carnage,Bash,Defend_R,Dark Embrace,Armaments+,Ghostly Armor,Fiend Fire,True Grit+",
+                    new CultistPotion(),new RegenPotion());
+            p.gold=127;
+            p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=4;
+            p.getRelic("Incense Burner").counter=4;
+            enemy(0).currentHealth=enemy(0).maxHealth=172;
+            // The floor seed opens with two stabs. Both A18+ intents
+            // already incremented the internal stab counter once.
+            enemy(0).setMove((byte)1,AbstractMonster.Intent.ATTACK,7,2,true);
+            enemy(0).moveHistory.set(0,(byte)1);
+            enemy(0).createIntent();
+            break;
+        case "heart-branch":
+            p=room("Ironclad",20,BRANCH_RUN+56,116,116,"ending.CorruptHeart",
+                    BRANCH_RELICS+",TheAbacus,Sundial","Burning Pact+,AscendersBane,Feed+,Bash,Defend_R",
+                    "Feel No Pain,Fiend Fire,Sever Soul,Impervious,Corruption+,Strike_R,Havoc+,Entrench,Shrug It Off,"+
+                    "True Grit,Demon Form,Reaper,Defend_R,Entrench,Feel No Pain,Strike_R,Body Slam+,Second Wind,"+
+                    "Body Slam+,Battle Trance+,Strike_R,Feel No Pain,Barricade+,Carnage+,Second Wind,Shrug It Off,"+
+                    "Dark Embrace+,Defend_R,Defend_R,Dark Embrace+,Shockwave+,Pommel Strike+",
+                    new PotionSlot(0),new CultistPotion());
+            p.gold=83;
+            p.getRelic("Sundial").counter=0;
+            branchOpening(p);
+            break;
+        case "twins-branch":
+            p=room("Ironclad",20,BRANCH_RUN+50,112,112,"Donu and Deca",BRANCH_RELICS,
+                    "Burning Pact+,Battle Trance+,Feel No Pain,Second Wind,Carnage+",
+                    "Entrench,Havoc+,Feel No Pain,Shrug It Off,Bash,Sever Soul,Shrug It Off,Defend_R,Dark Embrace,"+
+                    "Barricade+,Dark Embrace+,Strike_R,Body Slam+,Corruption+,Strike_R,Defend_R,Strike_R,AscendersBane,"+
+                    "Reaper,Defend_R,Fiend Fire,True Grit,Body Slam+,Defend_R,Pommel Strike+,Feel No Pain,Feed+,"+
+                    "Shockwave+,Demon Form,Entrench",new PotionSlot(0),new CultistPotion());
+            p.gold=310;
+            branchOpening(p);
+            break;
         case "collector-branch":
             p=room("Ironclad",20,COLLECTOR,73,82,"Collector",
                     "Burning Blood,HornCleat,MawBank,Runic Dome,Whetstone,Torii,Membership Card,Dead Branch,Pantograph,Old Coin",
@@ -207,13 +281,7 @@ public final class LocalGuards {
             // Even the Collector's fixed HP advances the stream for Torch Heads.
             AbstractDungeon.monsterHpRng=new Random(COLLECTOR);
             AbstractDungeon.monsterHpRng.random(300,300);
-            // The disposable benchmark profile starts with nine red cards
-            // locked. Dead Branch in this run sampled the full Ironclad pool.
-            ArrayList<String> locked=UnlockTracker.lockedCards;
-            try {
-                UnlockTracker.lockedCards=new ArrayList<>();
-                com.megacrit.cardcrawl.core.CardCrawlGame.dungeon.initializeCardPools();
-            } finally { UnlockTracker.lockedCards=locked; }
+            fullCardPools();
             break;
         case "slavers-regen":
             p=room("TheSilent",20,8709788927121030807L+25,44,72,"Slavers",
@@ -344,6 +412,21 @@ public final class LocalGuards {
         default: throw new IllegalArgumentException(id);
         }
         p.hand.applyPowers();
+    }
+
+    private static void branchOpening(AbstractPlayer p) {
+        p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=5;
+        p.hand.group.get(0).inBottleLightning=true;
+        fullCardPools();
+    }
+
+    private static void fullCardPools() {
+        // These Dead Branch runs used the full Ironclad pool.
+        ArrayList<String> locked=UnlockTracker.lockedCards;
+        try {
+            UnlockTracker.lockedCards=new ArrayList<>();
+            com.megacrit.cardcrawl.core.CardCrawlGame.dungeon.initializeCardPools();
+        } finally { UnlockTracker.lockedCards=locked; }
     }
 
     private static AbstractPlayer reward(String hero,String hand,String draw) {
@@ -490,7 +573,26 @@ public final class LocalGuards {
     private void check(String id) throws Exception {
         if(!only.isEmpty() && !id.equals(only)) return;
         opening(id);
+        if(id.equals("shapes-exhume")) checkExhumeGrid();
         verify(id,0,"");
+    }
+
+    private static void checkExhumeGrid() {
+        ArrayList<AbstractCard> grid=new ArrayList<>();
+        for(String id:new String[]{"Dazed","AscendersBane","Dazed","Feed"}) grid.add(CardLibrary.getCopy(id));
+        AbstractCard wanted=grid.get(2);
+        String choice=Driver.fadeChoice(grid,1,3,2);
+        String fixed=Driver.choiceAt(Driver.SelectionKind.GRID,grid.size(),2,wanted);
+        java.util.Collections.swap(grid,1,2);
+        if(!Driver.picksFor(grid,"Dazed","","",choice).equals(java.util.Collections.singletonList(wanted)) ||
+                !Driver.picksFor(grid,"Dazed","","",fixed).isEmpty())
+            throw new AssertionError("Exhume must follow the same fade batch only");
+        grid.set(2,CardLibrary.getCopy("Wound"));
+        if(!Driver.picksFor(grid,"Dazed","","",choice).isEmpty())
+            throw new AssertionError("Changed fade batch accepted");
+        grid.remove(2);
+        if(!Driver.picksFor(grid,"Dazed","","",choice).isEmpty())
+            throw new AssertionError("Incomplete Exhume grid accepted");
     }
 
     void verify(String id,int beltProofNodes,String extra) throws Exception {
@@ -508,7 +610,7 @@ public final class LocalGuards {
         World root=World.captureLive();
         int budget=Integer.getInteger("sts1bench.budgetMs",
                 id.equals("slavers-regen")?600000:id.equals("repto-thorns")?120000:30000);
-        QuickSession q=new QuickSession(root,budget,false);
+        QuickSession q=new QuickSession(root,budget,id.equals("awakened-havoc") || id.equals("twins-branch") || id.equals("heart-branch"));
         int slice=Integer.getInteger("sts1bench.sliceMs",10);
         // Check the scheduler only between complete grants. QuickSession
         // charges all time inside advance(), including GC and native replay.
@@ -662,9 +764,14 @@ public final class LocalGuards {
             suite.check("heart-turn3");
             suite.check("collector-branch");
             suite.check("repto-thorns");
-            if(suite.count!=(suite.only.isEmpty()?(split?26:27):1) || out.checkError())
+            suite.check("shapes-exhume");
+            suite.check("awakened-havoc");
+            suite.check("twins-branch");
+            suite.check("heart-branch");
+            suite.check("book-havoc");
+            if(suite.count!=(suite.only.isEmpty()?(split?31:32):1) || out.checkError())
                 throw new AssertionError("Incomplete local results for "+suite.only);
-            if(suite.only.isEmpty() || suite.only.startsWith("heart")) witnesses();
+            if(suite.only.isEmpty() || suite.only.equals("heart") || suite.only.equals("heart-turn3")) witnesses();
             if(suite.only.isEmpty() || suite.only.equals("parasite")) checkPublication();
         }
     }

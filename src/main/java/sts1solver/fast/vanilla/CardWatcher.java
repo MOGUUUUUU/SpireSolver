@@ -154,35 +154,14 @@ final class CardWatcher {
         int id=c.choose("GRID",sortedDraw(s),1,1)[0];
         s.draw.remove(id);
         s.edit(id).exhaust=true;
-        s.vars.put("card.omniscience",id);
-    }
-
-    static void playCopies(Combat c,int id,int times) {
-        State s=c.s;
         // NewQueueCardAction appends to the existing queue. If Omniscience
         // picks a second Omniscience, both choices resolve before either
         // selected card starts drawing, discarding or changing energy.
-        Numbers vars=s.vars;
-        boolean outer=!vars.has("card.omniCount");
         for (int i=0;i<times;i++) {
             int copy=i==0?id:s.copyCard(id,false);
             if (i>0) s.edit(copy).purge=true;
-            int slot=vars.add("card.omniCount",1);
-            vars.put("card.omni."+slot,copy);
-            vars.put("card.omniEnergy."+slot,s.energy);
+            c.queueAuto(copy,null,true);
         }
-        if (!outer) return;
-        int queue=c.queueGeneration;
-        for (int i=1;i<=vars.get("card.omniCount");i++) {
-            String key="card.omni."+i,energy="card.omniEnergy."+i;
-            int card=vars.get(key);
-            // EndTurnAction clears the remaining card queue.
-            if (!s.ended && queue==c.queueGeneration && !vars.has("card.end"))
-                c.playAuto(card,c.randomEnemy(),true,s.card(card).purge,vars.get(energy));
-            vars.remove(key);
-            vars.remove(energy);
-        }
-        vars.remove("card.omniCount");
     }
 
     /** Lesson Learned upgrades the permanent deck, never a combat card. Only

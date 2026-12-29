@@ -99,23 +99,28 @@ def workshop_files(jar, mod):
             or not config["tags"] or not config["description"]
             or len(config["title"].encode()) > 128 or len(config["description"].encode()) >= 8000):
         raise ValueError("Expected a new private listing within Steam's UTF-8 limits")
-    cover = (DOCS / "cover.jpg").read_bytes()
-    with Image.open(io.BytesIO(cover)) as picture:
-        picture.load()
-        if picture.format != "JPEG" or picture.width != picture.height or len(cover) >= 1024**2:
-            raise ValueError("Use a square JPEG under 1 MiB")
-
     files = {
         "workspace/content/SpireSolver.jar": jar,
-        "workspace/image.jpg": cover,
         # Some Windows versions of the uploader use FileReader with the system code page.
         "workspace/config.json": (json.dumps(config, indent=2, ensure_ascii=True) + "\n").encode("ascii"),
         "steam.zh-CN.txt": (config["description"] + "\n").encode(),
         "上架说明.md": (DOCS / "上架说明.md").read_bytes(),
     }
     pictures = []
-    for i, (name, caption) in enumerate(GALLERY.items(), 1):
-        path = f"gallery/{i:02}-{name}.png"
+    # Steam shows the primary thumbnail separately from the screenshot carousel.
+    for name, caption in (("cover.jpg", "尖塔求解 · SpireSolver"), ("cover-en.jpg", "SpireSolver")):
+        cover = (DOCS / name).read_bytes()
+        with Image.open(io.BytesIO(cover)) as picture:
+            picture.load()
+            if picture.format != "JPEG" or picture.width != picture.height or len(cover) >= 1024**2:
+                raise ValueError(f"{name} must be a square JPEG under 1 MiB")
+        if name == "cover.jpg":
+            files["workspace/image.jpg"] = cover
+        path = f"gallery/{len(pictures)+1:02}-{name}"
+        files[path] = cover
+        pictures.append({"src": path, "name": caption})
+    for name, caption in GALLERY.items():
+        path = f"gallery/{len(pictures)+1:02}-{name}.png"
         files[path] = (IMAGES / f"{name}.png").read_bytes()
         with Image.open(io.BytesIO(files[path])) as picture:
             picture.verify()

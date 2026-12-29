@@ -2677,9 +2677,35 @@ public final class Driver {
             throw new IllegalArgumentException("Invalid card selection");
         // The existing plan uses commas between cards and pipes between
         // screens. Escape both before a live answer is split into segments.
-        String print = sts1solver.mirror.CardPrint.of(card)
+        return SLOT + kind + "/" + size + "/" + index + "/" + escapedPrint(card);
+    }
+
+    private static String escapedPrint(AbstractCard card) {
+        return sts1solver.mirror.CardPrint.of(card)
                 .replace("%", "%25").replace("|", "%7C").replace(",", "%2C");
-        return SLOT + kind + "/" + size + "/" + index + "/" + print;
+    }
+
+    // Exhume can see a different order on each replay. Lock the selected
+    // face and the complete multiset inside the marked interval only.
+    public static String fadeChoice(List<AbstractCard> offer,int lo,int hi,int index) {
+        String[] batch=new String[hi-lo];
+        for(int i=lo;i<hi;i++) batch[i-lo]=escapedPrint(offer.get(i));
+        String selected=batch[index-lo];
+        java.util.Arrays.sort(batch);
+        return SLOT+"GRID/"+offer.size()+"/fade/"+lo+"/"+hi+"/"+selected+"/"+
+                String.join("/",batch);
+    }
+
+    private static int fadeSlot(List<AbstractCard> offer,String token,String id) {
+        String[] parts=token.split("/",7);
+        if(parts.length!=7) return -1;
+        try {
+            int lo=Integer.parseInt(parts[4]),hi=Integer.parseInt(parts[5]);
+            if(lo<0 || hi>offer.size() || lo>=hi) return -1;
+            for(int i=lo;i<hi;i++)
+                if(id.equals(offer.get(i).cardID) && token.equals(fadeChoice(offer,lo,hi,i))) return i;
+        } catch(NumberFormatException malformed) { return -1; }
+        return -1;
     }
 
     private static boolean expectedPicker(String prints) {
@@ -2700,6 +2726,12 @@ public final class Driver {
             SelectionKind kind = p.startsWith(SLOT + "HAND/") ? SelectionKind.HAND : SelectionKind.GRID;
             String prefix = SLOT + kind + "/" + candidates.size() + "/";
             if (!p.startsWith(prefix)) return false;
+            if(kind==SelectionKind.GRID && ids.length==1 && p.startsWith(prefix+"fade/")) {
+                int at=fadeSlot(candidates,p,ids[i]);
+                if(at<0) return false;
+                chosen.add(candidates.get(at));
+                return true;
+            }
             int end = p.indexOf('/', prefix.length());
             if (end < 0) return false;
             int slot;

@@ -56,7 +56,6 @@ final class Round {
             return;
         }
         s.playerTurn=false;
-        p.remove("No Draw");
         p.remove("Entangled");
         p.remove("Burst");
         p.remove("Amplify");
@@ -85,6 +84,9 @@ final class Round {
     }
     private static void endPlayerPowers(Combat c) {
         Unit p=c.player();
+        // NoDrawPower queues its removal before the discard action.
+        // Dark Embrace can draw when Ethereal cards exhaust there.
+        p.remove("No Draw");
         if(p.has("Ritual")) c.apply(p,"Strength",p.power("Ritual"));
         if(p.has("Regeneration")) {
             c.heal(p.power("Regeneration"));
@@ -242,6 +244,9 @@ final class Round {
         if("Divinity".equals(s.stance)) c.stance("Neutral");
         s.energy=(s.relic("Ice Cream")?s.energy:0)+s.recharge+p.power("Energized")+p.power("EnergizedBlue");
         p.remove("Energized"); p.remove("EnergizedBlue");
+        // Block from Next Turn Block and Horn Cleat queues Juggernaut
+        // behind the opening draw, including any split draw and shuffle.
+        c.turnDraw=true;
         if(p.has("Next Turn Block")) {
             c.gainBlock(p,p.power("Next Turn Block")); p.remove("Next Turn Block");
         }
@@ -256,7 +261,6 @@ final class Round {
         if(s.ended) return;
         // Post-draw relic actions are already in the queue. A status
         // drawn now appends Evolve and Fire Breathing behind them.
-        c.turnDraw=true;
         c.draw(draw);
         if(p.has("Draw Card")) {
             int amount=p.power("Draw Card"); p.remove("Draw Card");

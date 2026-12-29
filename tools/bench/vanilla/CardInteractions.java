@@ -17,7 +17,7 @@ import static sts1solver.fast.vanilla.CardIndex.*;
  * advances a persistent numerical state, and also imports each intermediate
  * decision to check that a resumed search can still take the same edge. */
 public final class CardInteractions {
-    private static final int END=0;
+    private static final int END=0,CHAOS=999;
     private static final String CASES=System.getProperty("vanilla.cases","");
     private static final int[] DECK={STRIKE_R,DEFEND_R,STRIKE_G,DEFEND_G,STRIKE_B,DEFEND_B,
             STRIKE_P,DEFEND_P,BASH,SHRUG_IT_OFF,ANGER,NEUTRALIZE,DEFLECT,SLICE};
@@ -28,6 +28,7 @@ public final class CardInteractions {
     private static int pick(int kind,int rank) { return kind+1000*rank; }
     private static Move decision(State s,int code) {
         if (code==END) return Move.END_TURN;
+        if (code==CHAOS) return Move.drink(0,-1);
         int kind=code%1000,rank=code/1000;
         if (kind==END) return Move.END_TURN.with(new int[]{rank});
         for (int i=0;i<s.hand.n;i++) {
@@ -60,6 +61,11 @@ public final class CardInteractions {
         }
         if (label.startsWith("puzzle-")) p.relics.add(new com.megacrit.cardcrawl.relics.CentennialPuzzle());
         if (label.startsWith("branch-")) p.relics.add(new com.megacrit.cardcrawl.relics.DeadBranch());
+        if (label.startsWith("branch-chaos-")) {
+            com.megacrit.cardcrawl.potions.DistilledChaosPotion potion=new com.megacrit.cardcrawl.potions.DistilledChaosPotion();
+            potion.setAsObtained(0);
+            p.potions.set(0,potion);
+        }
         if (label.startsWith("tongs-")) p.relics.add(new com.megacrit.cardcrawl.relics.WarpedTongs());
         if (label.startsWith("tongs-horn")) {
             m.currentHealth=3;
@@ -169,7 +175,7 @@ public final class CardInteractions {
                 if (!held) continue;
                 code=-code;
             }
-            step="step "+(i+1)+" "+(code%1000==END?"END":id(code%1000));
+            step="step "+(i+1)+" "+(code==CHAOS?"Distilled Chaos":code%1000==END?"END":id(code%1000));
             Move move=decision(prediction,code);
             State cold=VanillaCheck.capture();
             VanillaCompare.Physical resumed=new VanillaCompare.Physical();
@@ -251,7 +257,62 @@ public final class CardInteractions {
             throw new AssertionError("Bomb ID counter escaped the mirror");
     }
 
+    private static void exhaustQueues() {
+        // With no Branch the two draws must both fit. With Branch the
+        // generated card arrives first, including on failed automatic plays.
+        for(int top:new int[]{WOUND,DAZED,VOID_CARD,BURN,SLIMED,ASCENDERS_BANE,REGRET,CLASH,
+                TACTICIAN,REFLEX,SENTINEL,IMPERVIOUS,STRIKE_R,HAVOC}) {
+            for(String prefix:new String[]{"","branch-"})
+                deck(prefix+"havoc-exhaust-"+id(top),hand(FEEL_NO_PAIN,DARK_EMBRACE,DARK_EMBRACE,HAVOC,DEFEND_R),
+                        hand(top,WOUND,STRIKE_R,BASH,DEFEND_R),FEEL_NO_PAIN,DARK_EMBRACE,DARK_EMBRACE,HAVOC);
+        }
+        for(int lock:new int[]{BATTLE_TRANCE,BULLET_TIME}) {
+            for(int follow:new int[]{ESCAPE_PLAN,SCRAPE})
+                deck("blocked-draw-"+id(lock)+"-"+id(follow),hand(SHRUG_IT_OFF,lock,follow),
+                        hand(DEFEND_R,STRIKE_R,BASH,DEFEND_R,STRIKE_R),SHRUG_IT_OFF,lock,follow);
+            line("branch-double-fade-"+id(lock),hand(DARK_EMBRACE,FEEL_NO_PAIN,lock,DAZED,GHOSTLY_ARMOR),
+                    DARK_EMBRACE,FEEL_NO_PAIN,lock,END);
+            deck("trance-blocked-"+id(lock),hand(DARK_EMBRACE,lock,HAVOC,DEFEND_R),
+                    lock==BATTLE_TRANCE?hand(STRIKE_R,STRIKE_R,STRIKE_R,WOUND,BASH):hand(WOUND,BASH),
+                    DARK_EMBRACE,lock,HAVOC);
+        }
+        for(int top:new int[]{DAZED,ASCENDERS_BANE,WOUND,TACTICIAN,CLASH,SLIMED,SENTINEL,HAVOC}) {
+            deck("branch-chaos-"+id(top),hand(FEEL_NO_PAIN,DARK_EMBRACE,CORRUPTION,DEFEND_R),
+                    hand(top,STRIKE_R,DAZED,WOUND,BASH,DEFEND_R),
+                    FEEL_NO_PAIN,DARK_EMBRACE,CORRUPTION,CHAOS);
+            deck("branch-mayhem-"+id(top),hand(FEEL_NO_PAIN,DARK_EMBRACE,CORRUPTION,MAYHEM),
+                    hand(STRIKE_R,DEFEND_R,STRIKE_R,DEFEND_R,STRIKE_R,top,WOUND,BASH),
+                    FEEL_NO_PAIN,DARK_EMBRACE,CORRUPTION,MAYHEM,END);
+        }
+        deck("branch-chain-havoc",hand(FEEL_NO_PAIN,DARK_EMBRACE,HAVOC),
+                hand(HAVOC,DAZED,WOUND,BASH,STRIKE_R),FEEL_NO_PAIN,DARK_EMBRACE,HAVOC);
+        deck("havoc-evolve",hand(EVOLVE,DARK_EMBRACE,HAVOC),
+                hand(WOUND,DAZED,VOID_CARD,BASH),EVOLVE,DARK_EMBRACE,HAVOC);
+        deck("havoc-double",hand(DARK_EMBRACE,BURST,HAVOC),
+                hand(WOUND,STRIKE_R,DAZED,BASH),DARK_EMBRACE,BURST,HAVOC);
+        deck("branch-chaos-order",hand(DARK_EMBRACE,FEEL_NO_PAIN),
+                hand(HAVOC,INFLAME,POMMEL_STRIKE,STRIKE_R,WOUND,DAZED),DARK_EMBRACE,FEEL_NO_PAIN,CHAOS);
+        deck("branch-chaos-nested",hand(DARK_EMBRACE),
+                hand(HAVOC,HAVOC,INFLAME,WOUND,STRIKE_R,DEFEND_R,BASH),DARK_EMBRACE,CHAOS);
+        deck("mayhem-havoc-order",hand(MAYHEM,MAYHEM),
+                hand(STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,HAVOC,INFLAME,STRIKE_R),MAYHEM,MAYHEM,END);
+        deck("omni-havoc-order",hand(DARK_EMBRACE,OMNISCIENCE),
+                hand(WOUND,STRIKE_R,DAZED,HAVOC),DARK_EMBRACE,OMNISCIENCE);
+        deck("trance-evolve-fade",hand(EVOLVE,DARK_EMBRACE,BATTLE_TRANCE,DAZED,CARNAGE),
+                hand(DEFEND_R,DEFEND_R,DEFEND_R,WOUND,DAZED,STRIKE_R,BASH),EVOLVE,DARK_EMBRACE,BATTLE_TRANCE,END);
+        deck("branch-trance-shuffle",hand(DARK_EMBRACE,BATTLE_TRANCE,DAZED,GHOSTLY_ARMOR),
+                hand(STRIKE_R,DEFEND_R,STRIKE_R),DARK_EMBRACE,BATTLE_TRANCE,END);
+        deck("branch-mayhem-havoc",hand(DARK_EMBRACE,FEEL_NO_PAIN,MAYHEM),
+                hand(STRIKE_R,DEFEND_R,STRIKE_R,DEFEND_R,STRIKE_R,HAVOC,WOUND,BASH),
+                DARK_EMBRACE,FEEL_NO_PAIN,MAYHEM,END);
+        deck("branch-omni-wound",hand(DARK_EMBRACE,FEEL_NO_PAIN,OMNISCIENCE),
+                hand(WOUND),DARK_EMBRACE,FEEL_NO_PAIN,OMNISCIENCE);
+        deck("branch-fade-draw",hand(DARK_EMBRACE,FEEL_NO_PAIN,BATTLE_TRANCE,DAZED,ASCENDERS_BANE),
+                hand(STRIKE_R,DEFEND_R,STRIKE_R,VOID_CARD,DAZED),DARK_EMBRACE,FEEL_NO_PAIN,BATTLE_TRANCE,END);
+    }
+
     private static void red() {
+        exhaustQueues();
         line("blood",hand(RUPTURE,BLOODLETTING,BLOOD_FOR_BLOOD,MASTERFUL_STAB,HEMOKINESIS),
                 RUPTURE,BLOODLETTING,HEMOKINESIS,BLOOD_FOR_BLOOD,MASTERFUL_STAB,END);
         line("pain",hand(PAIN,PAIN,STRIKE_R,DEFEND_R,BLOOD_FOR_BLOOD),STRIKE_R,DEFEND_R,BLOOD_FOR_BLOOD,END);
@@ -265,6 +326,13 @@ public final class CardInteractions {
                 CORRUPTION,BURNING_PACT);
         line("branch-fiend",hand(FIEND_FIRE,BERSERK,STRIKE_R,DEFEND_R,BASH),FIEND_FIRE);
         line("branch-embrace",hand(DARK_EMBRACE,SECOND_WIND,DEFEND_R,DEFEND_R),DARK_EMBRACE,SECOND_WIND);
+        line("branch-trance-fade",hand(DARK_EMBRACE,BATTLE_TRANCE,CARNAGE),DARK_EMBRACE,BATTLE_TRANCE,END);
+        deck("branch-havoc-full",hand(CORRUPTION,HAVOC,BATTLE_TRANCE,DEFEND_R,DEFEND_R,DEFEND_R,DEFEND_R,
+                DEFEND_R,DEFEND_R,DEFEND_R),hand(STRIKE_R,STRIKE_R,DAZED),CORRUPTION,BATTLE_TRANCE,HAVOC);
+        deck("branch-havoc-dazed",hand(DARK_EMBRACE,HAVOC),hand(DAZED,STRIKE_R),DARK_EMBRACE,HAVOC);
+        line("trance-fade",hand(DARK_EMBRACE,BATTLE_TRANCE,CARNAGE),DARK_EMBRACE,BATTLE_TRANCE,END);
+        line("trance-exhaust",hand(DARK_EMBRACE,BATTLE_TRANCE,BURNING_PACT,DEFEND_R),
+                DARK_EMBRACE,BATTLE_TRANCE,BURNING_PACT,END);
         line("branch-full",hand(-BURNING_PACT,STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,
                 STRIKE_R,STRIKE_R,STRIKE_R),BURNING_PACT);
         line("free-exhaust",hand(SEVER_SOUL,DEFEND_R),SEVER_SOUL,END);

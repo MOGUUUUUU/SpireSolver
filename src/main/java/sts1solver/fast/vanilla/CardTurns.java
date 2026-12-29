@@ -115,21 +115,8 @@ final class CardTurns {
         if (amount>0) {
             // Each PlayTopCardAction reserves one card in the queue. A draw
             // from the first automatic play must not take the next one.
-            int[] queued=new int[amount];
-            for (int i=0;i<amount;i++) {
-                if (c.s.draw.n==0 && c.s.discard.n>0) c.shuffle();
-                if (c.s.draw.n==0) break;
-                queued[i]=c.s.draw.pop();
-                // PlayTopCardAction applies powers as it reserves each
-                // card. Mind Blast remembers the pile size at this point.
-                CardRules.refreshCard(c.s,c.s.card(queued[i]),false);
-            }
-            int queue=c.queueGeneration;
-            for (int i=0;i<amount && queued[i]!=0 && !c.s.ended && queue==c.queueGeneration;i++) {
-                c.s.vars.put("card.primed",queued[i]);
-                c.playAuto(queued[i],targets[i],true,false);
-                c.s.vars.remove("card.primed");
-            }
+            for (Unit target:targets) CardOps.queueTop(c,target,false);
+            c.playQueuedCards();
         }
         if (c.s.vars.has("card.weave") || c.s.vars.has("card.flurry"))
             c.s.vars.put("card.returnReady",1);

@@ -13,7 +13,6 @@ import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import java.util.Arrays;
-import sts1solver.fast.vanilla.CardIndex;
 import sts1solver.fast.vanilla.Face;
 import sts1solver.fast.vanilla.State;
 
@@ -24,15 +23,6 @@ import sts1solver.fast.vanilla.State;
  */
 public final class ReplayEquivalence {
     private ReplayEquivalence() {}
-
-    // Exhume offers the exhaust pile in pile order. Check the complete
-    // locked route, including generated cards and automatic plays.
-    static boolean canCompareFadeBatches(State root,State end) {
-        if(end.playedCards.n<root.playedCards.n) return false;
-        for(int i=root.playedCards.n;i<end.playedCards.n;i++)
-            if(end.card(end.playedCards.a[i]).kind==CardIndex.EXHUME) return false;
-        return true;
-    }
 
     static int[] batches(State s) {
         if(s.exhaust.n<2) return null;
@@ -52,8 +42,9 @@ public final class ReplayEquivalence {
     // Ghostly Armor has no card-specific effect when it fades. Its
     // upgraded form stays Ethereal. Digest includes the upgrade suffix,
     // which must survive the multiset comparison exactly.
-    private static boolean passiveFade(String token) {
+    static boolean passiveFade(String token) {
         return "Dazed".equals(token) || "Void".equals(token) ||
+                "Ghostly".equals(token) ||
                 "AscendersBane".equals(token) || "Clumsy".equals(token) ||
                 "Ghostly Armor".equals(token) || "Ghostly Armor+".equals(token);
     }

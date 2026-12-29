@@ -23,13 +23,19 @@ public final class Choices {
         public final String screen;
         public final int[] offered,picked,moved;
         public final String[] ids;
-        public final int[] upgrades;
-        Window(String type,State s,int[] original,int[] pick,int[] back) {
+        public final int[] upgrades,fadeTurns;
+        Window(String type,Combat c,int[] original,int[] pick,int[] back) {
+            State s=c.s;
             screen=type; offered=original.clone(); picked=pick; moved=back;
             ids=new String[original.length]; upgrades=new int[ids.length];
+            // Exhume temporarily removes other Exhumes from the grid.
+            // Capture the actual indices at this screen, even for autoplay.
+            fadeTurns="GRID".equals(type) && c.current!=0 && s.card(c.current).kind==CardIndex.EXHUME
+                    ?new int[ids.length]:null;
             for(int i=0;i<ids.length;i++) {
                 Face f=s.card(original[i]);
                 ids[i]=f.id; upgrades[i]=f.upgrades;
+                if(fadeTurns!=null && f.ethereal) fadeTurns[i]=f.fadedAt;
             }
         }
     }
@@ -182,7 +188,7 @@ public final class Choices {
                 c.s.hand.add(id);
             }
         }
-        if(tracing) windows.add(new Window(screen,c.s,offered,Arrays.copyOf(order,len),
+        if(tracing) windows.add(new Window(screen,c,offered,Arrays.copyOf(order,len),
                 first==count?EMPTY:Arrays.copyOfRange(order,first,count)));
         int[] result=len==0?EMPTY:new int[len];
         for(int i=0;i<len;i++) result[i]=offered[order[i]];

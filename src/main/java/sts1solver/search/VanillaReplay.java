@@ -119,8 +119,21 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
             refuse(step,"选牌界面 "+w.screen+" / "+kind);
             return false;
         }
+        int[] picks=w.picked;
+        if(w.fadeTurns!=null) picks=picks.clone();
         for(int j=0;j<w.ids.length;j++) {
-            AbstractCard card=offer.get(j);
+            int at=j;
+            if(w.fadeTurns!=null && w.fadeTurns[j]>0 && ReplayEquivalence.passiveFade(w.ids[j])) {
+                // VanillaCompare already bound each card before the play.
+                // Only accept a permutation inside this single fade batch.
+                at=offer.indexOf(physical.actual.get(w.offered[j]));
+                if(at<0 || !sameFadeRun(w,j,at)) {
+                    refuse(step,"发掘消耗牌不一致 "+w.ids[j]);
+                    return false;
+                }
+                for(int k=0;k<picks.length;k++) if(w.picked[k]==j) picks[k]=at;
+            }
+            AbstractCard card=offer.get(at);
             if(!w.ids[j].equals(card.cardID) || w.upgrades[j]!=card.timesUpgraded ||
                     kind!=Driver.SelectionKind.REWARD && !physical.bind(w.offered[j],card)) {
                 refuse(step,"选牌位置 "+(j+1)+" "+w.ids[j]+" / "+card.cardID);
@@ -128,11 +141,16 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
             }
         }
         List<AbstractCard> picked=new ArrayList<>(),moved=new ArrayList<>();
-        script.add(kind,offer,w,picked,moved);
+        script.add(kind,offer,w,picks,picked,moved);
         if(answer && !Driver.resolveSelection(picked,moved)) {
             refuse(step,"选择被拒绝 "+Driver.lastSelectionFailure());
             return false;
         }
+        return true;
+    }
+    private static boolean sameFadeRun(Choices.Window w,int from,int to) {
+        for(int i=Math.min(from,to);i<=Math.max(from,to);i++)
+            if(w.fadeTurns[i]!=w.fadeTurns[from] || !ReplayEquivalence.passiveFade(w.ids[i])) return false;
         return true;
     }
     private static final class Script {
@@ -157,7 +175,7 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
                 cards.add(card);
             }
         }
-        void add(Driver.SelectionKind kind,List<AbstractCard> offer,Choices.Window w,
+        void add(Driver.SelectionKind kind,List<AbstractCard> offer,Choices.Window w,int[] indices,
                  List<AbstractCard> picks,List<AbstractCard> back) {
             if(kinds.length()>0) {
                 for(StringBuilder text:new StringBuilder[]{ids,names,uuids,prints,kinds,offered,moved,
@@ -166,7 +184,15 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
             kinds.append(kind.name());
             offered.append(Driver.stateRunOf(offer));
             clicks(kind,offer,w.moved,back,backNames,backPrints,Collections.<AbstractCard>emptyList());
-            clicks(kind,offer,w.picked,picks,names,prints,back);
+            if(w.fadeTurns!=null && indices.length==1 && w.fadeTurns[indices[0]]>0 &&
+                    ReplayEquivalence.passiveFade(w.ids[indices[0]])) {
+                int at=indices[0],lo=at,hi=at+1;
+                while(lo>0 && sameFadeRun(w,lo-1,lo)) lo--;
+                while(hi<offer.size() && sameFadeRun(w,hi-1,hi)) hi++;
+                picks.add(offer.get(at));
+                names.append(offer.get(at).name);
+                prints.append(Driver.fadeChoice(offer,lo,hi,at));
+            } else clicks(kind,offer,indices,picks,names,prints,back);
             anyMoves|=!back.isEmpty();
             ids.append(Driver.namesOf(picks)); uuids.append(Driver.uuidsOf(picks));
             moved.append(Driver.namesOf(back)); backIds.append(Driver.uuidsOf(back));
@@ -258,10 +284,8 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         if(result.potionsUsed!=route.used || result.potionHpSpent!=route.price) {
             reason="药水数量或估值不一致"; return null;
         }
-        if(ReplayEquivalence.canCompareFadeBatches(states.get(0),states.get(states.size()-1))) {
-            for(int i=0;i<steps.size();i++)
-                steps.get(i).fadedBatches=ReplayEquivalence.batches(states.get(i+1));
-        }
+        for(int i=0;i<steps.size();i++)
+            steps.get(i).fadedBatches=ReplayEquivalence.batches(states.get(i+1));
         result.startHp=states.get(0).player.hp;
         result.goldDelta=route.goldDelta;
         result.curses=route.curses;

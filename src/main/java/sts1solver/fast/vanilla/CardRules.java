@@ -225,24 +225,6 @@ public final class CardRules {
             }
     }
 
-    /** The current card reaches its destination before the next member
-     * of the native card queue starts resolving. */
-    public static void afterCleanup(Combat c,Face f) {
-        State s=c.s;
-        flush(c);
-        if (f.kind==OMNISCIENCE && s.vars.has("card.omniscience")) {
-            int id=s.vars.get("card.omniscience");
-            s.vars.remove("card.omniscience");
-            CardWatcher.playCopies(c,id,f.magic);
-        }
-        if (f.kind==HAVOC && s.vars.has("card.havoc")) {
-            int id=s.vars.get("card.havoc"),target=s.vars.get("card.havoc.target");
-            s.vars.remove("card.havoc");
-            s.vars.remove("card.havoc.target");
-            c.playAuto(id,s.enemy(target),true,false);
-        }
-    }
-
     public static void onDraw(Combat c,Face f) {
         State s=c.s;
         s.vars.remove("card.cachedOrbs");
@@ -328,6 +310,7 @@ public final class CardRules {
                 if (c.s.ended) continue;
                 if (effect>0) c.draw(effect);
                 else if (effect==Integer.MIN_VALUE) c.gainBlock(c.player(),6);
+                else if (effect==JUGGERNAUT_HIT) pending(c,effect);
                 else if (effect<0) splash(c,-effect);
                 else c.scry(3);
             }
@@ -600,7 +583,10 @@ public final class CardRules {
         // play. Refresh before the card leaves the hand.
         refreshBody(c.s);
         Unit p=c.player();
-        if (p.has("Juggernaut")) later(c,JUGGERNAUT_HIT);
+        if (p.has("Juggernaut")) {
+            if (c.turnDraw) enqueueDraw(c,JUGGERNAUT_HIT);
+            else later(c,JUGGERNAUT_HIT);
+        }
         if (p.has("WaveOfTheHandPower")) allDebuff(c,"Weakened",p.power("WaveOfTheHandPower"));
     }
 

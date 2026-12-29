@@ -25,7 +25,45 @@ public final class Combat {
     // A ClearCardQueueAction cancels pending automatic plays, including
     // untargeted copies. Plays queued afterwards belong to a new batch.
     int queueGeneration;
-    void clearCardQueue() { queueGeneration++; }
+    void clearCardQueue() { queueGeneration++; firstAuto=lastAuto=null; }
+    // PlayTopCardAction and Omniscience append to the card queue. Burst
+    // and other immediate copies go in front of these entries.
+    private static final class QueuedCard {
+        final int serial,energy;
+        final Unit target;
+        final boolean randomTarget;
+        QueuedCard next;
+        QueuedCard(int serial,int energy,Unit target,boolean randomTarget) {
+            this.serial=serial; this.energy=energy;
+            this.target=target; this.randomTarget=randomTarget;
+        }
+    }
+    private QueuedCard firstAuto,lastAuto;
+    private boolean playingQueue;
+    void queueAuto(int serial,Unit target,boolean randomTarget) {
+        QueuedCard card=new QueuedCard(serial,s.energy,target,randomTarget);
+        if(lastAuto==null) firstAuto=card;
+        else lastAuto.next=card;
+        lastAuto=card;
+    }
+    void playQueuedCards() {
+        if(playingQueue) return;
+        playingQueue=true;
+        try {
+            while(firstAuto!=null && !s.ended && !forceEnd && !s.vars.has("card.end")) {
+                QueuedCard card=firstAuto;
+                firstAuto=card.next;
+                if(firstAuto==null) lastAuto=null;
+                Unit target=card.randomTarget?randomEnemy():card.target;
+                if(!card.randomTarget) s.vars.put("card.primed",card.serial);
+                playAuto(card.serial,target,true,s.card(card.serial).purge,card.energy);
+                s.vars.remove("card.primed");
+            }
+        } finally {
+            firstAuto=lastAuto=null;
+            playingQueue=false;
+        }
+    }
     private Unit[] deferredDeaths;
     boolean poisonBatch,turnBatch,turnDraw,pendingSuicides;
     private int deathCount,deathHead,scheduledDeaths;
@@ -516,7 +554,12 @@ public final class Combat {
         }
     }
     public void draw(int amount) {
-        if(amount<=0 || s.ended || player().has("No Draw")) return;
+        if(amount<=0 || s.ended || player().has("No Draw")) {
+            // DrawCardAction clears history even when the draw is blocked.
+            // A nested action still has to preserve the parent's batch.
+            if(!drawing) s.drawn.clear();
+            return;
+        }
         event();
         int[] parent=drawing?s.drawn.array():null;
         s.drawn.clear();
@@ -893,9 +936,10 @@ public final class Combat {
         if(serial==0 || s.ended) return;
         s.hand.remove(serial); s.limbo.remove(serial);
         Face f=s.card(serial);
-        // GameActionManager keeps the pre-rolled target. A dead target
-        // or an unplayable card runs UseCardAction with triggers disabled.
-        if(forceEnd || f.aimed() && (m==null || !m.alive()) ||
+        // A pre-rolled target that died fails canUse. A null target
+        // during a boss revival reaches the later target check in use().
+        boolean missingTarget=m==null?f.target==Face.SELF_AND_ENEMY:f.aimed() && !m.alive();
+        if(forceEnd || missingTarget ||
                 (f.type==Face.ATTACK && player().has("Entangled") || f.turnCost==-2 ||
                 !ItemRules.canPlay(this,f) || !CardRules.canPlay(this,f,m)) &&
                 !ItemRules.unplayableOverride(this,f)) {
@@ -904,8 +948,12 @@ public final class Combat {
             if(f.exhaustOnce || f.free) {
                 f=s.edit(serial); f.exhaustOnce=false; f.free=false;
             }
-            if(ItemRules.shouldExhaust(this,f,vanish)) exhaust(serial);
-            else addDiscard(serial);
+            if(ItemRules.shouldExhaust(this,f,vanish)) {
+                exhaust(serial);
+                // A failed autoplay (e.g. Havoc on Dazed) skips use()
+                // and its cleanup. Settle the exhaust triggers here.
+                CardRules.flush(this);
+            } else addDiscard(serial);
             return;
         }
         use(serial,m,free,true,purge,queuedEnergy);
@@ -938,6 +986,10 @@ public final class Combat {
             if(f.type==Face.SKILL) s.skills++;
             if(f.type==Face.POWER) s.powers++;
             s.playedCards.add(serial); s.playedThisTurn.add(serial);
+            // GameActionManager records the play before checking for a
+            // missing enemy. Only an ExhaustCardEffect is shown, without
+            // AbstractPlayer.useCard or a transfer to the exhaust pile.
+            if(autoplay && m==null && f.target==Face.ENEMY) return;
             int copies=copies(f),firstCopy=s.count()+1,queue=queueGeneration;
             // The duplication powers create queue entries before this
             // card's damage, upgrades and draw actions resolve. A Claw
@@ -980,7 +1032,7 @@ public final class Combat {
             // be visible before the next decision. Resolve block queued
             // by the hit before subsequent discard triggers (Tingsha).
             EnemyRules.flush(this);
-            CardRules.afterCleanup(this,s.card(serial));
+            CardRules.flush(this);
             EnemyRules.flush(this);
             flushDeaths();
             if(delayedFinish) finishQueue();
@@ -997,6 +1049,7 @@ public final class Combat {
             depth--;
             current=prev; auto=prevAuto; duplicate=prevDup; x=prevX;
         }
+        if(depth==0 && firstAuto!=null) playQueuedCards();
     }
     private void cleanup(int serial,boolean purge) {
         Face f=s.card(serial);
@@ -1026,6 +1079,7 @@ public final class Combat {
     }
     private void transition(Move move,boolean trace,int[] ranks,boolean enumerated) {
         kernelSteps=1;
+        firstAuto=lastAuto=null;
         impulseCount=reapAmount=events=depth=0;
         if(reactionCount>0) { Arrays.fill(reactions,0,reactionCount,null); reactionCount=0; }
         pendingSuicides=turnDraw=turnBatch=orbBatch=flushingDeaths=delayedFinish=forceEnd=drawing=endingDiscard=poisonBatch=area=enemyActing=gambling=false;

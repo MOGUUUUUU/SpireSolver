@@ -135,16 +135,10 @@ final class ItemPotions {
         // Draw-on-play and a kill therefore cannot replace a queued card.
         Unit[] targets=new Unit[count];
         for(int i=0;i<count;i++) targets[i]=c.randomEnemy();
-        int[] cards=new int[count];
-        int size=0,energy=s.energy;
         boolean prior=c.drawing;
         c.drawing=true;
         try {
-            while(size<count && !s.ended && s.draw.n+s.discard.n>0) {
-                if(s.draw.n==0) c.shuffle();
-                if(s.draw.n==0) break;
-                cards[size++]=s.draw.pop();
-            }
+            for(Unit target:targets) CardOps.queueTop(c,target,false);
         } finally { c.drawing=prior; }
         // Toy Ornithopter queues HealAction immediately after the potion's
         // actions. It runs before cardQueue can start playing the cards.
@@ -152,9 +146,7 @@ final class ItemPotions {
         // A Melange scry goes behind all the PlayTopCardActions, but is
         // still an action and runs before the first queued card is used.
         if(!prior) CardRules.afterDrawAction(c);
-        int queue=c.queueGeneration;
-        for(int i=0;i<size && !s.ended && queue==c.queueGeneration;i++)
-            c.playAuto(cards[i],targets[i],true,false,energy);
+        c.playQueuedCards();
     }
 
     private static void randomize(State s) {
