@@ -84,6 +84,9 @@ public final class RouteMetricsTest {
         RouteMetrics mix = RouteMetrics.preview(drinks, 62, 0);
         assert mix.budget().contains("用药 3 瓶（火焰药水 ×2、力量药水）");
         assert RouteMetrics.previewTurn(drinks, 0, 1, 62, 2).potionNames.equals(mix.potionNames);
+        assert RouteMetrics.worldlines(8437392,7200).equals("已遍历 8.44 m 世界线 · 1.17 m /s");
+        assert RouteMetrics.worldlines(123110,1000).equals("已遍历 123.11 k 世界线 · 123.11 k /s");
+        assert RouteMetrics.worldlines(0,0).equals("已遍历 0 世界线 · — /s");
         assert RouteMetrics.speed(123, 250).equals("492 节点/秒");
         assert RouteMetrics.speed(1, 0).equals("— 节点/秒");
         assert RouteMetrics.speed(7, .5).equals("14000 节点/秒");

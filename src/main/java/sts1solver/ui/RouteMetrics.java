@@ -94,6 +94,9 @@ public final class RouteMetrics {
         return budget(true);
     }
 
+    int goldDelta() { return goldDelta; }
+    boolean hasPassiveUse() { return passive; }
+
     String lossText() {
         return "HP 变化 "+signed(currentDelta)+" / "+signed(-loss);
     }
@@ -105,6 +108,16 @@ public final class RouteMetrics {
                 + (potions==0?"":"    ·    用药 " + potions + (passive?" 次":" 瓶"))
                 + (showNames && !potionNames.isEmpty() ? "（" + potionNames + "）" : "")
                 + (endHp < 0 ? "" : "    ·    剩余 " + endHp + " HP");
+    }
+
+    private static String compact(double value) {
+        if(value < 1000) return Long.toString(Math.round(value));
+        boolean millions=value>=1000000;
+        return String.format(java.util.Locale.ROOT,"%,.2f",value/(millions?1000000:1000))+(millions?" m":" k");
+    }
+
+    public static String worldlines(long nodes, double millis) {
+        return "已遍历 "+compact(nodes)+" 世界线 · "+(millis>0?compact(nodes*1000.0/millis):"—")+" /s";
     }
 
     public static String speed(long nodes, double millis) {

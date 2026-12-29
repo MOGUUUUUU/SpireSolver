@@ -1,6 +1,7 @@
 package sts1solver.ui;
 
 import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.File;
 import sts1solver.Gameplay.Bottle;
 import sts1solver.fast.vanilla.GrowthPolicy.Source;
@@ -16,15 +17,121 @@ public class BattleViewTest {
         new File("dist").mkdirs();
         ImageIO.write(view.image,"png",new File("dist/"+name+".png"));
     }
+    private static void checkAvatars() throws Exception {
+        State s=new State();
+        check(s.showAvatar && BattleAvatar.Hero.find("MODDED")==null && BattleAvatar.Hero.find(null)==null,
+                "Default on, native characters only");
+        check(BattleAvatar.frame(89)==0 && BattleAvatar.frame(90)==1 &&
+                BattleAvatar.frame(1799)==19 && BattleAvatar.frame(1800)==0,"Animation loop");
+        for(BattleAvatar.Hero hero:BattleAvatar.Hero.values()) {
+            check(BattleAvatar.Hero.find(hero.name())==hero,"Live class lookup");
+            s.status="搜索中";
+            check(hero.clip(s).equals(hero.thinking),"Searching");
+            s.status="可执行";
+            check(hero.clip(s).equals(hero.thinking),"Ready is not optimal");
+            s.status="已最优";
+            check(hero.clip(s).equals(hero.victory),"Proven");
+            s.status="执行中";
+            s.play=true;
+            check(hero.clip(s).equals(hero.thinking),"No victory for unverified play");
+            s.won=true;
+            check(hero.clip(s).equals(hero.victory),"Playing verified winner");
+            s.play=s.won=false;
+            s.status="求解失败";
+            check(hero.clip(s).equals(hero.failed),"Failure");
+            s.showAvatar=false;
+            check(hero.clip(s)==null,"Hidden");
+            s.showAvatar=true;
+            s.collapsed=true;
+            check(hero.clip(s)==null,"Collapsed");
+            s.collapsed=false;
+            for(String path:new String[]{hero.failed,hero.thinking,hero.victory}) {
+                BufferedImage strip=ImageIO.read(BattleAvatar.class.getResource(path));
+                check(strip.getWidth()==1440 && strip.getHeight()==72 && strip.getColorModel().hasAlpha(),path);
+            }
+        }
+        check(BattleAvatar.Hero.DEFECT.failed.endsWith("_question.png") &&
+                BattleAvatar.Hero.DEFECT.victory.endsWith("_accept.png") &&
+                BattleAvatar.Hero.IRONCLAD.victory.endsWith("_strike.png"),"Revision 3 clips");
+    }
+    private static void preview(BattleView view,State s,BattleAvatar.Hero hero) throws Exception {
+        int x=BattleAvatar.left(s.width), y=BattleAvatar.top(s.height);
+        check(x>388 && x+72<s.width-8 && y>s.height-115 && y+72<s.height-20,"Avatar bounds");
+        for(int i=x;i<x+72;i++) for(int j=y;j<y+72;j++)
+            check("panel".equals(view.at(i,j)),"Avatar is decorative");
+        BufferedImage strip=ImageIO.read(BattleAvatar.class.getResource(hero.clip(s)));
+        java.awt.Graphics2D g=view.image.createGraphics();
+        g.drawImage(strip,x,y,x+72,y+72,0,0,72,72,null);
+        g.dispose();
+    }
     private static int iconX(BattleView view,int mid,int color) {
         for(int x=550;x<800;x++) for(int y=mid-6;y<=mid+6;y++)
             if((view.image.getRGB(x,y)&0xffffff)==color) return x;
         return -1;
     }
     private static boolean hasRed(BattleView view,int x,int y,int w,int h) {
+        return hasColor(view,x,y,w,h,RED);
+    }
+    private static boolean hasColor(BattleView view,int x,int y,int w,int h,int color) {
         for(int i=x;i<x+w;i++) for(int j=y;j<y+h;j++)
-            if((view.image.getRGB(i,j)&0xffffff)==RED) return true;
+            if((view.image.getRGB(i,j)&0xffffff)==color) return true;
         return false;
+    }
+    private static void checkFooter() {
+        State s=new State();
+        s.hasPlan=s.ready=s.refine=s.autoSearch=true;
+        s.limit=100;
+        for(int w:new int[]{520,560,561,620,700,820,1024}) {
+            s.width=w;
+            s.collapsed=w==520;
+            s.height=s.collapsed?152:354;
+            BattleView v=new BattleView(s);
+            int mid=s.collapsed?103:s.height-69;
+            int last=s.collapsed?w-12:BattleAvatar.left(w);
+            int turn=0, battle=0, aux=0, end=0;
+            for(int x=0;x<w;x++) {
+                if("restart".equals(v.at(x,mid-20))) {
+                    check("refine".equals(v.at(x,mid+20)) && x>=128 && turn==0,"Search column");
+                    aux++;
+                }
+                if("turn".equals(v.at(x,mid))) {
+                    check(aux>=80 && battle==0 && x<last,"Turn position");
+                    turn++;
+                    end=x;
+                }
+                if("battle".equals(v.at(x,mid))) {
+                    check(turn>=90 && x>end+6 && x<last,"Battle position");
+                    battle++;
+                }
+            }
+            check(turn>=90 && battle>=100,"Both execution labels fit at "+w);
+        }
+        s.width=560;
+        int[] amounts={74,75,89,90,100};
+        int[] colors={0x597b96,GOLD,GOLD,RED,RED};
+        for(int i=0;i<amounts.length;i++) {
+            s.memory=amounts[i];
+            BattleView v=new BattleView(s);
+            check(hasColor(v,210,335,32,4,colors[i]),"Heap threshold "+amounts[i]);
+            check(!hasColor(v,BattleAvatar.left(560),335,72,4,colors[i]),"Heap ends before avatar");
+        }
+    }
+    private static void checkDecorations() {
+        State s=new State();
+        s.opacity=60;
+        s.side="growth";
+        s.own("Wish");
+        s.potionsAllowed=false;
+        s.summary=RouteMetrics.projected(new sts1solver.fast.TurnPlanner.Estimate(-2,1,1,25,
+                sts1solver.fast.VictoryOrder.HP_FIRST),60,"格挡药水");
+        BattleView v=new BattleView(s);
+        for(int x:new int[]{0,s.width+GAP}) {
+            check(v.image.getRGB(x,0)==0,"Top highlight clipped to rounded corners");
+            check((v.image.getRGB(x+5,100)>>>24)==153,"Background respects opacity");
+        }
+        check(hasColor(v,680,22,20,12,GREEN) && !hasColor(v,610,22,20,12,POTION),"Header indicators");
+        check(!hasRed(v,96,65,692,36) && hasColor(v,96,65,692,36,0xf0c277),"Healing and gold");
+        check(hasColor(v,96,65,692,36,POTION),"Teal summary bottle");
     }
     private static void checkFit() {
         BattleBounds b=new BattleBounds();
@@ -73,6 +180,9 @@ public class BattleViewTest {
             check(!selector(id),"Unexpected dropdown for "+id);
         check(selector("hp1") && selector("slot12"),"Potion dropdowns");
         checkFit();
+        checkFooter();
+        checkDecorations();
+        checkAvatars();
         // Resolve the game adapter and MTS entry points against the installed libraries.
         for(String name:new String[]{"sts1solver.SolverMod","sts1solver.Gameplay",
                 "sts1solver.ui.BattlePanel","sts1solver.ui.BattleInput"}) {
@@ -82,10 +192,9 @@ public class BattleViewTest {
         s.autoSearch=s.won=s.ready=s.hasPlan=s.refine=true;
         s.summary=new RouteMetrics(3,4,1,65,9,"火焰药水");
         s.outcome=s.summary.budget();
-        s.speed=RouteMetrics.speed(12846,28);
-        s.status="当前最佳";
-        s.message="预计获胜     第 1 / 10 步";
-        s.details="12846 个候选 · 已回放    ·    28 ms    ·    未证明全局最优";
+        s.status="可执行";
+        s.message=RouteMetrics.worldlines(12846,28);
+        s.elapsed="已用 0 秒";
         s.memory=846; s.limit=2048;
         s.turns.add(new Turn(new RouteRow("第 1 回合","HP 69 → 67","",true,"",8,5,2,3,0))
             .add("痛击 → 大颚虫",ATTACK,0).add("防御",SKILL,1).add("结束回合",MUTED,2));
@@ -110,29 +219,39 @@ public class BattleViewTest {
         boolean skillBorder=false;
         for(int x=104;x<540;x++) if((skillView.image.getRGB(x,118)&0xffffff)==SKILL) skillBorder=true;
         check(skillBorder,"Active skill border");
+        s.current=2;
+        BattleView ending=new BattleView(s);
+        check(hasColor(ending,275,118,165,28,0xaecce1) && hasColor(ending,320,121,76,22,0xffffff),
+                "End turn gets a bright outline and white text when next");
+        check(hasColor(view,110,122,105,20,0xffffff),"Next attack has white text");
+        check(hasColor(view,104,222,30,28,POTION),"Action bottle matches summary");
         s.current=0;
         check(!hasRed(view,20,115,540,35),"No combat stats on the left or inside actions");
         check(!hasRed(view,620,214,171,44),"Unchanged HP is neutral");
         check(view.maxScroll==0,"Three normal turns must fit");
-        check("potion".equals(view.at(575,24)),"Header");
+        check("potion".equals(view.at(650,24)),"Header");
         for(int x=0;x<s.width;x++) check(!"relic".equals(view.at(x,25)),"No relic menu");
-        check("turn".equals(view.at(160,393)) && "battle".equals(view.at(285,393)),"Execution buttons");
+        check("turn".equals(view.at(450,371)) && "battle".equals(view.at(625,371)),"Execution buttons");
         check("autoSearch".equals(view.at(86,350)) && "autoPlay".equals(view.at(86,393)),"Toggles");
-        check("restart".equals(view.at(145,345)),"Restart");
-        check("refine".equals(view.at(285,345)),"Continue improving a verified win");
+        check("restart".equals(view.at(220,351)),"Restart");
+        check("refine".equals(view.at(220,391)),"Continue improving a verified win");
         s.paused=true;
         BattleView paused=new BattleView(s);
-        check("search".equals(paused.at(145,345)) && "restart".equals(paused.at(285,345)),"Resume takes priority");
+        check("search".equals(paused.at(220,351)) && "restart".equals(paused.at(220,391)),"Resume takes priority");
         s.paused=false;
         s.ready=false;
-        check(!"refine".equals(new BattleView(s).at(285,345)),"No refinement on a stale board");
+        check(!"refine".equals(new BattleView(s).at(220,391)),"No refinement on a stale board");
         s.ready=true;
         check("size".equals(view.at(812,432)),"Resize");
+        check(s.hint().isEmpty(),"Ready status keeps elapsed time inline without a verification hint");
+        preview(view,s,BattleAvatar.Hero.IRONCLAD);
         save(view,"battle");
         check(!hasRed(view,420,273,370,35),"Idle status has no turn stats");
-        s.play=true; s.status="执行中"; s.current=1; s.message="预计获胜     第 2 / 10 步";
+        check(hasColor(view,730,275,70,32,0x98a3b5),"Elapsed time aligned right");
+        s.play=true; s.elapsed=""; s.details=s.message; s.status="执行中"; s.current=1; s.message="预计获胜     第 2 / 10 步";
         BattleView playing=new BattleView(s);
         check(hasRed(playing,420,273,370,35),"Execution shows current turn's broken shield");
+        preview(playing,s,BattleAvatar.Hero.IRONCLAD);
         save(playing,"execution");
         s.current=7;
         BattleView later=new BattleView(s);
@@ -140,25 +259,31 @@ public class BattleViewTest {
         s.width=560; s.height=354; s.scroll=0;
         BattleView scrolled=new BattleView(s);
         check(scrolled.actualScroll==0 && !hasRed(scrolled,320,188,210,35),"Follow execution while scrolled");
-        s.width=820; s.height=440; s.current=0; s.play=false; s.status="当前最佳";
-        s.message="预计获胜     第 1 / 10 步";
+        s.width=820; s.height=440; s.current=0; s.play=false; s.status="可执行";
+        s.message=RouteMetrics.worldlines(12846,28); s.elapsed="已用 0 秒"; s.details="";
         State failed=new State();
         failed.noWin=failed.hasPlan=true;
         failed.memory=s.memory; failed.limit=s.limit;
-        failed.speed=s.speed;
         failed.outcome="未找到通过校验的获胜路线";
-        failed.status="未找到胜局";
+        failed.status="求解失败";
         failed.message="可调整药水策略或延长搜索时间";
         failed.details="本轮搜索结束    ·    未证明必败";
         BattleView loss=new BattleView(failed);
         check(hasRed(loss,128,65,660,36) && hasRed(loss,22,272,82,25),"No win is red");
+        preview(loss,failed,BattleAvatar.Hero.DEFECT);
         save(loss,"no-win");
         State narrow=new State();
         narrow.width=560; narrow.height=354; narrow.search=true;
         narrow.summary=new RouteMetrics(1,0,3,69,27,"火焰药水 ×2、力量药水、测试长名称");
+        narrow.status="搜索中";
+        narrow.message=RouteMetrics.worldlines(123110,1000);
+        narrow.elapsed="已用 12 秒";
+        narrow.memory=1600; narrow.limit=2048;
         narrow.outcome=narrow.summary.budget();
         narrow.turns.add(s.turns.get(0));
         BattleView compact=new BattleView(narrow);
+        preview(compact,narrow,BattleAvatar.Hero.THE_SILENT);
+        save(compact,"battle-narrow");
         check(!hasRed(compact,128,65,410,48),"Zero damage stays neutral");
         check(hasRed(compact,350,124,180,40),"Compact broken shield is red");
         s.bottles.add(new Bottle("火焰药水","Fire Potion",Mode.SMART,9));
@@ -167,9 +292,10 @@ public class BattleViewTest {
         s.side="potion";
         view=new BattleView(s);
         int left=s.width+GAP;
-        check("slot0".equals(view.at(left+188,80)) && "potion".equals(view.at(575,24)),"Right sidebar offset");
+        check("slot0".equals(view.at(left+188,80)) && "potion".equals(view.at(650,24)),"Right sidebar offset");
         check("slot1".equals(view.at(left+40,144)) && "hp1".equals(view.at(left+198,144)),"Mode and HP");
         check(!"hp2".equals(view.at(left+198,209)),"Disabled potion cannot set estimate");
+        preview(view,s,BattleAvatar.Hero.IRONCLAD);
         save(view,"potions");
         s.dropdown="hp1";
         view=new BattleView(s);
@@ -184,10 +310,10 @@ public class BattleViewTest {
         s.closeMenu();
         s.settling=true;
         view=new BattleView(s);
-        check(!"slot0".equals(view.at(left+188,80)) && !"restart".equals(view.at(145,345)),
+        check(!"slot0".equals(view.at(left+188,80)) && !"restart".equals(view.at(220,371)),
               "Stopped actions must finish settling before policy changes or a replacement search");
-        check(!"autoPlay".equals(view.at(86,393)) && !"turn".equals(view.at(160,393))
-              && !"battle".equals(view.at(285,393)) && !"refine".equals(view.at(285,345)),
+        check(!"autoPlay".equals(view.at(86,393)) && !"turn".equals(view.at(450,371))
+              && !"battle".equals(view.at(625,371)) && !"refine".equals(view.at(220,391)),
               "No action or auto-play toggle can bypass an outstanding settlement");
         check("close".equals(view.at(s.width+SIDE-42,28)),"A stopped execution does not lock the sidebar");
         s.side="growth";
@@ -199,6 +325,7 @@ public class BattleViewTest {
         view=new BattleView(s);
         check("hpFirst".equals(view.at(left+70,115)) && "goldFirst".equals(view.at(left+180,115)),
                 "Both thief priorities are clickable");
+        preview(view,s,BattleAvatar.Hero.IRONCLAD);
         save(view,"growth");
         check(Source.WISH.key(false).equals(view.at(left+125,185)) &&
               Source.WISH.key(true).equals(view.at(left+214,185)),"Owned card has two independent budgets");
@@ -220,7 +347,17 @@ public class BattleViewTest {
         s.sideScroll=0;
         s.side="settings"; s.seconds=10; s.pace=AutoPace.IMMEDIATE;
         view=new BattleView(s);
+        preview(view,s,BattleAvatar.Hero.WATCHER);
         save(view,"settings");
+        check("repository".equals(view.at(left+136,273)),"Centered star opens GitHub");
+        check(view.at(left+136,306).isEmpty(),"No repository URL row below star");
+        s.hover="repository";
+        BattleView starHover=new BattleView(s);
+        preview(starHover,s,BattleAvatar.Hero.WATCHER);
+        save(starHover,"settings-star-hover");
+        check(hasColor(starHover,left+20,256,230,34,0xffe484) || hasColor(starHover,left+20,256,230,34,0xffe599),
+                "Hovering the star lights it up in warm gold");
+        s.hover="";
         check("mode".equals(view.at(left+130,29)),"Search mode selector");
         s.dropdown="mode";
         BattleView modes=new BattleView(s);
@@ -233,6 +370,7 @@ public class BattleViewTest {
         check("pick:seconds:0".equals(menu.at(left+188,113)) &&
                 "pick:seconds:600".equals(menu.at(left+188,311)),"Time dropdown bounds");
         check(s.seconds==10,"Opening the menu leaves the value unchanged");
+        preview(menu,s,BattleAvatar.Hero.WATCHER);
         save(menu,"dropdown");
         s.closeMenu();
         check("立即".equals(BattleView.choiceLabel("pace",AutoPace.IMMEDIATE))
@@ -246,20 +384,21 @@ public class BattleViewTest {
                 check(view.image.getWidth()==width+SIDE,"Side width");
                 check(view.at(width+6,30).isEmpty(),"The gutter must not capture clicks");
                 check("close".equals(view.at(width+SIDE-42,28)),"Close is always on the right");
-                check("turn".equals(view.at(162,s.height-46)),"Sidebar leaves combat actions accessible");
+                check("turn".equals(view.at(width==560?290:450,s.height-69)),"Sidebar leaves combat actions accessible");
                 if(kind.equals("settings")) {
-                    String[] controls={"seconds","pace","export"};
+                    String[] controls={"seconds","pace","avatar","export"};
                     for(int i=0;i<controls.length;i++) {
                         int y=77+i*48;
                         check(controls[i].equals(view.at(width+SIDE-60,y)),"Settings control "+controls[i]);
                     }
-                    check("repository".equals(view.at(width+SIDE-60,226)),"Open GitHub from settings");
+                    check("repository".equals(view.at(width+SIDE-60,274)),"Open GitHub from settings");
                     check(view.at(width+SIDE-60,330).isEmpty(),"Compact settings leave the game clickable");
                     for(String choice:new String[]{"pace","seconds"}) {
                         s.dropdown=choice;
                         BattleView opened=new BattleView(s);
                         check("close".equals(opened.at(width+SIDE-42,28)),"Dropdown never covers close");
-                        check(!"repository".equals(opened.at(width+SIDE-60,226)),"Menu hides the external link");
+                        check(!"repository".equals(opened.at(width+SIDE-60,274)),"Menu hides the external link");
+                        check(!"avatar".equals(opened.at(width+SIDE-32,173)),"Menu covers avatar toggle");
                         if(choice.equals("pace")) {
                             check(("pick:pace:"+AutoPace.IMMEDIATE).equals(opened.at(width+SIDE-60,162))
                                     && "pick:pace:0".equals(opened.at(width+SIDE-60,190)),"Immediate and zero hits");
@@ -274,15 +413,20 @@ public class BattleViewTest {
         s.current=8; s.scroll=-1;
         view=new BattleView(s);
         check(view.actualScroll>0 && view.maxScroll>0,"Narrow wrapping and current action follow");
-        check("battle".equals(view.at(285,310)),"Small panel hit map");
+        check(hasColor(view,380,130,150,24,GOLD) && hasColor(view,28,130,70,24,0x7ac0eb),
+                "Wrapped turn keeps its title and statistics in view");
+        check("battle".equals(view.at(405,285)),"Small panel hit map");
+        preview(view,s,BattleAvatar.Hero.THE_SILENT);
+        save(view,"battle-wrapped");
         s.play=true; s.ready=false; s.autoSearch=false; s.collapsed=true;
-        s.height=152; s.width=520;
+        s.height=152; s.width=520; s.status="执行中";
         view=new BattleView(s);
-        check("halt".equals(view.at(175,125)) && !"autoPlay".equals(view.at(92,125)),"Stop, auto-search prerequisite");
+        check("halt".equals(view.at(380,103)) && !"autoPlay".equals(view.at(92,125)),"Stop, auto-search prerequisite");
         check("fold".equals(view.at(466,27)),"Expand");
+        save(view,"battle-collapsed");
         s.collapsed=false; s.width=820; s.height=440; s.play=false; s.search=true;
         view=new BattleView(s);
-        check("stop".equals(view.at(158,350)) && !"battle".equals(view.at(285,393)),"Search locks execution");
+        check("stop".equals(view.at(220,371)) && !"battle".equals(view.at(625,371)),"Search locks execution");
         System.out.println("BattleViewTest OK");
     }
 }

@@ -6,7 +6,9 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.core.Settings;
+import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.helpers.CardLibrary;
 import com.megacrit.cardcrawl.helpers.ImageMaster;
 import com.megacrit.cardcrawl.helpers.input.InputHelper;
@@ -31,13 +33,14 @@ import java.util.Properties;
 /** Adapts the current verified engine route and the live controls to the STS1 overlay. */
 public final class BattlePanel {
     private static final BattleView.State s=new BattleView.State();
+    private static final BattleAvatar avatar=new BattleAvatar();
     private static BattleView view;
     private static Texture texture;
     private static Pixmap pixels;
     private static final BattleBounds geometry=new BattleBounds();
     private static int mouseX, mouseY;
     private static String drag="", queued="";
-    private static long noticeUntil, nextRefresh;
+    private static long noticeUntil, nextRefresh, nextOwnershipCheck, starAnimAt;
     private static String changedPolicy="";
     private static boolean loaded, changed=true, captured;
     private static Solver.Result lastPlan, lastVerified, displayed;
@@ -50,6 +53,8 @@ public final class BattlePanel {
     public static void clearCaches() {
         drag=queued=s.hover="";
         noticeUntil=0;
+        starAnimAt=0;
+        s.starGlow=0f;
         s.scroll=-1;
         s.closeMenu();
         lastPlan=lastVerified=displayed=null;
@@ -76,6 +81,7 @@ public final class BattlePanel {
             geometry.preferredWidth=number(p,"width",0); geometry.preferredHeight=number(p,"height",440);
             s.opacity=clamp(number(p,"opacity",96),60,100);
             s.guide=Boolean.parseBoolean(p.getProperty("guide"));
+            s.showAvatar=Boolean.parseBoolean(p.getProperty("showAvatar","true"));
             CombatObjective.setGoldFirst(Boolean.parseBoolean(p.getProperty("thiefGoldFirst")));
             s.collapsed=Boolean.parseBoolean(p.getProperty("collapsed"));
             Gameplay.setAutoSearch(Boolean.parseBoolean(p.getProperty("autoSearch","true")));
@@ -90,6 +96,7 @@ public final class BattlePanel {
         CombatObjective.growth().save(p);
         p.setProperty("mode",""+Gameplay.mode().ordinal());
         p.setProperty("guide",""+s.guide);
+        p.setProperty("showAvatar",""+s.showAvatar);
         p.setProperty("thiefGoldFirst",""+(CombatObjective.thiefOrder()==VictoryOrder.GOLD_FIRST));
         p.setProperty("collapsed",""+s.collapsed);
         p.setProperty("autoSearch",""+Gameplay.autoSearch());
@@ -248,6 +255,7 @@ public final class BattlePanel {
                 }
                 break;
             case "autoSearch": Gameplay.setAutoSearch(!Gameplay.autoSearch()); save(); break;
+            case "avatar": s.showAvatar=!s.showAvatar; save(); break;
             case "autoPlay": Gameplay.setAutoExecute(!Gameplay.autoExecute()); save(); break;
             case "turn": case "battle":
                 // Input can be queued before the game thread publishes a new
@@ -296,8 +304,7 @@ public final class BattlePanel {
             s.turns.add(t);
         }
     }
-    private static void growth() {
-        s.growth=CombatObjective.growth();
+    private static void refreshOwnership() {
         s.owned=0;
         com.megacrit.cardcrawl.characters.AbstractPlayer p=com.megacrit.cardcrawl.dungeons.AbstractDungeon.player;
         if(p==null) return;
@@ -314,8 +321,8 @@ public final class BattlePanel {
     }
     private static void refresh(long now) {
         Solver.Result r=Gameplay.currentPlan();
+        Gameplay.SearchFailure failure=Gameplay.searchFailure();
         s.mode=Gameplay.mode().ordinal();
-        s.engine=Gameplay.modeLabel();
         s.search=Gameplay.searching(); s.play=Gameplay.executing();
         s.settling=Gameplay.awaitingSettlement();
         s.autoSearch=Gameplay.autoSearch(); s.autoPlay=Gameplay.autoExecute();
@@ -329,20 +336,20 @@ public final class BattlePanel {
         if(r!=null) noticeUntil=0;
         s.notice=now>=noticeUntil?"":changedPolicy+(s.search?"已更新，正在重新搜索":"已更新，请重新搜索");
         s.noWin=!s.search && r!=null && !s.won;
-        s.summary=null; s.outcome=""; s.details=""; s.speed="";
+        s.summary=null; s.outcome=""; s.details=""; s.elapsed="";
         if(s.search) {
-            s.status=s.ready?"可执行 · 后台优化中":"搜索中";
-            s.message=Gameplay.searchProgress();
-            s.speed=Gameplay.searchSpeed();
+            s.status=s.ready?"可执行":"搜索中";
+            s.message=Gameplay.searchWorldlines();
             boolean retained=Gameplay.refiningPlan() && r!=null && r.win;
             s.summary=Gameplay.previewSummary();
-            s.details="已用 "+Math.max(0,Gameplay.searchElapsed())/1000+" 秒    ·    "+
-                    (s.ready?"已复核，可直接执行当前路线":Gameplay.previewReplay()!=null || retained && !Gameplay.previewActive()?"已保留校验通过的胜局，继续优化中":
-                    s.summary!=null?"当前最佳候选，尚未回放校验":"搜索完成并校验后可执行");
+            s.elapsed="已用 "+Math.max(0,Gameplay.searchElapsed())/1000+" 秒";
+            s.details=s.ready?"":Gameplay.previewReplay()!=null || retained && !Gameplay.previewActive()?"已保留校验通过的胜局，继续优化中":
+                    s.summary!=null?"当前最佳候选，尚未回放校验":"搜索完成并校验后可执行";
             if(s.summary==null && retained) s.summary=RouteMetrics.replay(r);
             s.outcome=s.summary!=null?s.summary.budget():"正在比较出牌与用药方案";
         } else if(r!=null) {
-            s.status=s.play?"执行中":s.paused?"已暂停":s.ready?"当前最佳":s.won?"待确认":"未找到胜局";
+            s.status=s.play?"执行中":s.ready?(r.provenOptimal?"已最优":"可执行"):
+                    s.paused?"已暂停":s.won?"待确认":"求解失败";
             if(s.won) {
                 com.megacrit.cardcrawl.characters.AbstractPlayer player=com.megacrit.cardcrawl.dungeons.AbstractDungeon.player;
                 s.summary=RouteMetrics.replay(r,player==null?r.startHp:player.currentHealth);
@@ -355,17 +362,27 @@ public final class BattlePanel {
                 s.message="本轮未找到胜局，点「继续搜索」保留进度";
             double ms=r.searchMillis>=0?r.searchMillis:r.millis;
             long nodes=r.searchWork>=0?r.searchWork:Math.max(r.totalNodes,r.nodes)+(long)r.projected;
-            s.speed=RouteMetrics.speed(nodes,ms);
-            String work=r.projected>0 && nodes==r.projected?r.projected+" 个候选 · 已回放":
-                "recovery".equals(r.reason)?"回复路线 · 已回放":
-                "kernel".equals(r.reason)?"快速路线 · 已回放":
-                ("bound".equals(r.reason)?"提前收束 · ":"")+nodes+" 节点";
-            s.details=work+"    ·    "+(ms<1?"< 1":Math.round(ms))+" ms    ·    "+(s.won?"未证明全局最优":"未证明必败");
+            String stats=RouteMetrics.worldlines(nodes,ms);
+            s.elapsed="已用 "+(long)(Math.max(0,ms)/1000)+" 秒";
+            if(s.play) {
+                s.details=stats+"    ·    "+s.elapsed;
+                s.elapsed="";
+            } else {
+                if(!s.ready) s.details=s.message;
+                s.message=stats;
+            }
             if(!s.ready && !s.play && s.won) {
                 String status=Gameplay.battleStatus();
                 s.message=status.contains("偏离") || status.contains("已变化") ? status : "路线暂不可执行，请等待结算或重新搜索";
             }
-            if(!Solver.expandFailures().isEmpty()) s.details+="    ·    部分分支未展开";
+            if(!Solver.expandFailures().isEmpty()) s.details+=(s.details.isEmpty()?"":"    ·    ")+"部分分支未展开";
+        } else if(failure!=null && !s.paused) {
+            s.status="求解失败";
+            s.noWin=true;
+            s.outcome="未找到通过校验的获胜路线";
+            s.message=failure.worldlines;
+            s.elapsed=failure.elapsed;
+            s.details=failure.message;
         } else {
             s.status=s.paused?"已暂停":"等待搜索";
             s.message=Gameplay.battleStatus().replace("计算","搜索");
@@ -391,13 +408,18 @@ public final class BattlePanel {
             s.export=BugReport.label();
         }
         s.bottles.clear();
+        s.potionsAllowed=Limits.potionsOffered();
+        // Keep the header indicator current without scanning piles on every hover.
+        if(view==null || s.side.equals("growth") || now>=nextOwnershipCheck) {
+            refreshOwnership();
+            nextOwnershipCheck=now+750;
+        }
         switch(s.side) {
             case "growth":
-                growth();
+                s.growth=CombatObjective.growth();
                 if(s.play || s.settling) s.closeMenu();
                 break;
             case "potion":
-                s.potionsAllowed=Limits.potionsOffered();
                 for(int i=0;i<Gameplay.potionMenuRows()-1;i++) s.bottles.add(Gameplay.bottle(i));
                 if(s.play || s.settling || !s.menuBottle.equals(bottleId(s.dropdown))) s.closeMenu();
                 break;
@@ -422,6 +444,7 @@ public final class BattlePanel {
         texture.draw(pixels,0,0);
     }
     private static void dispose() {
+        avatar.dispose();
         if(texture!=null) texture.dispose();
         if(pixels!=null) pixels.dispose();
         texture=null; pixels=null;
@@ -431,12 +454,27 @@ public final class BattlePanel {
         try {
             bounds();
             long now=System.currentTimeMillis();
+            if(s.starGlow<0f) s.starGlow=0f;
+            float starTarget="settings".equals(s.side) && "repository".equals(s.hover) && s.dropdown.isEmpty()?1f:0f;
+            if(s.starGlow!=starTarget) {
+                float dt=starAnimAt==0?0.016f:Math.min(0.05f,Math.max(0.001f,(now-starAnimAt)/1000f));
+                float step=dt*(starTarget>s.starGlow?5.5f:6.5f);
+                s.starGlow=starTarget>s.starGlow?Math.min(1f,s.starGlow+step):Math.max(0f,s.starGlow-step);
+                starAnimAt=now;
+                changed=true;
+            } else {
+                starAnimAt=0;
+            }
             if(view==null || changed || now>=nextRefresh || Gameplay.currentPlan()!=lastPlan || visibleResult()!=lastVerified
                     || !s.search && Gameplay.currentStep()!=lastStep || Gameplay.searching()!=s.search || Gameplay.executing()!=s.play
                     || Gameplay.awaitingSettlement()!=s.settling) {
                 refresh(now);
                 view=new BattleView(s,view==null?null:view.image);
                 upload();
+                AbstractPlayer player=AbstractDungeon.player;
+                BattleAvatar.Hero hero=BattleAvatar.Hero.find(
+                        player==null || player.chosenClass==null?null:player.chosenClass.name());
+                avatar.select(hero==null?null:hero.clip(s),now);
                 nextRefresh=now+(s.search || s.play?180:750);
                 changed=false;
             }
@@ -447,6 +485,8 @@ public final class BattlePanel {
                 sb.setColor(Color.WHITE);
                 sb.draw(texture,geometry.x*scale,Settings.HEIGHT-(geometry.y+s.height)*scale,
                         texture.getWidth()*scale,texture.getHeight()*scale);
+                avatar.draw(sb,(geometry.x+BattleAvatar.left(s.width))*scale,
+                        Settings.HEIGHT-(geometry.y+BattleAvatar.top(s.height)+BattleAvatar.SIZE)*scale,scale,now);
                 displayed=lastVerified;
             } finally {
                 sb.setColor(old);
