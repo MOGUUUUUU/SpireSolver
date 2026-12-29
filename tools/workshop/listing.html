@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>尖塔求解 · 工坊上架预览</title>
+<style>
+:root{color-scheme:dark;--gold:#f4ca76;--muted:#9bb6bf;--line:#304452}
+*{box-sizing:border-box}body{margin:0;color:#e5eef2;background:radial-gradient(ellipse 1100px 700px at 42% 0,#173842,transparent),#0b151f;font:16px/1.8 "Segoe UI","Microsoft YaHei",sans-serif}
+main{width:min(1160px,92vw);margin:auto}nav,footer{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:22px 0;color:var(--muted);font-size:14px}
+nav{border-bottom:1px solid var(--line)}nav span{margin-right:auto;letter-spacing:.12em}
+a{color:#84d9e3;text-decoration:none}a:hover{text-decoration:underline}h1{font-size:clamp(22px,3.6vw,36px);line-height:1.3;margin:28px 0}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,28%);gap:clamp(22px,3vw,44px)}
+img{display:block;width:100%}#stage{display:flex;justify-content:center;background:#080f17;border:1px solid var(--line);align-items:center;aspect-ratio:2/1}#hero{height:100%;object-fit:contain;min-height:0}
+#thumbs{display:flex;gap:8px;margin:10px 0}button{flex:1;cursor:pointer;padding:0;background:#0b121a;border:2px solid transparent;opacity:.65}button[aria-pressed=true],button:hover{opacity:1;border-color:var(--gold)}button img{aspect-ratio:2.15;object-fit:cover;object-position:center top}
+aside{color:var(--muted);font-size:14px}aside img{border:1px solid var(--line)}aside h3{padding-top:16px;border-top:1px solid var(--line);margin:19px 0 8px;font-size:15px;color:#fff}
+#caption{font-size:14px;color:var(--muted);margin:10px 0}article{border-top:1px solid var(--line);margin-top:22px;padding-top:12px;color:#c7d7de}
+article h1{color:#faf7ea;font-size:26px;margin:16px 0 8px}blockquote{margin:14px 0;padding:12px 16px;border-left:3px solid var(--gold);background:rgba(244,202,118,.06)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}
+h2{color:var(--gold);font-size:21px;margin:29px 0 8px}strong{color:#faf7ea}p{margin:12px 0}li{margin:10px 0}ul{padding-left:1.4em}li::marker{color:var(--gold)}
+footer{border-top:1px solid var(--line);margin-top:32px}nav b{font-weight:600;color:var(--gold)}
+@media(max-width:740px){.wrap{display:flex;flex-direction:column}aside{display:grid;grid-template-columns:106px 1fr;gap:14px;order:-1}aside h3:first-child{margin:0;border:0;padding:0}aside h3{margin:10px 0 3px;padding-top:8px}aside p{margin:0}nav{font-size:12px}nav span{width:100%}body{font-size:15px}}
+</style>
+<main>
+<nav><span>SLAY THE SPIRE　/　创意工坊</span><b>私密草稿 · 本地预览</b><a href="steam.zh-CN.txt">复制用文案</a><a href="report/workshop.html">查看实测</a></nav>
+<h1>__TITLE__</h1>
+<div class="wrap">
+<section>
+<a id="stage" href="gallery/01-modes.png" target="_blank" aria-label="查看大图"><img id="hero" src="gallery/01-modes.png" alt="求解模式"></a>
+<div id="thumbs">__GALLERY__</div>
+<div id="caption" aria-live="polite"></div>
+<article>__BODY__</article>
+</section>
+<aside><a href="workspace/image.jpg"><img src="workspace/image.jpg" alt="尖塔求解封面"></a>
+<div><h3>所需物品</h3><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445">ModTheSpire</a>　<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019">BaseMod</a>
+<h3>物品详情</h3><p>Utility　·　中文界面<br>SpireSolver __VERSION__　·　__SIZE__ MiB</p>
+<h3>改动说明</h3><p>__NOTE__</p></div></aside>
+</div>
+<footer>本地排版预览，未连接 Steam。<a href="上架说明.md">上架清单</a><a href="workspace/config.json">配置</a><a href="SHA256SUMS.txt">文件校验</a></footer>
+</main>
+<script>
+const buttons = [...document.querySelectorAll("button")];
+const hero = document.querySelector("#hero");
+function show(button) {
+  for(const b of buttons)b.setAttribute("aria-pressed",String(b===button));
+  const img=button.querySelector("img");
+  hero.src=img.src;
+  hero.alt=img.alt;
+  document.querySelector("#stage").href=img.src;
+  document.querySelector("#caption").textContent=(buttons.indexOf(button)+1)+" / "+buttons.length+"　"+img.alt+"　·　点击大图查看原图";
+}
+for(const b of buttons)b.onclick=()=>show(b);
+show(buttons[0]);
+</script>
+</html>
