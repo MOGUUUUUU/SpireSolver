@@ -18,4 +18,4 @@ English | [中文](CHANGELOG.zh-CN.md)
 - Added native replay checks before execution.
 - Won three more A20 challenge cases and reduced HP loss by 48.8% on shared wins. Both builds won 1,148 of 1,160 standard cases. Runtime rose 2.9%.
 
-[Paired results](docs/benchmarks/vanilla.csv)
+[Paired results](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.csv)

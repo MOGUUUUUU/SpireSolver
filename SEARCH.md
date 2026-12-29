@@ -29,9 +29,9 @@
 
 [BattlePlanner](src/main/java/sts1solver/fast/vanilla/BattlePlanner.java) 用束搜索限制每层保留的候选。不同轮次可以改变探索顺序，共享已找到的胜局。中间评分决定哪些分支留下，最终选路仍按胜局排序。
 
-- **跨轮复用**以开局立即胜利时的战后生命为参照。最佳胜局有战损时立即启用，累计生成 131,072 个候选仍未取胜时也启用。已有无损胜局时，候选数不会触发复用。缓存仅限本次求解，范围和命中率见[跨轮复用对照](docs/benchmarks/pass-reuse.md)。
+- **跨轮复用**以开局立即胜利时的战后生命为参照。最佳胜局有战损时立即启用，累计生成 131,072 个候选仍未取胜时也启用。已有无损胜局时，候选数不会触发复用。缓存仅限本次求解，范围和命中率见[跨轮复用对照](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/pass-reuse.md)。
 - **未找到胜局**时，若常规搜索已结束、裁剪过分支且候选达到上述门槛，可以从开局换排序补搜。
-- **高战损胜局**满足重搜条件时，规划器在数值内核中重放路线，找出可回溯范围内净掉血最多的非开局回合。从该回合及其前一回合尝试不同操作，跳过开局。补搜取得的高损胜局还可以在局部重搜和开局搜索之间交替。局部重搜的替代路线须同时提高结算生命并符合胜局排序。各轮共用总时限。门槛、样本和对照结果见[胜局覆盖与战损实验](docs/benchmarks/search-quality.md)。
+- **高战损胜局**满足重搜条件时，规划器在数值内核中重放路线，找出可回溯范围内净掉血最多的非开局回合。从该回合及其前一回合尝试不同操作，跳过开局。补搜取得的高损胜局还可以在局部重搜和开局搜索之间交替。局部重搜的替代路线须同时提高结算生命并符合胜局排序。各轮共用总时限。门槛、样本和对照结果见[胜局覆盖与战损实验](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/search-quality.md)。
 
 ## 在游戏外推进战斗
 
@@ -50,9 +50,9 @@ for (int i = 0; i < count; i++) {
 }
 ```
 
-输入与动作编码见[普通战斗测试](tests/CombatKernelTest.java)、[容量边界](tests/KernelCapacityTest.java)和[分裂战斗测试](tests/PhaseKernelTest.java)。[两回合示例](docs/benchmarks/combat-kernel.md#只用-jdk-8-运行数值内核)包含起点构造和重放代码。
+输入与动作编码见[普通战斗测试](tests/CombatKernelTest.java)、[容量边界](tests/KernelCapacityTest.java)和[分裂战斗测试](tests/PhaseKernelTest.java)。[两回合示例](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/combat-kernel.md#只用-jdk-8-运行数值内核)包含起点构造和重放代码。
 
 ## 历史对照
 
-- [原版差分与搜索实测](docs/benchmarks/vanilla.md)和[中文名与 ID 对照](docs/numeric-coverage.md)
-- [多轮搜索](docs/benchmarks/adaptive-search.md)、[首胜搜索](docs/benchmarks/first-victory.md)、[敌人与牌组排序](docs/benchmarks/encounter-search.md)和[智能用药](docs/benchmarks/potion-search.md)
+- [原版差分与搜索实测](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.md)和[中文名与 ID 对照](docs/numeric-coverage.md)
+- [多轮搜索](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/adaptive-search.md)、[首胜搜索](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/first-victory.md)、[敌人与牌组排序](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/encounter-search.md)和[智能用药](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/potion-search.md)

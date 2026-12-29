@@ -1,6 +1,6 @@
 # 150 场独立战斗回归
 
-[起点清单](../../tests/encounter-guards.tsv)的每一行对应一个独立的原版遭遇。[初始实测表](encounter-guards.csv)和[离线查看器](encounter-guards.html)记录 0.4.0 的逐场结果。[固定胜局基准](../../tests/guard-baselines.csv)保存各版本已验证的最好成绩。测试逐场比较结算生命、消耗和局外收益，获胜回合只核对预测和重放是否一致。详见[评分规则](local-guards.md#如何读成绩)。
+[起点清单](../../tests/encounter-guards.tsv)的每一行对应一个独立的原版遭遇。[初始实测表](encounter-guards.csv)和[离线查看器](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/encounter-guards.html)记录 0.4.0 的逐场结果。[固定胜局基准](../../tests/guard-baselines.csv)保存各版本已验证的最好成绩。测试逐场比较结算生命、消耗和局外收益，获胜回合只核对预测和重放是否一致。详见[评分规则](local-guards.md#如何读成绩)。
 
 ## 运行与复现
 
