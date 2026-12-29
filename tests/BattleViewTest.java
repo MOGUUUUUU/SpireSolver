@@ -247,11 +247,13 @@ public class BattleViewTest {
                         int y=77+i*48;
                         check(controls[i].equals(view.at(width+SIDE-60,y)),"Settings control "+controls[i]);
                     }
-                    check(view.at(width+SIDE-60,270).isEmpty(),"Compact settings leave the game clickable");
+                    check("repository".equals(view.at(width+SIDE-60,226)),"Open GitHub from settings");
+                    check(view.at(width+SIDE-60,330).isEmpty(),"Compact settings leave the game clickable");
                     for(String choice:new String[]{"pace","seconds"}) {
                         s.dropdown=choice;
                         BattleView opened=new BattleView(s);
                         check("close".equals(opened.at(width+SIDE-42,28)),"Dropdown never covers close");
+                        check(!"repository".equals(opened.at(width+SIDE-60,226)),"Menu hides the external link");
                         if(choice.equals("pace")) {
                             check(("pick:pace:"+AutoPace.IMMEDIATE).equals(opened.at(width+SIDE-60,162))
                                     && "pick:pace:0".equals(opened.at(width+SIDE-60,190)),"Immediate and zero hits");

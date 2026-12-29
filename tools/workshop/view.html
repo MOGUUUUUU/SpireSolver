@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>尖塔求解 1.0.0 · 工坊战斗横测</title>
+<style>
+:root{color-scheme:light;--ink:#102e38;--muted:#486570;--line:#cededb;--paper:#f9faf6;--teal:#077666;--gold:#ffc66d;--a:#077666;--b:#456584;--c:#76548a}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1080px,92%);margin:auto}header{color:white;background:var(--ink);padding:36px 0 44px}
+header b{letter-spacing:.12em;font-size:14px;color:var(--gold)}
+header h1{margin:18px 0 10px;font-size:clamp(25px,4.6vw,46px);line-height:1.25}
+header p{color:#d7e6e5;margin:0;max-width:54em}
+nav{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin:30px 0 20px}
+button,select{font:inherit;font-size:15px;background:transparent;padding:8px 15px;border:1px solid var(--line);color:var(--ink);border-radius:7px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink);font-weight:700}
+label{display:inline-flex;align-items:center;gap:10px}h2{line-height:1.3;margin:36px 0 14px;font-size:23px}
+.note,small{color:var(--muted);font-size:14px}
+#summary{margin:22px 0}
+.rank{display:grid;grid-template-columns:minmax(180px,1fr) 2fr 85px 150px;align-items:center;gap:22px;padding:15px 0;border-bottom:1px solid var(--line)}
+.rank>span,.rank>strong{text-align:right}
+.track{background:#e2ebe9;height:17px;border-radius:2px}
+.track div{height:100%;background:var(--color)}
+.head{font-size:14px;color:var(--muted);padding:8px 0}
+.rank b{color:var(--color)}.note a,a{color:var(--teal);text-underline-offset:4px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+td,th{padding:12px 8px;text-align:right;vertical-align:top;border-bottom:1px solid var(--line)}
+td:first-child, th:first-child{text-align:left}
+th{font-size:14px;background:#e8efeb}td b,td small{display:block}
+td em{color:var(--muted);font-style:normal;font-size:14px}
+details{border-block-start:1px solid var(--line);padding:15px 0}
+summary{cursor:pointer;font-weight:bold}
+aside{border-left:4px solid var(--teal);padding:4px 0 4px 18px;margin:26px 0}
+footer{margin:44px 0 36px;color:var(--muted);font-size:14px}
+@media(max-width:740px){.rank{grid-template-columns:1fr auto auto;gap:12px}.track,.rank.head>div{grid-column:1/-1;grid-row:2}.rank.head>div{display:none}
+.rank{font-size:14px}button,select{font-size:14px;padding:8px}nav{gap:12px}header{padding:25px 0}td,th{font-size:13px;padding:10px 3px}td small,td em{font-size:12px}#fights thead{display:none}#fights tr{display:grid;grid-template-columns:repeat(3,1fr)}
+#fights td:first-child{grid-column:1/-1;font-size:14px;border:0;padding-top:17px}#fights td{text-align:left}#fights td[data-solver]::before{content:attr(data-solver);color:var(--muted);font-size:12px}#fights td:first-child small{display:inline;padding-left:10px}}
+</style>
+<header><div>
+<b>尖塔求解 1.0.0　 /　 2026.12.29</b>
+<h1>同一场战斗，谁能找到胜局？</h1>
+<p>用《杀戮尖塔》一代的四个角色，在 48 个相同起点测试三款求解器。换个时间预算，看看哪些局面能打赢、要喝几瓶药、打完还剩多少血。</p>
+</div></header>
+<main>
+<nav aria-label="筛选测试数据">
+<div role="group" aria-label="搜索预算"><button data-time="1000" aria-pressed="true">1 秒预算</button>
+<button data-time="5000" aria-pressed="false">5 秒预算</button></div>
+<label>战斗类型 <select id="fightType"><option value="all">全部</option><option value="easy">普通战斗</option><option value="elite">精英</option><option value="boss">首领</option><option value="potion">药水专项</option></select></label>
+</nav>
+<div aria-live="polite" id="summary"></div>
+<p class="note">耗时是单次搜索会话结束或暂停的实测中位数，包含没找到胜局的场次。首条提示可能更早。每场只运行一个求解器，未测 2.0 的四核模式、游戏帧率或整局胜率。</p>
+<h2>都找到胜局时，谁能多留血？</h2>
+<div id="pairs"></div>
+<p class="note">只比较双方都能重放获胜的相同起点。只看战后生命可能漏掉用药差异，逐场记录列出了消耗。</p>
+<h2>逐场复盘</h2>
+<p class="note">每个起点从 80 血开始。数字依次为战后生命、用药瓶数和会话耗时。未找到表示这次没有可验证的胜局。</p>
+<table id="fights"><thead><tr><th>局面及种子</th><th>尖塔求解 1.0.0</th><th>Engine 1.0.27</th><th>Engine 2.0.0</th></tr></thead><tbody></tbody></table>
+<h2>你愿意花几滴血换下一层的优势？</h2>
+<aside>另两场独立复盘中，A20 猎手打乐加维林，喝一瓶药比禁药多留 13 血。面对两只真菌兽，默认成长预算让「贪婪之手+」多赚 25 金，多掉 1 血。你可以在「药水」和「成长」里修改取舍。</aside>
+<details><summary>测试方法与局限</summary>
+<p>同一台 Ryzen 7 9700X，Java 8，2 GiB 堆上限。每款 MOD 每组用独立 JVM，预热两场。16 种第一幕构造局面各 3 个种子，轮换顺序。同场校验牌序、敌人意图、药水策略与随机流。</p>
+<p>以共同的 QuickSession 接口做同步测试。记录从采集起点到会话返回的时间，另做一次原版逐步重放。切片与收尾可能导致超时。时限是实验参数。未启动游戏界面、后台调度或自动出牌。每个组合测一次，无解结论和全局最优均未证明。</p>
+<p>Engine 1.0.27 为<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3839053516">工坊 3839053516</a>，Engine 2.0.0 为<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3850560272">工坊 3850560272</a>。两项均使用本地安装包版本。</p></details>
+<footer><a href="https://github.com/MOGUUUUUU/SpireSolver">GitHub 开源仓库</a>　·　喜欢尖塔求解，欢迎点个 Star。</footer>
+</main>
+<script>
+"use strict";
+const db=__DATA__;
+const labels=["尖塔求解 1.0.0","Engine Solver 1.0.27","Engine Solver 2.0.0"];
+const short=["尖塔求解","Engine 1.0","Engine 2.0"];
+const colors=["var(--a)","var(--b)","var(--c)"];
+const $=s=>document.querySelector(s);
+const buttons=document.querySelectorAll("[data-time]");
+let time=1000;
+function ms(n){return (n/1000).toLocaleString("zh-CN",{minimumFractionDigits:1,maximumFractionDigits:1})+" ms"}
+function redraw(){
+  const category=$("#fightType").value;
+  const rows=db[time].filter(r=>category==="all"||r.group===category);
+  const n=rows.length;
+  $("#summary").innerHTML='<div class="rank head"><b>求解器</b><div>通过整场重放的胜局数</div><span>胜局数</span><span>耗时中位数</span></div>'+labels.map((s,i)=>{
+    const series=rows.map(r=>r.data[i]), wins=series.filter(d=>d[0]).length;
+    const times=series.map(d=>d[2]).sort((a,b)=>a-b);
+    const mid=(times[Math.floor(n/2)]+times[Math.floor((n-1)/2)])/2;
+    return '<div class="rank" style="--color:'+colors[i]+'"><b>'+s+'</b><div class="track"><div style="width:'+100*wins/n+'%"></div></div><strong>'+wins+' / '+n+'</strong><span>'+ms(mid)+'</span></div>';
+  }).join("");
+  $("#pairs").innerHTML="<table><thead><tr><th>尖塔求解对比</th><th>共同胜局</th><th>多留血</th><th>持平</th><th>少留血</th></tr></thead><tbody>"+[1,2].map(i=>{
+    const d=rows.filter(r=>r.data[0][0]&&r.data[i][0]).map(r=>r.data[0][0]-r.data[i][0]);
+    return "<tr><td>"+short[i]+"</td><td>"+d.length+"</td>"+[1,0,-1].map(sign=>"<td>"+(d.length?d.filter(x=>Math.sign(x)===sign).length:"—")+"</td>").join("")+"</tr>";
+  }).join("")+"</tbody></table>";
+  $("#fights tbody").innerHTML=rows.map(r=>'<tr><td>'+r.title+'<small>'+r.seed+'</small></td>'+r.data.map(([hp,pot,us,status],i)=>
+    '<td data-solver="'+short[i]+'">'+(hp?'<b>'+hp+' HP · '+pot+' 药</b>':'<b><em>'+(status==="no-win"?"未找到":"复核失败")+'</em></b>')+'<small>'+ms(us)+'</small></td>').join("")+'</tr>').join("");
+}
+buttons.forEach(b=>b.onclick=()=>{
+  time=Number(b.dataset.time);
+  buttons.forEach(btn=>btn.setAttribute("aria-pressed",String(btn===b)));
+  redraw();
+});
+$("#fightType").onchange=redraw;
+redraw();
+</script>
+</html>

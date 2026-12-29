@@ -40,6 +40,10 @@ The solver counts max HP from *Feed*, *Face of Cleric* and *Darkstone Periapt*, 
 
 In Looter and Mugger fights, **成长** lets you choose **金币优先** to prioritize net gold, including recoverable stolen gold and the normal gold reward. This may cost HP or potions. The panel saves your choice and invalidates the old route. Other fights use your growth and potion settings.
 
+## Source code
+
+Under **设置** (Settings), click **打开 GitHub** to visit [SpireSolver](https://github.com/MOGUUUUUU/SpireSolver). The address below the button also works if you need to open it manually.
+
 ## Troubleshooting
 
 If a mod is flagged as unsupported, try disabling it in ModTheSpire and restarting the game. To report an issue, open **设置** and select **导出日志**. Check the ZIP in `%USERPROFILE%\sts1-battle-solver\reports` before sharing it. It includes combat details, the route, logs and information about your setup.

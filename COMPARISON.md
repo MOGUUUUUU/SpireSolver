@@ -1,5 +1,7 @@
 # 《杀戮尖塔 1》单场战斗求解器对比
 
+面向玩家的 [1.0.0 创意工坊横测](docs/workshop/comparison.zh-CN.md)列出了同起点实测、逐场数据和各款 MOD 的适用场景。下文保留开发时的项目调研。
+
 本项目选用 [zck070718/sts1-engine-solver](https://github.com/zck070718/sts1-engine-solver) 作为原版重放引擎的基础，参考 [rank-Yu/sts2-solver](https://github.com/rank-Yu/sts2-solver) 的面板和操作流程。目标是从当前战斗快照出发，在搜索预算内找出最好的获胜路线。地图、选牌奖励和整局胜率不参与比较。
 
 ## 七个一代项目

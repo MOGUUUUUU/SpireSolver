@@ -1,24 +1,24 @@
-![本项目仍处于测试阶段 / Still in testing](docs/images/testing.svg)
-
 # 尖塔求解
 
 [English](README.md) | 中文
 
-尖塔求解（SpireSolver）是一款《杀戮尖塔》单场战斗求解 Mod。它从当前回合开始寻找胜利路线，按回合列出出牌顺序、攻击目标和用药时机。
+尖塔求解（SpireSolver）是《杀戮尖塔》一代的单场战斗求解 Mod。从当前回合开始，它会列出每回合的出牌顺序、攻击目标和喝药时机，算出战后还剩多少血。你可以自己打、只执行本回合，或让它打完整场。
 
-[下载 Mod](https://github.com/MOGUUUUUU/SpireSolver/releases/download/v0.5.0/STS1-Solver.jar) · [版本说明](https://github.com/MOGUUUUUU/SpireSolver/releases/tag/v0.5.0) · [玩家指南](docs/guide.zh-CN.md)
+想留火焰药水打精英？给这瓶药设一个省血门槛。想让仪式匕首叠伤害？在「成长」里指定愿意为此多掉几滴血。第一条胜局通过原版重放后即可执行，也可以等求解器继续优化。
+
+[下载已发布版本](https://github.com/MOGUUUUUU/SpireSolver/releases/latest) · [版本记录](CHANGELOG.zh-CN.md) · [玩家指南](docs/guide.zh-CN.md) · [工坊同类 MOD 横测](docs/workshop/comparison.zh-CN.md)
 
 ![战斗面板中的逐回合路线](docs/images/battle.png)
 
 ## 安装
-1. 在 Steam 创意工坊订阅 ModTheSpire 和 BaseMod。
-2. 退出游戏，将 [STS1-Solver.jar](https://github.com/MOGUUUUUU/SpireSolver/releases/download/v0.5.0/STS1-Solver.jar) 放入游戏目录下的 `mods` 文件夹。
-3. 从 Steam 选择带 Mod 启动，勾选 BaseMod 和「尖塔求解 · STS1」（v0.5.0），取消勾选旧版 STS1 Engine Solver 和其他重复版本。
-
-从当前源码构建的文件名为 `SpireSolver.jar`，启动器中显示为「尖塔求解 · SpireSolver」。安装前请移除旧版 JAR，原有设置会保留。
+1. 在 Steam 创意工坊订阅 [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445) 和 [BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019)。
+2. 订阅工坊版或手动安装，二选一。手动安装时退出游戏，将 1.0.0 的 `SpireSolver.jar` 放入游戏目录下的 `mods` 文件夹。升级时移走旧版 `STS1-Solver.jar`，已有设置会保留。
+3. 从 Steam 选择带 Mod 启动，勾选 BaseMod 和「尖塔求解 · SpireSolver」，取消勾选 STS1 Engine Solver 和重复版本。
 
 ## 使用
-起手抽牌结束后，求解器会自动开始搜索。先查看预计战损和用药数量，再按回合执行路线。药水策略、选牌和继续优化见[玩家指南](docs/guide.zh-CN.md)。
+起手抽牌结束后，求解器会自动开始搜索。推演会读取玩家通常看不到的牌序和随机状态。有限搜索无法保证全局最优，没找到胜局也不代表必败。修改战斗规则的其他 Mod 可能影响结果。
+
+如果它帮你解开了一场难打的战斗，欢迎在 [GitHub 仓库](https://github.com/MOGUUUUUU/SpireSolver) 点个 Star。战斗面板的「设置」里也有入口。
 
 ## 工作原理
 求解器在跨回合推演中跟踪每张牌的实体、牌堆顺序和随机流。独立的 Java 内核负责搜索，选定胜局后由隔离的游戏副本重放整条路线，复核通过即可执行。

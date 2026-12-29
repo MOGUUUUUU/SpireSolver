@@ -1,5 +1,6 @@
 package sts1solver.ui;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -221,6 +222,15 @@ public final class BattlePanel {
                 s.collapsed=false; break;
             case "fold": s.collapsed=!s.collapsed; s.side=""; save(); break;
             case "export": BugReport.export(); break;
+            case "repository":
+                if(!open.isEmpty()) break;
+                try {
+                    s.linkFailed=!Gdx.net.openURI("https://"+BattleView.REPOSITORY);
+                } catch(RuntimeException e) {
+                    s.linkFailed=true;
+                    Log.warn("Cannot open repository: "+e);
+                }
+                break;
             case "hpFirst": case "goldFirst":
                 if(Gameplay.selectGoldFirst(id.equals("goldFirst"))) {
                     changedPolicy="盗贼战优先级";

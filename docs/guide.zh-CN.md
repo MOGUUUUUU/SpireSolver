@@ -50,6 +50,12 @@
 
 在盗贼战中，「成长」可切换为「金币优先」。此时先比较金币净收益，可能多掉血或用药。金币包括能追回的赃款和普通战斗金币奖励。
 
+## 开源仓库
+
+在「设置」里点击「打开 GitHub」访问 [SpireSolver](https://github.com/MOGUUUUUU/SpireSolver)。如果系统无法打开浏览器，可以手动输入按钮下方的地址。觉得有帮助，欢迎点个 Star。
+
+![设置面板中的开源仓库入口](images/settings.png)
+
 ## 遇到问题
 
 若面板提示某个 Mod 不受支持，可在 ModTheSpire 中取消勾选该 Mod 后重启游戏。需要报告问题时，在「设置」中点「导出日志」。ZIP 保存在 `%USERPROFILE%\sts1-battle-solver\reports`，包含战斗、路线、日志和运行环境。分享前请先检查内容。

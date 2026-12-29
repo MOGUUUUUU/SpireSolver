@@ -20,6 +20,7 @@ final class BattleView {
         MUTED=0x858f9f, GOLD=0xd6a34c, RED=0xe26666, GREEN=0x69b77d,
         ATTACK=0xd96363, SKILL=0x5b91d1, POWER=0xd7a84f, POTION=0x55b9a5, CHOICE=0xff8533;
     static final int GAP=12, SIDE=272+GAP;
+    static final String REPOSITORY="github.com/MOGUUUUUU/SpireSolver";
     private static final Source[] SOURCES=Source.values();
     static class State {
         GrowthPolicy growth=GrowthPolicy.DEFAULT;
@@ -32,6 +33,7 @@ final class BattleView {
         boolean collapsed, search, play, settling, ready, autoSearch, autoPlay, won, paused, refine, hasPlan, guide;
         String side="", hover="", outcome="", status="", message="", details="", notice="", speed="";
         String export="导出日志", dropdown="", menuBottle="";
+        boolean linkFailed;
         int seconds, pace, menuScroll=-1;
         boolean potionsAllowed=true;
         boolean noWin;
@@ -114,7 +116,7 @@ final class BattleView {
         if (!s.side.isEmpty()) {
             origin=w+GAP;
             g.translate(origin,0);
-            sidebar(SIDE-GAP,s.side.equals("settings")?Math.min(h,252):h);
+            sidebar(SIDE-GAP,s.side.equals("settings")?Math.min(h,322):h);
             if(menu!=null) dropdown(h);
         }
         g.dispose();
@@ -478,6 +480,10 @@ final class BattleView {
         select("pace",s.pace,AutoPace.PROFILE_MS,x,108,110,true);
         text("诊断日志",16,173,w-148,14,WHITE,0);
         button("export",s.export,x,156,110,!s.export.equals("导出中…"));
+        box(14,201,w-28,1,0,LINE,LINE);
+        text(s.linkFailed?"请手动访问下方地址":"喜欢的话，点个 Star 吧",14,226,w-125,13,s.linkFailed?GOLD:WHITE,0);
+        button("repository","打开 GitHub",w-110,209,94,true);
+        text(REPOSITORY,14,257,w-28,12,BLUE,0);
         text("时限下次搜索生效，首领战翻倍。",14,h-40,w-28,13,SOFT,0);
         text("「立即」加速结算，0 ms 仅取消间隔。",14,h-18,w-28,13,SOFT,0);
     }

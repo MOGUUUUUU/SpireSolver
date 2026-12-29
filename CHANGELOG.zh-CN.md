@@ -2,7 +2,10 @@
 
 [English](CHANGELOG.md) | 中文
 
-## 未发布
+## 1.0.0
+- 搜索会复用等价出牌分支，并根据已找到的胜局调整后续尝试的顺序。战斗和药水设置不变时，可在出牌前继续优化。
+- 战斗面板的「设置」新增 GitHub 仓库地址和打开按钮。感谢愿意给项目点 Star 的玩家。
+- 新增[工坊同类 MOD 对比和逐场数据](docs/workshop/comparison.zh-CN.md)。
 - 英文名改为 SpireSolver，中文名沿用「尖塔求解」。新构建的文件名为 `SpireSolver.jar`，Mod ID 和设置保持不变。
 
 ## 0.5.0

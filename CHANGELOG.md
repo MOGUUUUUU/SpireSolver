@@ -2,7 +2,10 @@
 
 English | [中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 1.0.0
+- Search reuses equivalent branches and prioritizes moves that improved earlier wins. You can keep optimizing before playing the first action.
+- Added the GitHub address and a button to open the repository in the combat panel settings.
+- Added a [Workshop comparison and per-fight results (中文)](docs/workshop/comparison.zh-CN.md).
 - Renamed the project to SpireSolver. New builds use `SpireSolver.jar` and keep the existing mod ID and settings.
 
 ## 0.5.0
