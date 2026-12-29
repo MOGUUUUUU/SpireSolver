@@ -1,6 +1,6 @@
 # 尖塔求解 · SpireSolver | 高速 SL 战斗求解器 & 自动出牌
 
-**1.0.0** · [English](#english--spiresolver) · [手动安装](docs/guide.zh-CN.md#安装) · [Manual installation](docs/guide.md#installation) · [Releases](https://github.com/MOGUUUUUU/SpireSolver/releases)
+**1.0.1** · [English](#english--spiresolver) · [手动安装](docs/guide.zh-CN.md#安装) · [Manual installation](docs/guide.md#installation) · [Releases](https://github.com/MOGUUUUUU/SpireSolver/releases)
 
 《杀戮尖塔》一代的单场战斗求解器，支持原版四职业，界面为中文。
 

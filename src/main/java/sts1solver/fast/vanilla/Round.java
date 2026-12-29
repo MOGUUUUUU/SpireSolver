@@ -204,7 +204,7 @@ final class Round {
             finally { c.enemyActing=false; }
             CardRules.afterDrawAction(c);
             EnemyRules.flush(c);
-            c.checkEnd();
+            c.finishQueue();
             if(s.ended) { EnemyRules.remainingRevives(c,actors,i+1); return; }
         }
         for(Unit m:s.enemies) if(m.alive() || m.halfDead) {

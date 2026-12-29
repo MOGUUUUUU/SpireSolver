@@ -27,7 +27,7 @@ public final class Combat {
     int queueGeneration;
     void clearCardQueue() { queueGeneration++; }
     private Unit[] deferredDeaths;
-    boolean poisonBatch,turnBatch,turnDraw;
+    boolean poisonBatch,turnBatch,turnDraw,pendingSuicides;
     private int deathCount,deathHead,scheduledDeaths;
     private boolean delayedFinish,flushingDeaths,orbBatch;
     private int reapAmount;
@@ -175,6 +175,11 @@ public final class Combat {
     }
     void finishArea() {
         if(area) return;
+        if(pendingSuicides) {
+            pendingSuicides=false;
+            EnemyRules.suicideMinions(this);
+            checkEnd();
+        }
         if(reactionCount>0) resolveReactions();
         EnemyRules.endArea(this);
         if(current==0) flushDeaths();
@@ -331,10 +336,14 @@ public final class Combat {
         queueDeath(null,s.hand.n<10?serial:-serial);
         if(!deferDeath()) flushDeaths();
     }
-    // A boss death can queue SuicideAction for living minions. They
-    // are still alive during DamageAction's post-combat queue check,
-    // so a follow-up draw (including its shuffle) must finish.
-    void finishAfterQueue() { if(current!=0) delayedFinish=true; }
+    // Minions are still alive when DamageAction checks for victory.
+    // Queued draws (including shuffles) or the attacker's RollMoveAction
+    // on retaliation survive the subsequent SuicideActions.
+    void finishAfterQueue() { if(current!=0 || enemyActing) delayedFinish=true; }
+    void finishQueue() {
+        delayedFinish=false;
+        checkEnd();
+    }
 
     // Resolve exactly one action. A detonation may enqueue other deaths
     // behind draws and block that are already waiting in the card queue.
@@ -974,10 +983,7 @@ public final class Combat {
             CardRules.afterCleanup(this,s.card(serial));
             EnemyRules.flush(this);
             flushDeaths();
-            if(delayedFinish) {
-                delayedFinish=false;
-                checkEnd();
-            }
+            if(delayedFinish) finishQueue();
             // Time Warp clears the queue. Meditate, Conclude and Vault
             // also press the end-turn button before another queued copy.
             for(int i=0;i<copies && queue==queueGeneration && !s.ended && !forceEnd && !s.vars.has("card.end");i++) {
@@ -1022,7 +1028,7 @@ public final class Combat {
         kernelSteps=1;
         impulseCount=reapAmount=events=depth=0;
         if(reactionCount>0) { Arrays.fill(reactions,0,reactionCount,null); reactionCount=0; }
-        turnDraw=turnBatch=orbBatch=flushingDeaths=delayedFinish=forceEnd=drawing=endingDiscard=poisonBatch=area=enemyActing=gambling=false;
+        pendingSuicides=turnDraw=turnBatch=orbBatch=flushingDeaths=delayedFinish=forceEnd=drawing=endingDiscard=poisonBatch=area=enemyActing=gambling=false;
         if(deathCount!=0) { Arrays.fill(deferredDeaths,deathHead,deathCount,null); deathCount=deathHead=scheduledDeaths=0; }
         choices.begin(trace,ranks);
         if(s.opening!=null && move.kind!=Move.SELECT) fail("answer the active screen first");

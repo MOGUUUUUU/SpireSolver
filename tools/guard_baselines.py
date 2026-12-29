@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 BASELINES = Path(__file__).resolve().parents[1] / "tests" / "guard-baselines.csv"
 ENCOUNTERS = BASELINES.with_name("encounter-guards.tsv")
-GROUPS = {"guards": 9, "native": 9, "local-guards": 26, "encounter-guards": 150}
+GROUPS = {"guards": 9, "native": 9, "local-guards": 27, "encounter-guards": 150}
 BENEFIT_GROUPS = {"local-guards", "encounter-guards"}
 GROWTH = ("maxHpGain", "upgrades", "dagger", "genetic", "bottleDelta")
 FIELDS = ("hp", "postHeal", "resources", "gold", *GROWTH, "turn")
@@ -98,7 +98,8 @@ def compare(baselines, group, rows, only=None, digest=None):
         if digest:
             if row["solverSha256"].upper() != digest:
                 raise ValueError(f"Wrong solver binary for {name}")
-            budget = "600000" if (group, name) == ("local-guards", "slavers-regen") else "30000"
+            budget = {("local-guards", "slavers-regen"): "600000",
+                      ("local-guards", "repto-thorns"): "120000"}.get((group, name), "30000")
             if group in BENEFIT_GROUPS and (row["budgetMs"], row["sliceMs"]) != (budget, "10"):
                 raise ValueError(f"Unexpected battle budget for {name}")
             if group == "guards" and (row["budgetMs"], row["nodeLimit"], row["rep"]) != ("20000", "5200", "0"):

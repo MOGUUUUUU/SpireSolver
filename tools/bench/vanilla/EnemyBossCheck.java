@@ -387,6 +387,41 @@ public final class EnemyBossCheck {
                     "Darkling revival order");
         } finally { Driver.end(); w.uninstall(); }
     }
+    private static void reptoReaper() {
+        Synthetic.Spec spec=EnemyCheck.spec(REPTOMANCER,20);
+        Arrays.fill(spec.deck,"Reaper");
+        spec.relics=new String[]{"Magic Flower"};
+        ExecutionCheck.room(spec);
+        World w=World.captureLive();
+        w.install(); Driver.begin();
+        try {
+            AbstractDungeon.player.currentHealth=10;
+            AbstractDungeon.getMonsters().monsters.get(EnemyCheck.slot(REPTOMANCER)).currentHealth=4;
+            Trace t=new Trace(w);
+            require(t.card("Reaper",-1) && t.c.s.won(),"Reaper should kill Reptomancer");
+            require(t.c.player().hp==28,"Reaper must drain both daggers before they die");
+        } finally { Driver.end(); w.uninstall(); }
+    }
+    private static void reptoThorns(boolean dagger,int move,int hp) {
+        Synthetic.Spec spec=EnemyCheck.spec(REPTOMANCER,20);
+        spec.relics=new String[]{"Bronze Scales"};
+        ExecutionCheck.room(spec);
+        World w=World.captureLive();
+        w.install(); Driver.begin();
+        try {
+            List<AbstractMonster> room=AbstractDungeon.getMonsters().monsters;
+            AbstractMonster m=room.get(EnemyCheck.slot(REPTOMANCER));
+            room.remove(0);
+            if(!dagger) room.remove(1);
+            m.currentHealth=hp;
+            if(move==1) m.setMove((byte)1,AbstractMonster.Intent.ATTACK_DEBUFF,m.damage.get(0).base,2,true);
+            else m.setMove((byte)3,AbstractMonster.Intent.ATTACK,m.damage.get(1).base);
+            m.createIntent();
+            Trace t=new Trace(w);
+            t.end();
+            require(t.c.s.won(),"Thorns should kill Reptomancer");
+        } finally { Driver.end(); w.uninstall(); }
+    }
     private static void escape(int level,int k) {
         Synthetic.Spec spec=EnemyCheck.spec(k,level);
         Arrays.fill(spec.deck,"Strike_R");
@@ -536,6 +571,12 @@ public final class EnemyBossCheck {
         } finally { Driver.end(); w.uninstall(); }
     }
     public static void run() {
+        trial("Queue.Repto.Reaper",EnemyBossCheck::reptoReaper);
+        for(boolean dagger:new boolean[]{false,true}) {
+            for(int hp:new int[]{3,6})
+                trial("Queue.Repto."+dagger+"."+hp,()->reptoThorns(dagger,1,hp));
+            trial("Queue.Repto."+dagger+".single",()->reptoThorns(dagger,3,3));
+        }
         for(int a:TRIO) for(int b:TRIO) if(a!=b) trial("Pair."+species(a)+"."+species(b),()->pair(a,b));
         for(String level:System.getProperty("enemy.levels","0,4,9,17,18,19,20").split(",")) {
             int a=Integer.parseInt(level);

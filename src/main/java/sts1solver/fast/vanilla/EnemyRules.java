@@ -323,6 +323,16 @@ public final class EnemyRules {
         c.deathItems(m);
     }
 
+    static void suicideMinions(Combat c) {
+        for(int i=c.s.enemies.length-1;i>=0;i--) {
+            Unit u=c.s.enemies[i];
+            if(u.alive()) {
+                c.finishAfterQueue();
+                suicide(c,u);
+            }
+        }
+    }
+
     // Both queueMonsters and the action manager include halfDead actors
     // after a group kill. REVIVE clears halfDead before rolling (including
     // possible retries), but a dead actor can no longer recover any HP.
@@ -400,13 +410,10 @@ public final class EnemyRules {
                 for(Unit u:c.s.enemies) if(u.alive()) later(c,u,"queued.escape",1);
                 break;
             case THE_COLLECTOR: case REPTOMANCER: case BRONZE_AUTOMATON:
-                for(int i=c.s.enemies.length-1;i>=0;i--) {
-                    Unit u=c.s.enemies[i];
-                    if(u.alive()) {
-                        c.finishAfterQueue();
-                        suicide(c,u);
-                    }
-                }
+                // SuicideAction runs after all targets of the current action
+                // have taken damage, including those after the boss in Reaper.
+                if(c.area) c.pendingSuicides=true;
+                else suicideMinions(c);
                 break;
             case SPIRE_SHIELD: case SPIRE_SPEAR:
                 // A queued RemoveSpecificPowerAction is discarded when

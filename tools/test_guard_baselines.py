@@ -158,6 +158,7 @@ class GuardTests(unittest.TestCase):
                 rows[0]["turn"] = int(rows[0]["turn"]) + 10
             if group == "local-guards":
                 next(row for row in rows if row["case"] == "slavers-regen")["budgetMs"] = 600000
+                next(row for row in rows if row["case"] == "repto-thorns")["budgetMs"] = 120000
             if group == "encounter-guards":
                 fixtures = guards.encounters()
                 for row in rows:

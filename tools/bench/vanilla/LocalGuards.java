@@ -173,6 +173,27 @@ public final class LocalGuards {
             p.gold=55;
             for(int i=0;i<3;i++) enemy(i).currentHealth=enemy(i).maxHealth=i==1?63:49;
             break;
+        case "repto-thorns":
+            long seed=-214537863583139945L+40;
+            p=room("Ironclad",20,seed,52,68,"Reptomancer",
+                    "Burning Blood,Bronze Scales,Question Card,Magic Flower,SlaversCollar,TheAbacus,Omamori,Meat on the Bone,Ginger,Sozu",
+                    "Sentinel,Shrug It Off,Shrug It Off,Defend_R,Reaper",
+                    "Feel No Pain,Inflame,Cleave,AscendersBane,Seeing Red,Burning Pact,Shrug It Off,Sentinel,"+
+                    "Warcry+,Sever Soul,Defend_R,Bloodletting+,Battle Trance+,Feel No Pain,Reaper,Demon Form,"+
+                    "Body Slam+,Defend_R,Armaments+,Power Through,Defend_R,Headbutt,Pommel Strike+,Entrench+,Bash");
+            p.gold=199;
+            p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=5;
+            p.getRelic("Omamori").counter=1;
+            p.potions.set(1,new PowerPotion());
+            p.potions.get(1).setAsObtained(1);
+            PotionPolicy.setMode(1,p.potions.get(1).ID,PotionPolicy.Mode.DISABLED);
+            AbstractDungeon.monsterHpRng=new Random(seed);
+            enemy(0).currentHealth=enemy(0).maxHealth=AbstractDungeon.monsterHpRng.random(20,25);
+            // Reptomancer rolls once in the super call and again for A9+.
+            AbstractDungeon.monsterHpRng.random(180,190);
+            enemy(1).currentHealth=enemy(1).maxHealth=AbstractDungeon.monsterHpRng.random(190,200);
+            enemy(2).currentHealth=enemy(2).maxHealth=AbstractDungeon.monsterHpRng.random(20,25);
+            break;
         case "collector-branch":
             p=room("Ironclad",20,COLLECTOR,73,82,"Collector",
                     "Burning Blood,HornCleat,MawBank,Runic Dome,Whetstone,Torii,Membership Card,Dead Branch,Pantograph,Old Coin",
@@ -485,7 +506,8 @@ public final class LocalGuards {
         Log.info("LOCAL start "+id+" "+fingerprint+" "+Digest.stable(Digest.ofCurrent()));
         Solver.clearExpandFailures();
         World root=World.captureLive();
-        int budget=Integer.getInteger("sts1bench.budgetMs",id.equals("slavers-regen")?600000:30000);
+        int budget=Integer.getInteger("sts1bench.budgetMs",
+                id.equals("slavers-regen")?600000:id.equals("repto-thorns")?120000:30000);
         QuickSession q=new QuickSession(root,budget,false);
         int slice=Integer.getInteger("sts1bench.sliceMs",10);
         // Check the scheduler only between complete grants. QuickSession
@@ -639,7 +661,8 @@ public final class LocalGuards {
             suite.check("heart");
             suite.check("heart-turn3");
             suite.check("collector-branch");
-            if(suite.count!=(suite.only.isEmpty()?(split?25:26):1) || out.checkError())
+            suite.check("repto-thorns");
+            if(suite.count!=(suite.only.isEmpty()?(split?26:27):1) || out.checkError())
                 throw new AssertionError("Incomplete local results for "+suite.only);
             if(suite.only.isEmpty() || suite.only.startsWith("heart")) witnesses();
             if(suite.only.isEmpty() || suite.only.equals("parasite")) checkPublication();

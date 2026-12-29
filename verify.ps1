@@ -108,7 +108,7 @@ function Invoke-CombatVerification {
             & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases Queue -RawDiscovery -Compiled -Jar "$run\solver.jar" |
                 Tee-Object -FilePath "$run\end-turn-queue.txt" | Write-Output
             $queue=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS cases=(\d+) .* failed=0$'
-            if (!$queue -or [int]$queue.Matches[0].Groups[1].Value -lt 21 -or
+            if (!$queue -or [int]$queue.Matches[0].Groups[1].Value -lt 28 -or
                 (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete end-turn queue checks or changed solver.' }
             & "$root\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
                 Tee-Object -FilePath "$run\guards.txt" | Write-Output
