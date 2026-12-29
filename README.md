@@ -23,7 +23,7 @@
 
 ## 使用须知
 
-**运行范围** 仅模拟单场战斗，读取隐藏牌序和随机状态。本地运行，无需 API 密钥。
+**运行范围** 仅模拟单场战斗，读取隐藏牌序和随机状态。
 
 **求解结果** 未找到胜局不代表必败，已找到的路线不保证最优。
 
@@ -54,7 +54,7 @@ Combat solver for all four original Slay the Spire characters. Chinese UI.
 
 **Controls** Enable 自动搜索 for automatic search. For manual play, turn off 自动执行. Click 重新搜索 after animations finish to recalculate.
 
-**Limits** Uses hidden draw order and RNG state. No API key needed. Search may miss a win or a better route.
+**Limits** Uses hidden draw order and RNG state. Search may miss a win or a better route.
 
 **Mod support** Tested only on sample card packs. Mods that change combat rules or fail isolation checks are unsupported.
 
