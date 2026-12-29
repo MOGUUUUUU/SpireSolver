@@ -207,9 +207,9 @@ def stage(full, challenge=None, coverage=None, varied=None, catalog=None, holdou
     jar = full / "solver.jar"
     data = jar.read_bytes()
     digest = verify_jar(data)
-    if (DIST / "STS1-Solver.jar").read_bytes() != data:
+    if (DIST / "SpireSolver.jar").read_bytes() != data:
         raise ValueError("dist 中当前的 JAR 与指定报告不匹配")
-    files = {f"STS1-Solver-{LABEL}.sha256": f"{digest}  STS1-Solver.jar\n".encode("ascii")}
+    files = {f"SpireSolver-{LABEL}.sha256": f"{digest}  SpireSolver.jar\n".encode("ascii")}
     roots = {}
     add_reports(full, "full", digest, files, roots)
     suites = {}
@@ -254,7 +254,7 @@ def main():
     parser.add_argument("--shuffle", type=Path, help="Regression grid with seed offset 141700810")
     parser.add_argument("--coverage", type=Path, help="Coverage or extended audit directory")
     parser.add_argument("--references", type=Path, help="Write regression inputs to a new private directory only")
-    parser.add_argument("--zip", nargs="?", type=Path, const=DIST / f"STS1-Solver-{VERSION}.zip",
+    parser.add_argument("--zip", nargs="?", type=Path, const=DIST / f"SpireSolver-{VERSION}.zip",
                         help="Also write a reproducible portable ZIP. Supply an optional output path.")
     args = parser.parse_args()
     try:

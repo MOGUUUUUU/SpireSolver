@@ -1,5 +1,5 @@
 param(
-    [string]$Jar='dist/STS1-Solver-Numeric.jar',
+    [string]$Jar='dist/SpireSolver.jar',
     [string]$Entry='VanillaCheck',
     [string]$Cases='',
     [string[]]$Properties=@(),

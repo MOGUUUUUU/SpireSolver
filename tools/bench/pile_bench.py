@@ -1,6 +1,6 @@
 """Compare two solver JARs without launching the game. Requires a HotSpot JDK.
 
-    python -B tools/bench/pile_bench.py old.jar dist/STS1-Solver.jar
+    python -B tools/bench/pile_bench.py old.jar dist/SpireSolver.jar
 
 Compile the same harness once. Alternate the order of fresh JVMs on each pair.
 For each operation report the median JVM result on each side and the median

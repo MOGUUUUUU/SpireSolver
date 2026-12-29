@@ -2,6 +2,9 @@
 
 English | [中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+- Renamed the project to SpireSolver. New builds use `SpireSolver.jar` and keep the existing mod ID and settings.
+
 ## 0.5.0
 - Play the first win as soon as it passes native replay. Background search continues and replaces it only when a better route passes replay.
 - Native replay can yield between settled actions to reduce stalls. The solver rechecks the fight and potion settings before executing the displayed plan.
@@ -17,11 +20,11 @@ English | [中文](CHANGELOG.zh-CN.md)
 - Improved combat search and potion choices, and added per-turn summaries to the battle panel.
 - Added replay checks for individual encounters and comparisons against fixed winning results.
 - Added English and Chinese documentation with language navigation.
-- Adopted [MITNC-1.0](https://github.com/MOGUUUUUU/sts1-solver/blob/v0.4.0/LICENSE) for new maintainer-owned code.
+- Adopted [MITNC-1.0](https://github.com/MOGUUUUUU/SpireSolver/blob/v0.4.0/LICENSE) for new maintainer-owned code.
 
-## [0.4.0-dev.d894f3b3](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3)
+## [0.4.0-dev.d894f3b3](https://github.com/MOGUUUUUU/SpireSolver/releases/tag/v0.4.0-dev.d894f3b3)
 - Added numeric search across turns, potion decisions and hand reordering.
 - Added native replay checks before execution.
 - Won three more A20 challenge cases and reduced HP loss by 48.8% on shared wins. Both builds won 1,148 of 1,160 standard cases. Runtime rose 2.9%.
 
-[Paired results](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.csv)
+[Paired results](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.csv)

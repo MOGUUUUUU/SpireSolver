@@ -10,7 +10,7 @@ try {
         Copy-Item src,tests,tools,resources,build.ps1,bench.ps1,LICENSE,THIRD-PARTY-NOTICES.md $dir -Recurse
         & "$dir\build.ps1" -Test *> "$dir\build.log"
     }
-    $new=if ($Build) {"$dir\dist\STS1-Solver.jar"} elseif ($Jar) {$Jar} else {"$root\build\core\final\dist\STS1-Solver.jar"}
+    $new=if ($Build) {"$dir\dist\SpireSolver.jar"} elseif ($Jar) {$Jar} else {"$root\build\core\final\dist\STS1-Solver.jar"}
     $common=@{Nodes=5200;BudgetMs=20000;TimeoutSeconds=480}
     if ($Quality) {
         & ./bench.ps1 -Mode execution-check -SolverJar $new *> "$dir\native.log"

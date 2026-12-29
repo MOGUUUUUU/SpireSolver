@@ -30,7 +30,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## STS1 Solver
+## STS1 Engine Solver
 
 基于 https://github.com/zck070718/sts1-engine-solver 的 Java 引擎、游戏接入及工具
 （MIT，版权和条款见上方 MIT 全文）。本分支调整了搜索目标、执行控制和战斗面板。
@@ -61,7 +61,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-本项目（STS1 战斗求解器 / STS1 Engine Solver）在架构与部分实现思路参考、并引用了以下项目的部分内容。
+上游项目 STS1 Engine Solver 的架构与部分实现参考并引用了以下项目的内容。
 其版权归原作者所有，按原许可分发。
 
 ---

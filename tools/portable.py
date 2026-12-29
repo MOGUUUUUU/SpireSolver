@@ -56,10 +56,10 @@ def package(output, root, dist, version, jar, reports):
         raise ValueError("便携包输出必须是 .zip 文件")
     label = version.replace(".", "")
     digest = hashlib.sha256(jar).hexdigest().upper()
-    stamp = f"STS1-Solver-{label}.sha256"
-    if reports.get(stamp) != f"{digest}  STS1-Solver.jar\n".encode("ascii"):
+    stamp = f"SpireSolver-{label}.sha256"
+    if reports.get(stamp) != f"{digest}  SpireSolver.jar\n".encode("ascii"):
         raise ValueError("待打包的 JAR 和校验文件不一致")
-    entries = {"dist/STS1-Solver.jar": jar}
+    entries = {"dist/SpireSolver.jar": jar}
     for name, data in reports.items():
         if name not in (stamp, f"benchmark-{label}.html") and not re.fullmatch(rf"[a-z0-9-]+-{label}\.(?:md|json|csv)", name):
             raise ValueError(f"无效的报告文件名 {name}")
@@ -93,7 +93,7 @@ def package(output, root, dist, version, jar, reports):
             info.external_attr = 0o100644 << 16
             archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
     with ZipFile(buffer) as archive:
-        if archive.testzip() or archive.read("dist/STS1-Solver.jar") != jar:
+        if archive.testzip() or archive.read("dist/SpireSolver.jar") != jar:
             raise ValueError("便携包复核失败")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(buffer.getvalue())

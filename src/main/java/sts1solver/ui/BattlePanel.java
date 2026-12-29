@@ -91,7 +91,7 @@ public final class BattlePanel {
         p.setProperty("collapsed",""+s.collapsed);
         p.setProperty("autoSearch",""+Gameplay.autoSearch());
         p.setProperty("autoExecute",""+Gameplay.autoExecute());
-        try(OutputStream out=new FileOutputStream(prefs())) { p.store(out,"STS1 Battle Solver"); }
+        try(OutputStream out=new FileOutputStream(prefs())) { p.store(out,"SpireSolver"); }
         catch(IOException e) { Log.warn("panel save: "+e); }
     }
     private static void bounds() {

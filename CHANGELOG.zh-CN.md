@@ -2,6 +2,9 @@
 
 [English](CHANGELOG.md) | 中文
 
+## 未发布
+- 英文名改为 SpireSolver，中文名沿用「尖塔求解」。新构建的文件名为 `SpireSolver.jar`，Mod ID 和设置保持不变。
+
 ## 0.5.0
 - 首条胜局通过原版复核后即可执行。后台继续深搜，只有更好的路线通过复核后才会替换当前方案。
 - 原版复核可在动作结算后跨帧继续，减轻点击和交付路线时的卡顿。执行前重新核对战斗现场和药水策略。
@@ -17,11 +20,11 @@
 - 改进战斗搜索和药水选择，在战斗面板展示逐回合摘要。
 - 新增独立遭遇重放检查，逐场对比固定胜局成绩。
 - 提供独立的中文和英文文档，可在页面顶部切换语言。
-- 维护者拥有版权的新增代码采用 [MITNC-1.0](https://github.com/MOGUUUUUU/sts1-solver/blob/v0.4.0/LICENSE)。
+- 维护者拥有版权的新增代码采用 [MITNC-1.0](https://github.com/MOGUUUUUU/SpireSolver/blob/v0.4.0/LICENSE)。
 
-## [0.4.0-dev.d894f3b3](https://github.com/MOGUUUUUU/sts1-solver/releases/tag/v0.4.0-dev.d894f3b3)
+## [0.4.0-dev.d894f3b3](https://github.com/MOGUUUUUU/SpireSolver/releases/tag/v0.4.0-dev.d894f3b3)
 - 支持跨回合数值搜索、药水决策和手牌重排。
 - 执行前由原生引擎复核整条路线。
 - A20 挑战组新增 3 胜，共同胜局战损降低 48.8%。常规组两版均为 1,160 局中获胜 1,148 局，耗时增加 2.9%。
 
-[实测报告](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.md)
+[实测报告](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.md)

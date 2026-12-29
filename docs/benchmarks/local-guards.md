@@ -60,7 +60,7 @@
 
 ## 每次发布时更新
 
-当前记录以 [guard-baselines.csv](../../tests/guard-baselines.csv) 为准。日常 `quick` 和单独运行的 `bench.ps1` 只检查。发布数值版时执行以下命令，已生成发布 JAR 时可追加 `-SolverJar dist/STS1-Solver.jar` 直接复测该文件，跳过构建及 Java 源码测试。
+当前记录以 [guard-baselines.csv](../../tests/guard-baselines.csv) 为准。日常 `quick` 和单独运行的 `bench.ps1` 只检查。发布数值版时执行以下命令，已生成发布 JAR 时可追加 `-SolverJar dist/SpireSolver.jar` 直接复测该文件，跳过构建及 Java 源码测试。
 
 ```powershell
 ./verify.ps1 -Suite numeric-release

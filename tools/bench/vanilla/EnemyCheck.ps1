@@ -1,5 +1,5 @@
 param(
-    [string]$Jar='dist/STS1-Solver.jar',
+    [string]$Jar='dist/SpireSolver.jar',
     [ValidateSet('roll','turn','hit','special','edge','powers','groups','all')][string]$Mode='all',
     [int]$From=0,[int]$To=20,
     [string]$Ids='',

@@ -46,11 +46,11 @@
 
 ### 束搜索如何提供候选
 
-- **跨轮复用**以开局立即胜利时的战后生命为参照。最佳胜局有战损时立即启用，累计生成 131,072 个候选仍未取胜时也启用。已有无损胜局时，候选数不会触发复用。缓存仅限本次求解，范围和命中率见[跨轮复用对照](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/pass-reuse.md)。
+- **跨轮复用**以开局立即胜利时的战后生命为参照。最佳胜局有战损时立即启用，累计生成 131,072 个候选仍未取胜时也启用。已有无损胜局时，候选数不会触发复用。缓存仅限本次求解，范围和命中率见[跨轮复用对照](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/pass-reuse.md)。
 - **弃牌排列**只在同一轮的同一父状态、同一次手动出牌中复用。强制选择一张牌时，多个答案可能弃掉同一张实体牌，只改变其余手牌的顺序。确认没有后续选牌、额外出牌、影响手牌顺序的随机选择或其他手牌变化后，才按新答案重排余牌。每个答案仍计候选和内核步数。
 - **未找到胜局**时，若常规搜索已结束、裁剪过分支且候选达到上述门槛，可以从开局换排序补搜。
 - **高消耗胜局**的局部重搜把药水等消耗折成 HP。以开局立即获胜的结算生命为参照，损失加估值至少 10 点且达到开局生命的一半时，重放跨回合胜局。按回合净掉血加该回合新增估值，选出可回溯范围内消耗最大的非开局回合，尝试改变该回合及其前一回合的操作，跳过开局。
-- **从开局重试**可以改变局部重搜之前的用药和被动消耗。常规胜局重搜后仍达到上述门槛且消耗了有估值的资源时，若遭遇排序可用且搜索仍有裁剪，可从局部重搜剩余额度拿出至多 57,600 个候选，从开局再试一次。补救搜索取得胜局后沿用局部和开局交替搜索。追加搜索要求新路线符合胜局排序，且结算生命提高或同血少消耗。各轮共用总时限。早期版本的对照见[胜局覆盖与战损实验](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/search-quality.md)。
+- **从开局重试**可以改变局部重搜之前的用药和被动消耗。常规胜局重搜后仍达到上述门槛且消耗了有估值的资源时，若遭遇排序可用且搜索仍有裁剪，可从局部重搜剩余额度拿出至多 57,600 个候选，从开局再试一次。补救搜索取得胜局后沿用局部和开局交替搜索。追加搜索要求新路线符合胜局排序，且结算生命提高或同血少消耗。各轮共用总时限。早期版本的对照见[胜局覆盖与战损实验](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/search-quality.md)。
 
 ## 在游戏外推进战斗
 
@@ -69,9 +69,9 @@ for (int i = 0; i < count; i++) {
 }
 ```
 
-输入与动作编码见[普通战斗测试](tests/CombatKernelTest.java)、[容量边界](tests/KernelCapacityTest.java)和[分裂战斗测试](tests/PhaseKernelTest.java)。[两回合示例](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/combat-kernel.md#只用-jdk-8-运行数值内核)包含起点构造和重放代码。
+输入与动作编码见[普通战斗测试](tests/CombatKernelTest.java)、[容量边界](tests/KernelCapacityTest.java)和[分裂战斗测试](tests/PhaseKernelTest.java)。[两回合示例](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/combat-kernel.md#只用-jdk-8-运行数值内核)包含起点构造和重放代码。
 
 ## 历史对照
 
-- [原版差分与搜索实测](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.md)和[中文名与 ID 对照](docs/numeric-coverage.md)
-- [多轮搜索](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/adaptive-search.md)、[首胜搜索](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/first-victory.md)、[敌人与牌组排序](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/encounter-search.md)和[智能用药](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/potion-search.md)
+- [原版差分与搜索实测](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.md)和[中文名与 ID 对照](docs/numeric-coverage.md)
+- [多轮搜索](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/adaptive-search.md)、[首胜搜索](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/first-victory.md)、[敌人与牌组排序](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/encounter-search.md)和[智能用药](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/potion-search.md)

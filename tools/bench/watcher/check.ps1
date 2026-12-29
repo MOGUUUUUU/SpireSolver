@@ -11,7 +11,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot\..\..\..").Path
-if (!$SolverJar) { $SolverJar="$root\dist\STS1-Solver.jar" }
+if (!$SolverJar) { $SolverJar="$root\dist\SpireSolver.jar" }
 $java="$GameDir\jre\bin\java.exe"
 $deps=@("$GameDir\desktop-1.0.jar","$WorkshopDir\1605060445\ModTheSpire.jar","$WorkshopDir\1605833019\BaseMod.jar")
 foreach ($file in @($java,$SolverJar)+$deps) {

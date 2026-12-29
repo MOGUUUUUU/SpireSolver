@@ -51,7 +51,7 @@ class ReleaseTest(unittest.TestCase):
             folder = Path(tmp)
             jar = fixture()
             (folder / "solver.jar").write_bytes(jar)
-            (folder / "STS1-Solver.jar").write_bytes(jar)
+            (folder / "SpireSolver.jar").write_bytes(jar)
             with patch.object(release.qualification, "qualify", return_value={"solverSha256": "F"*64}):
                 with self.assertRaises(ValueError):
                     release.stage(folder)
@@ -68,7 +68,7 @@ class ReleaseTest(unittest.TestCase):
             root = Path(temp)
             jar = fixture()
             (root / "solver.jar").write_bytes(jar)
-            (root / "STS1-Solver.jar").write_bytes(jar)
+            (root / "SpireSolver.jar").write_bytes(jar)
             other = root / "reference"
             old = root / "qualification-040.json"
             old.write_bytes(b"old")
@@ -135,7 +135,7 @@ class PortableTest(unittest.TestCase):
         self.jar = fixture()
         digest = release.verify_jar(self.jar)
         (self.root / "PERFORMANCE.md").write_text(f"0.4.0\nJAR SHA-256 `{digest}`\n")
-        self.reports = {"STS1-Solver-040.sha256": f"{digest}  STS1-Solver.jar\n".encode("ascii"),
+        self.reports = {"SpireSolver-040.sha256": f"{digest}  SpireSolver.jar\n".encode("ascii"),
                         "benchmark-040.html": b"<!doctype html><title>verified</title>",
                         "qualification-040.json": release.as_json({"solverSha256": digest})}
         self.output = self.dist / "mod.zip"
@@ -152,9 +152,9 @@ class PortableTest(unittest.TestCase):
         self.build()
         self.assertEqual(self.output.read_bytes(), first)
         with ZipFile(self.output) as archive:
-            self.assertEqual(archive.read("dist/STS1-Solver.jar"), self.jar)
+            self.assertEqual(archive.read("dist/SpireSolver.jar"), self.jar)
             self.assertEqual(set(archive.namelist()), set(release.portable.DOCUMENTS)
-                             | {"dist/STS1-Solver.jar"} | {"dist/" + f for f in self.reports}
+                             | {"dist/SpireSolver.jar"} | {"dist/" + f for f in self.reports}
                              | {"dist/" + f for f in release.portable.PREVIEWS})
             self.assertTrue(all(member.date_time == (1980, 1, 1, 0, 0, 0) for member in archive.infolist()))
             readme = archive.read("README.md").decode("utf-8")

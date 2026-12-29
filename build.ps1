@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build dist\STS1-Solver.jar against a local Steam installation. Does not install the mod.
+    Build dist\SpireSolver.jar against a local Steam installation. Does not install the mod.
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
 .EXAMPLE
@@ -61,7 +61,7 @@ function Compile-SolverJava {
 
 $work = Join-Path $PSScriptRoot ('build\' + [guid]::NewGuid().ToString('N'))
 $classes = Join-Path $work 'classes'
-$name = if ($KernelOnly) { 'STS1-CombatKernel.jar' } else { 'STS1-Solver.jar' }
+$name = if ($KernelOnly) { 'STS1-CombatKernel.jar' } else { 'SpireSolver.jar' }
 $staged = Join-Path $work $name
 $output = Join-Path $PSScriptRoot "dist\$name"
 Push-Location -LiteralPath $PSScriptRoot

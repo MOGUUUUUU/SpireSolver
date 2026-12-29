@@ -135,7 +135,7 @@ public final class BugReport {
     }
 
     private static String readme() {
-        return "尖塔求解 · STS1 诊断日志\n\n"
+        return "尖塔求解 · SpireSolver 诊断日志\n\n"
                 + "日志仅保存在本机。分享前请先检查内容，附上出错前的操作、预期结果和实际表现。\n\n"
                 + "info.txt          求解器版本、Java、系统与内存\n"
                 + "state.txt         导出时的战斗状态\n"

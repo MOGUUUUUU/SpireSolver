@@ -174,7 +174,7 @@ PAGE = """<!doctype html>
         <path d="M16 13 12 24 16 22 20 24Z" fill="white"/>
         <path d="m4 35 12-5 12 5" stroke="#087869" stroke-width="2.4" fill="none"/>
       </svg>
-      尖塔求解 <span>STS1</span>
+      尖塔求解 <span>SpireSolver</span>
     </div>
     <div class="build"><span id="version"></span><details>
       <summary aria-label="查看完整构建指纹">JAR <code id="shortHash"></code></summary>
