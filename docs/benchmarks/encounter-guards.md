@@ -1,6 +1,6 @@
 # 150 场独立战斗回归
 
-[起点清单](../../tests/encounter-guards.tsv)的每一行对应一个独立的原版遭遇。[初始实测表](encounter-guards.csv)和[离线查看器](https://github.com/MOGUUUUUU/SpireSolver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/encounter-guards.html)记录 0.4.0 的逐场结果。[固定胜局基准](../../tests/guard-baselines.csv)保存各版本已验证的最好成绩。测试逐场比较结算生命、消耗和局外收益，获胜回合只核对预测和重放是否一致。详见[评分规则](local-guards.md#如何读成绩)。
+[起点清单](../../tests/encounter-guards.tsv)的每一行对应一个独立的原版遭遇。[初始实测表](encounter-guards.csv)记录 0.4.0 的逐场结果。[固定胜局基准](../../tests/guard-baselines.csv)保存各版本已验证的最好成绩。测试逐场比较结算生命、消耗和局外收益，获胜回合只核对预测和重放是否一致。详见[评分规则](local-guards.md#如何读成绩)。
 
 ## 运行与复现
 
@@ -72,7 +72,7 @@
 | `growth-feed` | 两只虱虫 | 狂宴使生命上限增加 4 |
 | `growth-repair` | 小史莱姆群 | 自我修复在战后实际回复 10 点生命 |
 | `growth-gold` | 两只真菌兽 | 贪婪之手获得 25 金 |
-| `growth-potion` | 三只虱虫 | 炼金术净增 1 瓶药 |
-| `growth-upgrade` | 下颚虫 | 经验教训永久升级 1 张牌 |
+| `growth-potion` | 三只虱虫 | 炼制药水净增 1 瓶药 |
+| `growth-upgrade` | 下颚虫 | 勤学精进永久升级 1 张牌 |
 
 仪式匕首属于特殊牌，继续由[本地战斗组](local-guards.md)检查成长。

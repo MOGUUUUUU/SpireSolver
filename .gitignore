@@ -10,6 +10,31 @@ evidence/
 *.log
 hang-*.txt
 
+# Private diagnostics, game profiles and local credentials
+/reports/
+/saves/
+/preferences/
+/mods/
+/settings.txt
+/steam_appid.txt
+*.autosave
+*.autosave.backUp
+*.dmp
+*.hprof
+*.jfr
+hs_err_pid*.log
+*.pem
+*.p12
+*.pfx
+*.key
+*.keystore
+*.local
+*.vdf
+*.jks
+.ssh/
+.aws/
+secrets/
+
 # 反编译的游戏类转储（属于游戏本体内容，不进公开仓库）
 research/javap/
 

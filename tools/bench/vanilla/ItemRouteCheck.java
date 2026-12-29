@@ -953,7 +953,7 @@ public final class ItemRouteCheck {
     }
 
     private static void gold() {
-        // Report 20261227-231057. Use the logged piles, HP and opening intent.
+        // Use the fixed piles, HP and opening intent.
         // The report omits stream words and relic counters. Fix the Madness
         // draw to the observed Wish pick and use synthetic streams thereafter.
         trial("Gold.giantHead",()->{

@@ -1,33 +1,65 @@
-# SpireSolver
+# 尖塔求解 · SpireSolver | 高速 SL 战斗求解器 & 自动出牌
 
-English | [中文](README.zh-CN.md)
+**1.0.0** · [English](#english--spiresolver) · [手动安装](docs/guide.zh-CN.md#安装) · [Manual installation](docs/guide.md#installation) · [Releases](https://github.com/MOGUUUUUU/SpireSolver/releases)
 
-SpireSolver finds winning lines in *Slay the Spire*. It starts from the current turn and shows which cards to play, which enemies to target, and when to use potions.
+《杀戮尖塔》一代的单场战斗求解器，支持原版四职业，界面为中文。
 
-Set how much HP a potion should save or how much damage you would take to grow Ritual Dagger. Play the first verified win yourself, execute one turn or the whole fight, or wait for a better plan.
+## 特性
 
-[Latest published release](https://github.com/MOGUUUUUU/SpireSolver/releases/latest) · [Changelog](CHANGELOG.md) · [Player guide](docs/guide.md) · [Workshop comparison (中文)](docs/workshop/comparison.zh-CN.md)
+- **SL 求解** 从当前回合推演到战斗结束，列出出牌顺序、目标和战后剩余生命。
+- **局外成长** 极速模式下，可为每种成长单独设置血量预算。
+- **智能用药** 逐瓶设置省血门槛，也可强制使用或禁用。
+- **高速求解** 首条胜局通过复核后即可执行，也可继续搜索更省血的打法。
+- **本地战斗模拟** 用原版引擎重放验证，可自动执行本回合或整场战斗。
+- **卡牌 MOD 支持（测试中）** 检测到受支持的新增卡牌包时，自动切换到兼容模式。
 
-![A turn-by-turn combat plan in the game panel](docs/images/battle.png)
+![战斗面板 · Battle panel](docs/images/battle.png)
 
-## Install
-1. Install ModTheSpire and BaseMod from the Steam Workshop.
-2. Use one installation method. For a manual 1.0.0 install, close the game and place `SpireSolver.jar` in the game's `mods` folder. Remove the old `STS1-Solver.jar` when upgrading. Your settings carry over.
-3. Launch with mods on Steam. Enable BaseMod and **尖塔求解 · SpireSolver**. Disable STS1 Engine Solver and any duplicate copies.
+## 安装与使用
 
-## Play
-Search starts automatically once the opening hand is ready. Review the expected HP loss and potion use, then follow the plan one turn at a time. The [panel guide](docs/guide.md) translates the Chinese controls.
+1. **订阅** [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445)、[BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019) 和本 MOD。手动安装请按[玩家指南](docs/guide.zh-CN.md#安装)操作。
+2. **启动** 移走 mods 中的旧版或重复 JAR，只保留一份求解器。带 Mod 启动，启用 BaseMod 和尖塔求解，关闭其他战斗求解器。
+3. **求解** 开启「自动搜索」，起手抽牌后查看路线。手动出牌请关闭「自动执行」，待动画结束后可点「重新搜索」。
 
-Search uses hidden draw order and random state. A limited search can miss better lines or even a win. Mods that change combat rules can affect predictions.
+## 使用须知
 
-If the solver helped you through a tough fight, please consider giving [SpireSolver](https://github.com/MOGUUUUUU/SpireSolver) a Star. The settings panel also links to the repository.
+**运行范围** 仅模拟单场战斗，读取隐藏牌序和随机状态。本地运行，无需 API 密钥。
 
-## How it works
-The solver tracks individual cards, pile order and random streams across turns. It replays winning lines in an isolated copy of the game before execution.
+**求解结果** 未找到胜局不代表必败，已找到的路线不保证最优。
 
-The **local development build** adds [three search modes](docs/guide.md#choose-a-search-mode). Auto keeps vanilla battles on the numeric kernel and uses game actions for supported custom card packs that pass isolation checks. Both paths ship in the same JAR.
+**MOD 限制** 仅测试过自制卡牌包。修改战斗规则或无法安全隔离的 MOD 不受支持。
 
-[Search architecture](SEARCH.md) · [Build and contribute](CONTRIBUTING.md)
+**问题反馈** 在「设置」中导出日志，移除个人信息后再提交到 [GitHub Issues](https://github.com/MOGUUUUUU/SpireSolver/issues)。
 
-## License
-This project uses the [MIT License](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md) for other licenses and credits.
+## 致谢与开源
+
+战斗重放基于 zck070718/sts1-engine-solver，面板参考 rank-Yu/sts2-solver，灵感来自 Torch's Combat Solver。
+
+[玩家指南](docs/guide.zh-CN.md) · [源代码](https://github.com/MOGUUUUUU/SpireSolver) · [致谢与许可](THIRD-PARTY-NOTICES.zh-CN.md)
+
+---
+
+## English | SpireSolver
+
+Combat solver for all four original Slay the Spire characters. Chinese UI.
+
+- **Combat planning** Plan from any turn. See card order, targets and projected HP after combat.
+- **Permanent gains** In Fast mode, set an HP budget for each type of gain.
+- **Potions** Set how much HP each potion should save, require its use or disable it.
+- **Fast search** Use the first verified win or keep searching to save more HP.
+- **Local simulation** The game engine verifies each route. Auto-play one turn or the whole fight.
+- **Card mods (experimental)** Auto mode selects Compatibility mode for supported packs.
+
+**Setup** Subscribe to ModTheSpire, BaseMod and SpireSolver. Remove duplicate or older copies from mods. Launch with mods, enable BaseMod and SpireSolver, and disable other solvers.
+
+**Controls** Enable 自动搜索 for automatic search. For manual play, turn off 自动执行. Click 重新搜索 after animations finish to recalculate.
+
+**Limits** Uses hidden draw order and RNG state. No API key needed. Search may miss a win or a better route.
+
+**Mod support** Tested only on sample card packs. Mods that change combat rules or fail isolation checks are unsupported.
+
+**Bug reports** Export logs from 设置, remove personal information and attach them to a [GitHub issue](https://github.com/MOGUUUUUU/SpireSolver/issues).
+
+[Player guide](docs/guide.md) · [Source code](https://github.com/MOGUUUUUU/SpireSolver) · [Credits and licenses](THIRD-PARTY-NOTICES.md)
+
+[MIT License](LICENSE) · [参与贡献](CONTRIBUTING.zh-CN.md) · [Contributing](CONTRIBUTING.md)

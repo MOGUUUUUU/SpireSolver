@@ -4,7 +4,7 @@ import sts1solver.fast.CombatRng;
 import static sts1solver.fast.vanilla.Move.END_TURN;
 import static sts1solver.fast.vanilla.Move.play;
 
-/** A20 floor 29, report-20261228-000003-003. Both lines were checked
+/** A20 floor 29. Both lines were checked
  * step by step against the native engine. HP is measured before Burning Blood. */
 public final class SentryAndSphereTest {
     private static State opening() {

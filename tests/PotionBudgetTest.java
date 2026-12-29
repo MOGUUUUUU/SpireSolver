@@ -2,7 +2,7 @@ package sts1solver.fast.vanilla;
 
 import sts1solver.fast.CombatRng;
 
-/** A20 floor 6, report-20261228-002658-392. The opening hand and draw
+/** A20 floor 6. The opening hand and draw
  * pile are in physical order. Both bottles are SMART, never required. */
 public final class PotionBudgetTest {
     private static State opening() {

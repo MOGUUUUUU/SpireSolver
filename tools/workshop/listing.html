@@ -1,53 +1,151 @@
 <!doctype html>
-<html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>尖塔求解 · 工坊上架预览</title>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Steam 创意工坊 · 尖塔求解 · 本地预览</title>
 <style>
-:root{color-scheme:dark;--gold:#f4ca76;--muted:#9bb6bf;--line:#304452}
-*{box-sizing:border-box}body{margin:0;color:#e5eef2;background:radial-gradient(ellipse 1100px 700px at 42% 0,#173842,transparent),#0b151f;font:16px/1.8 "Segoe UI","Microsoft YaHei",sans-serif}
-main{width:min(1160px,92vw);margin:auto}nav,footer{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:22px 0;color:var(--muted);font-size:14px}
-nav{border-bottom:1px solid var(--line)}nav span{margin-right:auto;letter-spacing:.12em}
-a{color:#84d9e3;text-decoration:none}a:hover{text-decoration:underline}h1{font-size:clamp(22px,3.6vw,36px);line-height:1.3;margin:28px 0}
-.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,28%);gap:clamp(22px,3vw,44px)}
-img{display:block;width:100%}#stage{display:flex;justify-content:center;background:#080f17;border:1px solid var(--line);align-items:center;aspect-ratio:2/1}#hero{height:100%;object-fit:contain;min-height:0}
-#thumbs{display:flex;gap:8px;margin:10px 0}button{flex:1;cursor:pointer;padding:0;background:#0b121a;border:2px solid transparent;opacity:.65}button[aria-pressed=true],button:hover{opacity:1;border-color:var(--gold)}button img{aspect-ratio:2.15;object-fit:cover;object-position:center top}
-aside{color:var(--muted);font-size:14px}aside img{border:1px solid var(--line)}aside h3{padding-top:16px;border-top:1px solid var(--line);margin:19px 0 8px;font-size:15px;color:#fff}
-#caption{font-size:14px;color:var(--muted);margin:10px 0}article{border-top:1px solid var(--line);margin-top:22px;padding-top:12px;color:#c7d7de}
-article h1{color:#faf7ea;font-size:26px;margin:16px 0 8px}blockquote{margin:14px 0;padding:12px 16px;border-left:3px solid var(--gold);background:rgba(244,202,118,.06)}hr{border:0;border-top:1px solid var(--line);margin:24px 0}
-h2{color:var(--gold);font-size:21px;margin:29px 0 8px}strong{color:#faf7ea}p{margin:12px 0}li{margin:10px 0}ul{padding-left:1.4em}li::marker{color:var(--gold)}
-footer{border-top:1px solid var(--line);margin-top:32px}nav b{font-weight:600;color:var(--gold)}
-@media(max-width:740px){.wrap{display:flex;flex-direction:column}aside{display:grid;grid-template-columns:106px 1fr;gap:14px;order:-1}aside h3:first-child{margin:0;border:0;padding:0}aside h3{margin:10px 0 3px;padding-top:8px}aside p{margin:0}nav{font-size:12px}nav span{width:100%}body{font-size:15px}}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse 1050px 600px at 47% 0,#29495e,transparent),#1b2838;color:#c6d4df;font:14px/1.55 Arial,"Microsoft YaHei",sans-serif;min-height:100vh}
+header{background:#171d25;color:#dcdedf}
+main,.top{width:min(960px,96%);margin:auto}
+.top,.game,nav,.tabs,.title,.actions,.download,.row,.toolbar{display:flex;align-items:center}
+.top{height:72px;gap:20px;font-size:16px}
+.logo{display:flex;align-items:center;gap:9px;font:700 24px Arial;letter-spacing:1.5px;margin-right:18px}
+.logo svg{width:40px;height:40px}
+.selected{color:#1a9fff;border-bottom:3px solid}
+.local{margin-left:auto;font-size:13px;color:#a6bacb;display:flex;align-items:center;gap:8px}
+.local:before{content:"";width:7px;height:7px;border-radius:50%;background:#7abadd}
+.game{justify-content:space-between;margin:17px 0 6px;font-size:26px;color:white}
+.btn,.actions span,.game small{font-size:13px;background:#67c1f526;color:#67c1f5;padding:5px 13px;border-radius:2px}
+nav{gap:3px;box-shadow:0 1px 1px #0006;background:linear-gradient(90deg,#2b4c65bb,#13213244);overflow:hidden;white-space:nowrap}
+nav span{padding:8px 15px;color:#e4e7ea}nav b{background:linear-gradient(#6fbfe5,#4284a8);color:white;font-weight:400;padding:8px 16px}
+a{color:#67c1f5;text-decoration:none}a:hover{color:white}
+.title{justify-content:space-between;gap:15px;padding:20px 0 13px}
+#name{font-size:24px;line-height:1.3;color:#fff}
+.rating{font-size:12px;color:#8f98a0;text-align:right;white-space:nowrap}
+.rating div{font-size:17px;letter-spacing:2px;color:#667989;line-height:1.1}
+.tabs{background:#101b28;padding:5px 8px 0;gap:2px;border-bottom:1px solid #384d5c}
+.tabs>*{padding:6px 18px;font-size:13px;color:#93aabb}
+.tabs a:first-child{color:white;background:#304657}
+.tabs a:hover{background:#45627a;color:white}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px}
+.feature{background:linear-gradient(120deg,#0d1926,#101c28bb);padding:12px}
+button{cursor:pointer;padding:0;font:inherit;color:inherit;background:none;border:0}
+img{display:block;width:100%}
+#cover,#stage{cursor:zoom-in;display:block;width:100%;position:relative}
+#stage{aspect-ratio:16/9;background:#050a10}
+#stage img{height:100%;position:absolute;inset:0;object-fit:contain}
+#stage:after{content:"⛶";position:absolute;bottom:8px;right:12px;color:#c6d4df;font-size:20px}
+#thumbs{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:8px}
+#thumbs button{border:2px solid transparent;opacity:.64;background:#060d15}
+#thumbs img{aspect-ratio:16/9;object-fit:contain}
+#thumbs button:hover,#thumbs [aria-pressed=true]{opacity:1;border-color:#e1edf4;position:relative}
+#thumbs [aria-pressed=true]:before{content:"";border:6px solid transparent;border-bottom-color:#e1edf4;position:absolute;top:-14px;left:calc(50% - 6px)}
+.toolbar{margin-top:5px;color:#9caebb;gap:6px;font-size:12px}
+.toolbar button{background:#2b4357;color:#e0e9ee;width:25px;font:20px/22px Arial}
+.toolbar button:hover{background:#548bb2}
+#cap{flex:1;text-align:center}
+.info{font-size:13px;color:#8f98a0}
+#tag{display:inline-block;color:#67c1f5;margin:11px 0 6px}
+.row{justify-content:space-between;margin:3px 0}
+.row span{color:#c6d4df}
+.info details{border-top:1px solid #33404b;margin-top:10px;padding-top:8px;color:#b6c7d3}
+summary{cursor:pointer;color:#67c1f5}
+.actions{padding:8px 10px;gap:5px;background:#0b141f90;box-shadow:0 1px 3px #0004;margin:8px 0 18px}
+.actions span{padding:4px 12px}.actions span:last-child{margin-left:auto}
+.download{background:linear-gradient(90deg,#3a546c,#263b50);padding:13px 16px;gap:14px;justify-content:space-between;font-size:13px}
+.download strong{display:block;font-size:21px;letter-spacing:1px;font-weight:normal;color:white}
+.download button{white-space:nowrap;color:#e4f5b6;background:linear-gradient(110deg,#8db50d,#588a1b);padding:6px 17px;font-size:16px;border-radius:2px;box-shadow:0 0 0 2px #182433;cursor:default}
+.box{background:#101a2599;padding:12px 16px;margin-bottom:12px;color:#8f98a0;font-size:13px}
+.box h3,.desc{font-weight:400;font-size:17px;color:white;margin:0 0 6px}
+.box a{display:block;background:#203143;margin-top:7px;padding:7px 9px;color:#c6d4df}
+.box a:hover{background:#3b607c;color:white}
+.box a:after{content:"↗";float:right;color:#67c1f5}
+.desc{margin:20px 0 0;border-bottom:1px solid #3c5061;padding-bottom:6px}
+article{font-size:15px;line-height:1.65;overflow-wrap:anywhere}
+article h1,article h2{font-weight:400;color:#67c1f5;margin:20px 0 6px;font-size:20px}
+article h1{font-size:24px;margin-top:12px}article strong{color:#ebf0f5}
+p{margin:8px 0}ul{padding-left:24px;margin:8px 0}li{margin:6px 0}
+hr{border:0;border-top:1px solid #415363;margin:24px 0}
+blockquote{margin:10px 0;border:1px solid #425362;background:#111d2899;padding:5px 15px}
+footer{font-size:12px;color:#8596a5;padding:24px 0;border-top:1px solid #334658;margin-top:30px}
+dialog{border:0;background:#101924;color:#dce9f3;padding:10px;max-width:96vw;max-height:96vh}
+dialog::backdrop{background:#000d}
+dialog img{object-fit:contain;max-width:92vw;width:auto;max-height:82vh;margin:auto;cursor:zoom-in}
+dialog.zoom img{max-width:none;max-height:none;cursor:zoom-out}
+dialog .toolbar{position:sticky;top:-10px;background:#101924;padding:4px;left:0;max-width:92vw;margin:0 0 5px}
+#lightName{flex:1;text-align:center}
+@media(max-width:850px){.grid{grid-template-columns:minmax(0,1fr) 235px;gap:12px}.top>span:not(.local){display:none}.top{height:55px}.rating{display:none}.actions{overflow:hidden;white-space:nowrap}.info{font-size:12px}.logo{font-size:19px}.logo svg{width:30px}.title{padding:15px 3px}#name{font-size:20px}nav span{padding:7px 9px}}
+@media(max-width:680px){.grid{display:block}.feature{padding:8px}.info{display:grid;grid-template-columns:108px 1fr;gap:12px;margin-top:10px}#tag{margin-top:0}.actions{margin:6px 0 10px}.actions span{padding:4px 7px}.actions span:nth-child(n+5){display:none}.tabs>*{padding:6px 10px}.download{padding:10px}.download button{padding:6px 10px}.game{font-size:22px;margin-top:10px}.logo{margin:0}.local{font-size:12px}.box{margin-top:14px}article{padding:0 5px}.toolbar{font-size:11px}nav span:nth-child(n+7){display:none}nav{font-size:13px}.top{gap:0}.info details{margin-top:5px;padding-top:4px}}
 </style>
+<header><div class="top"><div class="logo"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21.5" fill="#dcdedf"/><g fill="#171d25"><path d="M0 19L15 25L21 21L24 14L31 21L24 24L18 32L0 25Z"/><circle cx="29" cy="15" r="9"/><circle cx="15" cy="29" r="6"/></g><g stroke="#dcdedf" fill="none"><circle cx="29" cy="15" r="5.4" stroke-width="1.8"/><circle cx="15" cy="29" r="4.2"/></g></svg>STEAM</div><span>商店</span><span class="selected">社区</span><span>关于</span><span>客服</span><span class="local">本地预览　·　未上传</span></div></header>
 <main>
-<nav><span>SLAY THE SPIRE　/　创意工坊</span><b>私密草稿 · 本地预览</b><a href="steam.zh-CN.txt">复制用文案</a><a href="report/workshop.html">查看实测</a></nav>
-<h1>__TITLE__</h1>
-<div class="wrap">
+<div class="game">Slay the Spire<small>商店页面</small></div>
+<nav><span>全部</span><span>讨论</span><span>截图</span><span>艺术作品</span><span>视频</span><b>创意工坊</b><span>新闻</span><span>指南</span><span>评测</span></nav>
+<div class="title"><div id="name"></div><div class="rating"><div>★★★★★</div>评价数不足</div></div>
+<div class="tabs"><a href="#description">描述</a><span>讨论</span><span>留言</span><a href="#notes" id="changes">改动说明</a></div>
+<div class="grid feature">
 <section>
-<a id="stage" href="gallery/01-modes.png" target="_blank" aria-label="查看大图"><img id="hero" src="gallery/01-modes.png" alt="求解模式"></a>
-<div id="thumbs">__GALLERY__</div>
-<div id="caption" aria-live="polite"></div>
-<article>__BODY__</article>
+<button id="stage" aria-label="放大当前图片"><img id="hero" alt=""></button>
+<div id="thumbs"></div>
+<div class="toolbar"><button id="prev" aria-label="上一张">‹</button><span id="cap" aria-live="polite"></span><button id="next" aria-label="下一张">›</button></div>
 </section>
-<aside><a href="workspace/image.jpg"><img src="workspace/image.jpg" alt="尖塔求解封面"></a>
-<div><h3>所需物品</h3><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445">ModTheSpire</a>　<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019">BaseMod</a>
-<h3>物品详情</h3><p>Utility　·　中文界面<br>SpireSolver __VERSION__　·　__SIZE__ MiB</p>
-<h3>改动说明</h3><p>__NOTE__</p></div></aside>
+<div class="info"><button id="cover"><img src="workspace/image.jpg" alt="尖塔求解 · SpireSolver 封面"></button><div>
+<span id="tag"></span>
+<div class="row">文件大小<span>@@size@@</span></div>
+<div class="row">发表于<span>—</span></div>
+<details id="notes"><summary>改动说明</summary><p id="note"></p></details>
+</div></div>
 </div>
-<footer>本地排版预览，未连接 Steam。<a href="上架说明.md">上架清单</a><a href="workspace/config.json">配置</a><a href="SHA256SUMS.txt">文件校验</a></footer>
+<div class="actions" title="仅供预览"><span>赞</span><span>踩</span><span>★　收藏</span><span>＋　添加到合集</span><span>分享</span><span>举报</span></div>
+<div class="grid">
+<section>
+<div class="download"><div><strong>订阅即可下载</strong><span id="sub"></span></div><button disabled title="仅供本地预览">＋　订阅</button></div>
+<div id="description" class="desc">描述</div><article></article>
+</section>
+<aside>
+<div class="box"><h3>必需物品</h3>这件物品需要以下所有其它物品
+<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445">ModTheSpire</a>
+<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019">BaseMod</a></div>
+<div class="box"><div class="row">不重复访客数<span>—</span></div><div class="row">当前订阅者<span>—</span></div><div class="row">当前收藏人数<span>—</span></div></div>
+</aside></div>
+<footer>Steam 创意工坊本地排版预览　·　订阅与社区操作仅作展示，实际页面以 Steam 为准。<br><a href="steam.zh-CN.txt">工坊文案</a>　<a href="上架说明.md">上架说明</a>　<a href="SHA256SUMS.txt">文件校验</a></footer>
 </main>
+<dialog><div class="toolbar"><button id="back" aria-label="上一张">‹</button><span id="lightName"></span><button id="forward" aria-label="下一张">›</button><button id="close" aria-label="关闭">×</button></div><img id="large" alt="" title="点击切换原始尺寸"></dialog>
 <script>
-const buttons = [...document.querySelectorAll("button")];
-const hero = document.querySelector("#hero");
-function show(button) {
-  for(const b of buttons)b.setAttribute("aria-pressed",String(b===button));
-  const img=button.querySelector("img");
-  hero.src=img.src;
-  hero.alt=img.alt;
-  document.querySelector("#stage").href=img.src;
-  document.querySelector("#caption").textContent=(buttons.indexOf(button)+1)+" / "+buttons.length+"　"+img.alt+"　·　点击大图查看原图";
+const listing=@@listing@@, pictures=@@pictures@@, $=s=>document.querySelector(s), dialog=$("dialog");
+for(const key of ["name","tag","note"]) $("#"+key).textContent=listing[key];
+$("#sub").textContent=listing.name;
+$("article").innerHTML=listing.body;
+for(const a of document.querySelectorAll('a[href^="https"]')){a.target="_blank";a.rel="noopener noreferrer"}
+$("#changes").onclick=()=>$("#notes").open=true;
+let index=0;
+pictures.forEach(({src,name},i)=>{
+  const b=document.createElement("button"),image=new Image();
+  image.src=src;image.alt=name;b.append(image);b.title=name;b.onclick=()=>select(i);$("#thumbs").append(b);
+});
+function select(n){
+  index=(n+pictures.length)%pictures.length;
+  const {src,name}=pictures[index];
+  $("#hero").src=src;$("#hero").alt=name;
+  $("#cap").textContent=(index+1)+" / "+pictures.length+"　"+name;
+  [...$("#thumbs").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
+  if(dialog.open)display($("#hero"));
 }
-for(const b of buttons)b.onclick=()=>show(b);
-show(buttons[0]);
-</script>
-</html>
+function display(img){
+  dialog.classList.remove("zoom");dialog.scrollTo(0,0);
+  $("#large").src=img.src;$("#large").alt=img.alt;$("#lightName").textContent=img.alt;
+  $("#back").hidden=$("#forward").hidden=img!==$("#hero");
+  if(!dialog.open)dialog.showModal();
+}
+$("#stage").onclick=()=>display($("#hero"));$("#cover").onclick=()=>display($("#cover img"));
+$("#large").onclick=()=>dialog.classList.toggle("zoom");
+$("#close").onclick=()=>dialog.close();
+dialog.onclick=e=>{if(e.target===dialog)dialog.close()};
+$("#back").onclick=$("#prev").onclick=()=>select(index-1);
+$("#forward").onclick=$("#next").onclick=()=>select(index+1);
+document.onkeydown=e=>{
+ if(dialog.open && ($("#back").hidden||dialog.classList.contains("zoom")))return;
+ if(e.key==="ArrowLeft")select(index-1);
+ if(e.key==="ArrowRight")select(index+1);
+};
+select(0);
+</script></html>

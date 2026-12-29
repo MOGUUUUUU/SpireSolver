@@ -2,7 +2,11 @@
 
 English | [中文](guide.zh-CN.md)
 
-[Installation](../README.md#install) · [Release notes](../CHANGELOG.md)
+## Installation
+
+1. Subscribe to [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445) and [BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019).
+2. Exit the game and remove old STS1-Solver.jar and duplicate SpireSolver.jar files from the game’s mods directory. Choose either the Workshop subscription or manual installation. For a manual install, copy only **SpireSolver.jar** from the archive into mods.
+3. Launch with mods in Steam. Enable BaseMod and 尖塔求解 · SpireSolver. Disable other combat solvers. To start with manual play, enable 自动搜索 and turn off 自动执行.
 
 ## Read a route
 
@@ -16,7 +20,7 @@ Drag the title bar to move the panel or its edges to resize it. Scroll through t
 
 ## Choose a search mode
 
-In the **local development build**, open **设置 → 求解模式**. The setting persists across battles. The header shows the path used by the current search or route.
+Open **设置 → 求解模式**. The setting persists across battles.
 
 | Mode | Use |
 |---|---|
@@ -63,8 +67,8 @@ The solver counts max HP from *Feed* and *Face of Cleric*, permanent deck change
 
 ## Source code
 
-Under **设置** (Settings), click **打开 GitHub** to visit [SpireSolver](https://github.com/MOGUUUUUU/SpireSolver). The address below the button also works if you need to open it manually.
+Click the star at the bottom of **设置** (Settings) to open [SpireSolver](https://github.com/MOGUUUUUU/SpireSolver).
 
 ## Troubleshooting
 
-If a mod is flagged as unsupported, try disabling it in ModTheSpire and restarting the game. To report an issue, open **设置** and select **导出日志**. Check the ZIP in `%USERPROFILE%\sts1-battle-solver\reports` before sharing it. It includes combat details, the route, logs and information about your setup.
+If a mod is flagged as unsupported, try disabling it in ModTheSpire and restarting the game. To report an issue, open **设置** and select **导出日志**. Check the ZIP in `%USERPROFILE%\sts1-battle-solver\reports` before sharing it. Remove usernames, local paths, save data and other personal information before sharing.

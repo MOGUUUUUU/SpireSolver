@@ -6,7 +6,7 @@ import re
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
-DOCUMENTS = ("README.md", "PERFORMANCE.md", "SEARCH.md", "COMPARISON.md",
+DOCUMENTS = ("README.md", "PERFORMANCE.md", "THIRD-PARTY-NOTICES.zh-CN.md",
              "LICENSE", "THIRD-PARTY-NOTICES.md")
 PREVIEWS = ("battle.png", "settings.png", "potions.png")
 LOCAL_PATH = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?!/)|file:/+|/(?:Users|home)/", re.I)

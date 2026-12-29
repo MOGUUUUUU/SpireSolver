@@ -12,3 +12,5 @@ Character, ascension, enemies, card positions and actions
 ## Expected result
 
 ## Actual result
+
+Please omit save files, usernames, local paths and unreviewed logs.

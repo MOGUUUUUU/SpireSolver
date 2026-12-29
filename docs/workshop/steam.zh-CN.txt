@@ -1,3 +1,5 @@
+《杀戮尖塔》一代的单场战斗求解器，支持原版四职业，界面为中文。
+
 [h1]特性[/h1]
 [list]
 [*][b]SL 求解[/b]　从当前回合推演到战斗结束，列出出牌顺序、目标和战后剩余生命。
@@ -11,15 +13,15 @@
 [hr][/hr]
 
 [h2]安装与使用[/h2]
-[b]1. 订阅[/b]　[url=https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445]ModTheSpire[/url]、[url=https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019]BaseMod[/url] 和本 MOD。
-[b]2. 启动[/b]　移走 mods 中手动安装的 STS1-Solver.jar 或 SpireSolver.jar。带 Mod 启动，启用 BaseMod 和尖塔求解，关闭其他战斗求解器。
+[b]1. 订阅[/b]　[url=https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445]ModTheSpire[/url]、[url=https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019]BaseMod[/url] 和本 MOD。手动安装请按[url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/docs/guide.zh-CN.md#安装]玩家指南[/url]操作。
+[b]2. 启动[/b]　移走 mods 中的旧版或重复 JAR，只保留一份求解器。带 Mod 启动，启用 BaseMod 和尖塔求解，关闭其他战斗求解器。
 [b]3. 求解[/b]　开启「自动搜索」，起手抽牌后查看路线。手动出牌请关闭「自动执行」，待动画结束后可点「重新搜索」。
 
 [h2]使用须知[/h2]
 [b]运行范围[/b]　仅模拟单场战斗，读取隐藏牌序和随机状态。本地运行，无需 API 密钥。
 [b]求解结果[/b]　未找到胜局不代表必败，已找到的路线不保证最优。
 [b]MOD 限制[/b]　仅测试过自制卡牌包。修改战斗规则或无法安全隔离的 MOD 不受支持。
-[b]问题反馈[/b]　在「设置」中导出日志，提交到 [url=https://github.com/MOGUUUUUU/SpireSolver/issues]GitHub Issues[/url]。
+[b]问题反馈[/b]　在「设置」中导出日志，移除个人信息后再提交到 [url=https://github.com/MOGUUUUUU/SpireSolver/issues]GitHub Issues[/url]。
 
 [h2]致谢与开源[/h2]
 战斗重放基于 zck070718/sts1-engine-solver，面板参考 rank-Yu/sts2-solver，灵感来自 Torch's Combat Solver。
@@ -38,9 +40,9 @@ Combat solver for all four original Slay the Spire characters. Chinese UI.
 [*][b]Card mods (experimental)[/b]　Auto mode selects Compatibility mode for supported packs.
 [/list]
 
-[b]Setup[/b]　Subscribe to ModTheSpire, BaseMod and SpireSolver. Remove manual copies of STS1-Solver.jar or SpireSolver.jar. Launch with mods, enable BaseMod and SpireSolver, and disable other solvers.
+[b]Setup[/b]　Subscribe to ModTheSpire, BaseMod and SpireSolver. Remove duplicate or older copies from mods. Launch with mods, enable BaseMod and SpireSolver, and disable other solvers.
 [b]Controls[/b]　Enable 自动搜索 for automatic search. For manual play, turn off 自动执行. Click 重新搜索 after animations finish to recalculate.
 [b]Limits[/b]　Uses hidden draw order and RNG state. No API key needed. Search may miss a win or a better route.
 [b]Mod support[/b]　Tested only on sample card packs. Mods that change combat rules or fail isolation checks are unsupported.
-[b]Bug reports[/b]　Export logs from 设置 and attach them to a [url=https://github.com/MOGUUUUUU/SpireSolver/issues]GitHub issue[/url].
+[b]Bug reports[/b]　Export logs from 设置, remove personal information and attach them to a [url=https://github.com/MOGUUUUUU/SpireSolver/issues]GitHub issue[/url].
 [url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/docs/guide.md]Player guide[/url]　·　[url=https://github.com/MOGUUUUUU/SpireSolver]Source code[/url]　·　[url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/THIRD-PARTY-NOTICES.md]Credits and licenses[/url]
