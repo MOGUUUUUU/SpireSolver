@@ -38,11 +38,10 @@ final class DepthSearch {
     long generated,expanded;
     int invalid,openingWork,openingExpanded;
     long steps,pruned,restored,compressed,backtracks,rounds,parked,reopened;
-    private final BranchQueue queue;
-    // Cache nearby tasks in FIFO order. Distant tasks need only their
-    // packed record. Replay retains just one chain of shared ancestors.
-    private final Snapshot[] checkpoints=new Snapshot[512],ancestors=new Snapshot[128];
-    private final Path[] cachedPaths=new Path[ancestors.length];
+    final BranchScheduler pending;
+    private BranchScheduler.Lane active;
+    private long taskStart;
+    private final int finishHp;
     private Path[] replay=new Path[16];
     private int replayIndex=-1,replaySize;
     private long prefixHits,hotHits;
@@ -93,7 +92,8 @@ final class DepthSearch {
         this.root=root;
         this.order=order;
         this.memory=memory;
-        queue=new BranchQueue(memory);
+        pending=new BranchScheduler(memory);
+        finishHp=Math.max(18,enemyHp(root)/4);
         boolean trade=root.relic(ItemIndex.Relic.LIZARD_TAIL.id) || root.relic(ItemIndex.Relic.OMAMORI.id);
         for(int price:root.price) trade|=price>0;
         priced=guided && trade && order==VictoryOrder.HP_FIRST?new ArrayList<Result>():null;
@@ -113,7 +113,7 @@ final class DepthSearch {
                 " bounded="+pruned+" memoHits="+memory.hits+" memoStores="+memory.writes+
                 " parked="+parked+" reopened="+reopened+" compressed="+compressed+
                 " restored="+restored+" releasedPages="+memory.dropped+
-                " packedBytes="+(queue.words*4)+" sharedMoves="+queue.shared+
+                pending.counters()+
                 " snapshotNew="+memory.created+" snapshotReuse="+memory.reused+
                 " hotHits="+hotHits+" prefixHits="+prefixHits+
                 " archiveBytes="+memory.bytes+" archivePeak="+memory.highWater+" archiveLimit="+memory.budget+
@@ -139,34 +139,52 @@ final class DepthSearch {
                 if(e.hot!=null) { drop(e); compressed++; }
             }
         }
-        evict(checkpoints);
-        evict(ancestors);
-        Arrays.fill(cachedPaths,null);
+        compressed+=pending.compress();
     }
-    private void evict(Snapshot[] cached) {
-        for(int i=0;i<cached.length;i++) if(cached[i]!=null) {
-            memory.recycle(cached[i]);
-            cached[i]=null;
-            compressed++;
+
+    private static int enemyHp(State s) {
+        int hp=0;
+        for(Unit enemy:s.enemies) if(enemy.alive()) hp+=enemy.hp;
+        return hp;
+    }
+    private boolean winningPrefix(Path p) {
+        if(p==null || p.length>=winner.moves.size()) return false;
+        for(;p!=null;p=p.prior) {
+            Move m=p.move,other=winner.moves.get(p.length-1);
+            if(m!=other && (m.kind!=other.kind || m.slot!=other.slot || m.target!=other.target ||
+                    !Arrays.equals(m.ranks,other.ranks))) return false;
         }
+        return true;
+    }
+    private static boolean alternative(Frame f) {
+        // With no ranked edge left this task exists solely for its next
+        // picker page. Otherwise classify the first unvisited edge only.
+        if(f.take==f.size) return true;
+        Move first=f.edges[0].move,next=f.edges[f.take].move;
+        return next.kind==Move.DRINK || next.ranks.length!=0 ||
+                first.target>=0 && next.target>=0 && first.target!=next.target;
+    }
+    // These estimates affect order only. Keep the initial handoff and
+    // first win search in FIFO order. Never move an already packed task.
+    private BranchScheduler.Lane priority(Frame f) {
+        if(!guideDone || winner==null) return pending.normal;
+        State s=f.state;
+        if(s.player.hp>=winner.hp && (enemyHp(s)<=finishHp || winningPrefix(f.prefix))) return pending.finish;
+        return alternative(f)?pending.choice:pending.normal;
     }
 
     private void defer(Frame f) {
         f.cut=true;
         if(restart) return;
         int n=f.size-f.take;
+        BranchScheduler.Lane lane=priority(f);
+        BranchQueue queue=lane.queue;
         queue.prepare(n);
         for(int i=0;i<n;i++) queue.moves[i]=f.edges[f.take+i].move;
         // A failed reservation leaves the packed FIFO untouched. The
         // next iterative root scan owns the omitted range, never a proof.
         if(!queue.add(f.prefix,n,f.moves.size(),f.answers)) { restart=true; return; }
-        Snapshot saved=null;
-        if(parked-reopened<checkpoints.length) {
-            // The preceding occupant of this slot has already been read.
-            saved=memory.save(f.state);
-            checkpoints[(int)parked&(checkpoints.length-1)]=saved;
-        }
-        if(saved==null) compressed++;
+        if(!lane.remember(f.state)) compressed++;
         parked++;
     }
 
@@ -179,8 +197,8 @@ final class DepthSearch {
             int i=p.length-1;
             // Identity is sufficient: only a decoded common prefix can
             // match, never two different moves with a colliding hash.
-            if(i<ancestors.length && cachedPaths[i]==p) {
-                restoredState.copyFrom(ancestors[i].state);
+            if(i<active.ancestors.length && active.cachedPaths[i]==p) {
+                restoredState.copyFrom(active.ancestors[i].state);
                 replayIndex=i+1;
                 prefixHits++;
                 return;
@@ -194,22 +212,24 @@ final class DepthSearch {
     // Restoration is charged one action per scheduling step. It can be
     // suspended at the same granularity as the original expansion.
     private void reopen() {
-        int slot=(int)reopened&(checkpoints.length-1);
-        Snapshot hot=checkpoints[slot];
+        Snapshot hot=null;
         if(replayIndex<0) {
-            queue.remove();
-            if(hot==null) startReplay(queue.prefix);
+            active=pending.next();
+            taskStart=generated;
+            hot=active.remove();
+            if(hot==null) startReplay(active.queue.prefix);
             else hotHits++;
         }
+        BranchQueue queue=active.queue;
         if(hot==null && replayIndex<replaySize) {
             generated++; restored++;
             int i=replayIndex++;
             try {
                 restore.step(replay[i].move);
-                if(i<ancestors.length && replayIndex<replaySize) {
-                    memory.recycle(ancestors[i]);
-                    ancestors[i]=memory.save(restoredState);
-                    cachedPaths[i]=ancestors[i]==null?null:replay[i];
+                if(i<active.ancestors.length && replayIndex<replaySize) {
+                    memory.recycle(active.ancestors[i]);
+                    active.ancestors[i]=memory.save(restoredState);
+                    active.cachedPaths[i]=active.ancestors[i]==null?null:replay[i];
                 }
             } catch(Combat.Invalid | CombatRng.Unavailable ex) {
                 if(invalid++==0) failure=ex.getMessage();
@@ -219,7 +239,6 @@ final class DepthSearch {
         }
         State s=hot==null?restoredState:hot.state;
         replayIndex=-1;
-        checkpoints[slot]=null;
         reopened++;
         try {
             if(bound.excludes(s,pruningTarget())) { pruned++; return; }
@@ -367,6 +386,12 @@ final class DepthSearch {
     /** One transition at most. Empty control steps also yield to the clock. */
     private void descend() {
         if(top<0) {
+            // The same lane owns a partially decoded path across slices.
+            // Charge only after its entire DFS subtree has unwound.
+            if(active!=null && replayIndex<0) {
+                active.charge(generated-taskStart,revisit!=null && revisit.reviews==0);
+                active=null;
+            }
             if(parked!=reopened) { reopen(); return; }
             if(rounds!=0 && !restart) {
                 exhausted=invalid==0 && !priceConflict;
@@ -468,10 +493,8 @@ final class DepthSearch {
         if(done) {
             stack.clear();
             top=-1;
-            queue.clear();
-            Arrays.fill(checkpoints,null);
-            Arrays.fill(ancestors,null);
-            Arrays.fill(cachedPaths,null);
+            pending.clear();
+            active=null;
             replay=null;
             opening=null;
             if(revisit!=null) revisit.clear();

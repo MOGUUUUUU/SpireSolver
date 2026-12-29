@@ -280,7 +280,89 @@ public final class DepthSearchTest {
         assert dfs.rounds==1 && dfs.generated-dfs.restored==oracle.candidates:dfs.counters();
     }
 
+    // A live incumbent, a lethal end turn and a discard picker. Enough
+    // paths survive to wrap the hot rings and yield during cold replay.
+    private static void mixedReplay() {
+        State root=fight(24,"Strike_R","Defend_R","Bite","Strike_R","Survivor","Bite","Strike_R");
+        root.energy=7;
+        State original=root.copy();
+        DepthSearchTest oracle=new DepthSearchTest();
+        oracle.exhaust(root);
+        BattlePlanner whole=new BattlePlanner(root),sliced=new BattlePlanner(root);
+        DepthSearch a=whole.startDepth(new SearchMemory(16L<<20),false);
+        DepthSearch b=sliced.startDepth(new SearchMemory(16L<<20),false);
+        assert whole.advanceTo(1000000);
+        for(int limit=1;!sliced.advanceTo(limit);limit+=31) {
+            assert sliced.generated()==limit && limit<1000000;
+            sliced.resume();
+        }
+        assert whole.exhausted() && sliced.exhausted() && whole.invalid()==0;
+        assert a.parked>512 && a.parked==a.reopened && a.restored>0 && a.rounds==1;
+        assert a.memory.highWater<=a.memory.budget && a.memory.bytes==0 && b.memory.bytes==0;
+        assert a.counters().equals(b.counters()) && whole.steps()==sliced.steps();
+        for(BranchScheduler.Lane lane:a.pending.lanes)
+            assert lane.taken>0 && lane.parked==lane.taken:a.counters();
+        assert whole.best().moves.toString().equals(sliced.best().moves.toString());
+        Combat replay=new Combat(root.copy());
+        for(Move move:sliced.best().moves) replay.step(move,true);
+        assert replay.s.won() && ItemRules.victoryHp(replay.s)==oracle.hp;
+        assert root.same(original);
+    }
+
+    private static void lanes(boolean lowLoss) {
+        SearchMemory memory=new SearchMemory(8L<<20);
+        BranchScheduler scheduler=new BranchScheduler(memory);
+        State state=new State();
+        int records=800;
+        int[] read=new int[scheduler.lanes.length];
+        for(int id=0;id<read.length;id++) {
+            BranchScheduler.Lane lane=scheduler.lanes[id];
+            Path base=new Path(null,Move.select(id,7));
+            int[][] cursor={null,{0,id}};
+            for(int i=0;i<records;i++) {
+                state.gold=id*records+i;
+                cursor[1][0]=i;
+                lane.queue.moves[0]=Move.play(0,id,i);
+                if(!lane.queue.add(new Path(base,Move.select(i,id)),1,2,cursor)) throw new AssertionError();
+                lane.remember(state);
+            }
+        }
+        int cycle=lowLoss?27:15;
+        BranchScheduler.Lane costly=null;
+        for(int n=0;n<read.length*records;n++) {
+            if(n==cycle) {
+                // All lanes are continuously backlogged. Zero-cost tasks
+                // must still yield in the configured proportions.
+                assert scheduler.normal.taken==cycle-3;
+                assert scheduler.finish.taken==2 && scheduler.choice.taken==1;
+                assert scheduler.compress()>0;
+            }
+            BranchScheduler.Lane lane=scheduler.next();
+            if(n>cycle && n<64) assert lane!=costly;
+            if(n==cycle) costly=lane;
+            SearchMemory.Snapshot hot=lane.remove();
+            BranchQueue queue=lane.queue;
+            int id=queue.prefix.prior.move.ranks[0],i=read[id]++;
+            assert scheduler.lanes[id]==lane && queue.prefix.length==2;
+            assert Arrays.equals(queue.prefix.move.ranks,new int[]{i,id});
+            assert queue.count==1 && queue.moves[0].target==id && queue.moves[0].ranks[0]==i;
+            assert queue.slots==2 && queue.answers[0]==null && Arrays.equals(queue.answers[1],new int[]{i,id});
+            if(n<cycle) assert hot!=null && hot.state.gold==id*records+i;
+            else assert hot==null;
+            memory.recycle(hot);
+            // One unusually expensive task yields to cheaper work.
+            lane.charge(n==cycle?10000:n<cycle?0:1,lowLoss);
+        }
+        for(int i=0;i<read.length;i++) assert read[i]==records && scheduler.lanes[i].queue.empty();
+        scheduler.clear();
+        memory.clear();
+        assert memory.bytes==0 && memory.highWater<=memory.budget;
+    }
+
     public static void main(String[] args) {
+        lanes(true);
+        lanes(false);
+        mixedReplay();
         coverage(30);
         coverage(12);
         bounds();
