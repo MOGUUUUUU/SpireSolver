@@ -70,7 +70,10 @@ public final class ItemRules {
 
     /** Project the room's victory hooks without changing the combat state used for replay. */
     public static int victoryHp(State s) {
-        int hp=s.player.hp, max=s.player.maxHp;
+        return victoryHp(s,s.player.hp);
+    }
+    static int victoryHp(State s,int hp) {
+        int max=s.player.maxHp;
         if(hp<=0 || s.relic(MARK_OF_THE_BLOOM.id)) return hp;
         boolean flower=s.relic(MAGIC_FLOWER.id);
         if(hp<=max/2 && s.relic(MEAT_ON_THE_BONE.id))

@@ -29,7 +29,7 @@ final class BattleView {
         }
         boolean owns(Source source) { return (owned & (1<<source.ordinal()))!=0; }
         int width=820, height=440, scroll, sideScroll, current, memory, limit, opacity=96;
-        boolean collapsed, search, play, settling, ready, autoSearch, autoPlay, won, paused, refine, hasPlan, canCopy, copied, guide;
+        boolean collapsed, search, play, settling, ready, autoSearch, autoPlay, won, paused, refine, hasPlan, guide;
         String side="", hover="", outcome="", status="", message="", details="", notice="", speed="";
         String export="导出日志", dropdown="", menuBottle="";
         int seconds, pace, menuScroll=-1;
@@ -114,7 +114,7 @@ final class BattleView {
         if (!s.side.isEmpty()) {
             origin=w+GAP;
             g.translate(origin,0);
-            sidebar(SIDE-GAP,h);
+            sidebar(SIDE-GAP,s.side.equals("settings")?Math.min(h,252):h);
             if(menu!=null) dropdown(h);
         }
         g.dispose();
@@ -395,7 +395,7 @@ final class BattleView {
         box(230,h-20,w-254,8,4,RAISED,RAISED);
         if(used>0) box(230,h-20,used,8,4,BLUE,BLUE);
     }
-    private static final int[] SECONDS=Budget.secondsOptions(), OPACITY={65,80,96,100};
+    private static final int[] SECONDS=Budget.secondsOptions();
     private static final int[] ALLOWED={1,0}, MODES={0,1,2}, HP=new int[100];
     static { for(int i=0;i<HP.length;i++) HP[i]=i; }
     private String menu;
@@ -408,7 +408,7 @@ final class BattleView {
         return true;
     }
     static boolean selector(String id) {
-        return id.equals("seconds") || id.equals("pace") || id.equals("opacity")
+        return id.equals("seconds") || id.equals("pace")
                 || id.startsWith("growth.") || bottleSelector(id);
     }
     static String choiceLabel(String id,int value) {
@@ -416,8 +416,7 @@ final class BattleView {
             for(Source source:SOURCES) if(!source.card() && source.key(false).equals(id)) return "遗物   "+value+" HP";
         }
         if(id.equals("seconds")) return value==0?"不限":value+" 秒";
-        if(id.equals("pace")) return value+" ms";
-        if(id.equals("opacity")) return value+"%";
+        if(id.equals("pace")) return value==AutoPace.IMMEDIATE?"立即":value+" ms";
         if(id.equals("slot0")) return value==1?"允许":"禁用";
         if(id.startsWith("slot")) return PotionPolicy.label(PotionPolicy.Mode.values()[value]);
         return value+" HP";
@@ -472,22 +471,15 @@ final class BattleView {
         }
     }
     private void settings(int w,int h) {
-        String[] titles={"搜索时限","出牌间隔","面板不透明度","面板位置及尺寸","当前路线","游戏内出牌指引","诊断日志"};
-        int stride=Math.min(48,(h-88)/titles.length);
-        for(int i=0;i<titles.length;i++) {
-            int y=60+i*stride, x=w-126;
-            text(titles[i],16,y+17,w-148,14,WHITE,0);
-            switch(i) {
-                case 0: select("seconds",s.seconds,SECONDS,x,y,110,true); break;
-                case 1: select("pace",s.pace,AutoPace.PROFILE_MS,x,y,110,true); break;
-                case 2: select("opacity",s.opacity,OPACITY,x,y,110,true); break;
-                case 3: button("reset","恢复默认",x,y,110,true); break;
-                case 4: button("copy",s.copied?"已复制":"复制路线",x,y,110,s.canCopy && !s.search); break;
-                case 5: button("guide",s.guide?"已开启":"已关闭",x,y,110,true); break;
-                case 6: button("export",s.export,x,y,110,!s.export.equals("导出中…")); break;
-            }
-        }
-        text("时限下次搜索生效，首领战翻倍。",14,h-17,w-28,13,SOFT,0);
+        int x=w-126;
+        text("搜索时限",16,77,w-148,14,WHITE,0);
+        select("seconds",s.seconds,SECONDS,x,60,110,true);
+        text("出牌间隔",16,125,w-148,14,WHITE,0);
+        select("pace",s.pace,AutoPace.PROFILE_MS,x,108,110,true);
+        text("诊断日志",16,173,w-148,14,WHITE,0);
+        button("export",s.export,x,156,110,!s.export.equals("导出中…"));
+        text("时限下次搜索生效，首领战翻倍。",14,h-40,w-28,13,SOFT,0);
+        text("「立即」加速结算，0 ms 仅取消间隔。",14,h-18,w-28,13,SOFT,0);
     }
     private void potions(int w,int h) {
         boolean editable=!s.play && !s.settling;

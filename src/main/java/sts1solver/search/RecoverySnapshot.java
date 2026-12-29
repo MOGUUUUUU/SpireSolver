@@ -32,7 +32,6 @@ import sts1solver.mirror.CardPrint;
 import sts1solver.mirror.RngStamp;
 import sts1solver.mirror.World;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -255,12 +254,21 @@ final class RecoverySnapshot {
     }
 
     Solver.Result verify(World root,long startedAt) {
+        Solver.ReplayCursor replay=begin();
+        if(replay==null) return null;
+        replay.advance(root,Long.MAX_VALUE);
+        return finish(replay,startedAt);
+    }
+    Solver.ReplayCursor begin() {
         int size=plan.length();
         if(attempted || size==0 || World.anyInstalled() || !BoundedFinish.safeMods() ||
                 !PotionPolicy.mustUse().isEmpty()) return null;
         attempted=true;
-        List<Action> path=new ArrayList<>(Collections.nCopies(size,(Action)null));
-        List<Solver.Step> steps=Solver.replay(root,path,this::bind,()->matches(size));
+        return new Solver.ReplayCursor(size,this::bind,()->matches(size));
+    }
+    Solver.Result finish(Solver.ReplayCursor replay,long startedAt) {
+        int size=plan.length();
+        List<Solver.Step> steps=replay.steps;
         if(Solver.lastReplayFailedAt()>=0 || steps.size()!=size) return null;
         Solver.Step last=steps.get(size-1);
         if(!last.endsInVictory() || last.hp!=finalHp() || last.turnAfter!=turn || last.turn!=turn ||

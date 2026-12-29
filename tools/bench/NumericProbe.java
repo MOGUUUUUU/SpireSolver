@@ -11,8 +11,9 @@ import javassist.CtMethod;
 public final class NumericProbe {
     private NumericProbe() {}
     private static final String NAME=NumericProbe.class.getName();
-    private static boolean active;
-    static boolean failReplay;
+    private static volatile boolean active;
+    private static Thread owner;
+    static boolean failReplay, oneAction, sliced;
     private static int depth;
     static int installs, forks, sessions, samples, previews, actions, drains, frames;
     static int replays, replaySteps, replayActions, replayInstalls, replayForks;
@@ -21,8 +22,15 @@ public final class NumericProbe {
     public static void replay(int size) {
         if (!active) return;
         depth++;
-        replays++;
-        replaySteps+=size;
+        if(size>=0) {
+            replays++;
+            replaySteps+=size;
+        }
+    }
+
+    /** Force a yield after every settled action in the frame test only. */
+    public static long deadline(long value) {
+        return active && oneAction ? System.nanoTime() : value;
     }
 
     public static void leave() {
@@ -31,6 +39,7 @@ public final class NumericProbe {
 
     public static void hit(int event) {
         if (!active) return;
+        if (Thread.currentThread()!=owner) throw new AssertionError("Native work on a worker: "+event);
         switch(event) {
             case 1: if(depth==0) installs++; else replayInstalls++; break;
             case 2: if(depth==0) forks++; else replayForks++; break;
@@ -52,13 +61,15 @@ public final class NumericProbe {
         if (active) throw new IllegalStateException("Nested audit");
         depth=installs=forks=sessions=samples=previews=actions=drains=frames=0;
         replays=replaySteps=replayActions=replayInstalls=replayForks=replayFrames=0;
-        failReplay=false;
+        failReplay=oneAction=false;
+        owner=Thread.currentThread();
         active=true;
     }
 
     static void stop() {
         active=false;
-        failReplay=false;
+        owner=null;
+        failReplay=oneAction=false;
         if(depth!=0) throw new AssertionError("Unbalanced replay boundaries");
     }
 
@@ -89,15 +100,25 @@ public final class NumericProbe {
         c=pool.get("sts1solver.search.Legal");
         hook(c,"apply",6);
         c.toClass();
-        c=pool.get("sts1solver.search.Solver");
-        int count=0;
-        for(CtMethod method:c.getDeclaredMethods("replay")) {
-            if(method.getParameterTypes().length!=4) continue;
-            method.insertBefore("{ "+NAME+".replay($2.size()); }");
+        c=pool.getOrNull("sts1solver.search.Solver$ReplayCursor");
+        sliced=c!=null;
+        if(sliced) {
+            CtMethod method=c.getDeclaredMethod("advance");
+            method.insertBefore("{ "+NAME+".replay(this.fork==null ? this.list.size() : -1); "+
+                    "$2="+NAME+".deadline($2); }");
             method.insertAfter("{ "+NAME+".leave(); }",true);
-            count++;
+        } else {
+            // Keep the frozen, single-window implementation measurable.
+            c=pool.get("sts1solver.search.Solver");
+            int count=0;
+            for(CtMethod method:c.getDeclaredMethods("replay")) {
+                if(method.getParameterTypes().length!=4) continue;
+                method.insertBefore("{ "+NAME+".replay($2.size()); }");
+                method.insertAfter("{ "+NAME+".leave(); }",true);
+                count++;
+            }
+            if(count!=1) throw new IllegalStateException("Unexpected number of replay implementations "+count);
         }
-        if(count!=1) throw new IllegalStateException("Unexpected number of replay implementations "+count);
         c.toClass();
         for(String type:new String[]{"Solver$Session","Solver$PortfolioSession","PotionTieredSession"}) {
             c=pool.get("sts1solver.search."+type);

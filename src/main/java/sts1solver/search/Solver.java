@@ -835,6 +835,22 @@ public final class Solver {
         return out;
     }
 
+    /** Compare a general planner's selected win before and after replay.
+     * A provisional opening can arrive before the regular guide establishes
+     * its HP floor. In a price conflict the guide has already ruled out
+     * cheaper wins below that floor. Do not reinstate them during publication. */
+    static boolean improvesPublished(sts1solver.fast.VictoryOrder order, int loss, int price,
+                                     int used, int gold, int growth, boolean priceConflict, Result old) {
+        int prior = netValueOf(old);
+        if (order == sts1solver.fast.VictoryOrder.HP_FIRST && growth <= old.growthHp) {
+            if (loss > prior || loss == prior && used > old.potionsUsed) return false;
+            if (priceConflict && growth == old.growthHp && price > old.potionHpSpent && loss < prior)
+                return true;
+        }
+        return order.compare(loss, price, used, gold, 0, growth, prior, old.potionHpSpent,
+                old.potionsUsed, old.goldDelta, 0, old.growthHp) < 0;
+    }
+
     /** B171: package-visible so a sliced job (QuickSession) can merge passes the same way. */
     static boolean better(Result result, Result result2) {
         if (result2 == null) {
@@ -845,10 +861,14 @@ public final class Solver {
         }
         if (result.forcedUnsatisfied != result2.forcedUnsatisfied) return !result.forcedUnsatisfied;
         if (result.planVerified != result2.planVerified) return result.planVerified;
-        if (result.win && !result.escaped && result2.win && !result2.escaped)
+        if (result.win && !result.escaped && result2.win && !result2.escaped) {
+            if (result.planVerified && "vanilla".equals(result.reason))
+                return improvesPublished(result.order, netValueOf(result), result.potionHpSpent,
+                        result.potionsUsed, result.goldDelta, result.growthHp, result.priceConflict, result2);
             return result.order.compare(netValueOf(result), result.potionHpSpent, result.potionsUsed,
                     result.goldDelta, result.predictedTurns, result.growthHp, netValueOf(result2), result2.potionHpSpent,
                     result2.potionsUsed, result2.goldDelta, result2.predictedTurns, result2.growthHp) < 0;
+        }
         return CombatObjective.compare(result.win, result.escaped, netValueOf(result), result.potionHpSpent,
                 result.potionsUsed, result.predictedTurns, result2.win, result2.escaped,
                 netValueOf(result2), result2.potionHpSpent, result2.potionsUsed, result2.predictedTurns) < 0;
@@ -2449,126 +2469,165 @@ public final class Solver {
      * world. A rejected last step leaves an incomplete, unusable route. */
     static List<Step> replay(World world,List<Action> list,java.util.function.IntFunction<Action> binder,
                              java.util.function.BooleanSupplier afterLast) {
-        ArrayList<Step> arrayList = new ArrayList<Step>(list.size());
-        // Read both sides afresh. A turn transition, a picker or a mod can
-        // change the list. Only the buffers, never their contents, are reused.
-        List<String> before = new ArrayList<String>(), after = new ArrayList<String>();
-        boolean timed=binder!=null && Boolean.getBoolean("sts1bench.trace");
-        REPLAY_FAILED_AT.set(Integer.valueOf(-1));
-        REPLAY_FAILED_ON.set("");
-        REPLAY_FAILURE.set("");
-        World world2 = world.fork();
-        Driver.begin();
-        try {
-            world2.install();
+        ReplayCursor replay=new ReplayCursor(list,binder,afterLast);
+        replay.advance(world,Long.MAX_VALUE);
+        return replay.steps;
+    }
+
+    /** A locked line owns exactly one disposable fork. Only a fully settled
+     * action (including all its pickers, effects and annotations) can end a
+     * frame. Between frames the fork is uninstalled and may be discarded
+     * without running any cleanup on a worker or on the next game tick. */
+    static final class ReplayCursor {
+        final List<Action> list;
+        final List<Step> steps;
+        private final java.util.function.IntFunction<Action> binder;
+        private final java.util.function.BooleanSupplier afterLast;
+        private final List<String> before=new ArrayList<>(), after=new ArrayList<>();
+        private final boolean timed;
+        private World fork;
+        private boolean finished;
+
+        ReplayCursor(int size,java.util.function.IntFunction<Action> binder,
+                     java.util.function.BooleanSupplier afterLast) {
+            this(new ArrayList<>(Collections.nCopies(size,(Action)null)),binder,afterLast);
+        }
+
+        private ReplayCursor(List<Action> list,java.util.function.IntFunction<Action> binder,
+                             java.util.function.BooleanSupplier afterLast) {
+            this.list=list;
+            this.binder=binder;
+            this.afterLast=afterLast;
+            steps=new ArrayList<>(list.size());
+            timed=binder!=null && Boolean.getBoolean("sts1bench.trace");
+        }
+
+        /** False means more work, never permission to use a partial line. */
+        boolean advance(World root,long deadline) {
+            if(finished) throw new IllegalStateException("Replay already complete");
+            REPLAY_FAILED_AT.set(Integer.valueOf(-1));
+            REPLAY_FAILED_ON.set("");
+            REPLAY_FAILURE.set("");
+            if(fork==null) {
+                fork=root.fork();
+                if(System.nanoTime()>=deadline) return false;
+            }
+            Driver.begin();
             try {
-                for (int i = 0; i < list.size(); ++i) {
-                    long bindStart=timed?System.nanoTime():0;
-                    long ticks=timed?Driver.updates:0;
-                    Action action = binder==null ? list.get(i) : binder.apply(i);
-                    long stepStart=timed?System.nanoTime():0;
-                    if (binder!=null) {
-                        if (action==null) break;
-                        list.set(i,action);
+                fork.install();
+                try {
+                    for (int i = steps.size(); i < list.size(); ++i) {
+                        long bindStart=timed?System.nanoTime():0;
+                        long ticks=timed?Driver.updates:0;
+                        Action action = binder==null ? list.get(i) : binder.apply(i);
+                        long stepStart=timed?System.nanoTime():0;
+                        if (binder!=null) {
+                            if (action==null) break;
+                            list.set(i,action);
+                        }
+                        // B85 (m23938 / m24017): the turn a step belongs to is the turn it was TAKEN in,
+                        // read BEFORE the action runs. Read afterwards, an end-turn step already reports
+                        // the turn it advanced into and an extra-turn card (Vault) reports the NEXT turn,
+                        // so both used to be guessed back with a "-1" inside Gameplay.turnOfStep(). That
+                        // guess is wrong whenever the turn does not advance (poison killing the last
+                        // monster inside the end turn -> the step was filed under turn 0 and the plan was
+                        // dropped) and wrong for a CARD that advances it (Vault -> filed under the next
+                        // turn). AutoWatcher records the same fact instead of reconstructing it: the card
+                        // is tagged as ending the turn and its turn pipeline advances the turn
+                        // (AutoWatcher src/WatcherVerbs.cs:272-282 and
+                        // docs/VERIFICATION.md:72-74).
+                        int turnBefore = GameActionManager.turn;
+                        int energyBefore = EnergyPanel.totalCount;
+                        // B126: remember both ends on the action too, so the Step this replay builds
+                        // reports how many turns the action moved the fight through.
+                        action.turnBefore = turnBefore;
+                        // B135 (user m07728): the plan that gets printed and executed is THIS replay, so
+                        // its "（自动：…）" list is recorded here as well -- a line rebuilt from the
+                        // deferred pool may never have passed through the branch that learned it.
+                        Solver.readPlayedNames(before);
+                        // B147 (user m12327): the sandbox's side of the play trace. Every play inside
+                        // this action (the player's card and whatever the fight plays by itself) lands
+                        // on the engine-side trace with the random position it happened at, so the plan
+                        // carries what the simulation did and the live fight can be compared play by
+                        // play instead of by a hand diff that cannot see order, duplicates or RNG.
+                        long traceMark = sts1solver.mirror.PlayTrace.mark();
+                        int handPosition = Legal.positionHint(action);
+                        ReplayStats stats=ReplayStats.begin();
+                        Legal.applyOrRefuse(action);
+                        long applied=timed?System.nanoTime():0;
+                        // The plan stores the answer it chose for any screen the action opened
+                        // (Action.choice). Replaying without answering it left HAND_SELECT/GRID/
+                        // card-reward screens open, so endTurn became a no-op and the line died at the
+                        // next "no card at hand index N" -- the reason reported plans were far shorter
+                        // than the explored line and autopilot had to recompute mid-fight.
+                        // B78 (user m21889): a planned answer the screen does not offer means this
+                        // line cannot be reproduced. The old fallback guessed with
+                        // resolveSelectionHeuristically(), which answered with a different card and
+                        // shifted every later hand position -- the printed plan and the verified plan
+                        // were then two different games.
+                        if(binder instanceof LockedChoices) {
+                            action=((LockedChoices)binder).answer(i,action);
+                            if(action==null) break;
+                            list.set(i,action);
+                        } else Solver.answerForReplay(action);
+                        Solver.readPlayedNames(after);
+                        Solver.recordAutoPlays(action, before, after);
+                        action.turnAfter = Solver.turnAfterOf(turnBefore);
+                        fork.trimPresentation();
+                        if(binder==null) fork.readBack();
+                        if(afterLast!=null && i+1==list.size() && !afterLast.getAsBoolean()) break;
+                        Step replayStep = new Step(action, Digest.ofCurrent(),
+                                sts1solver.mirror.RngStamp.of(),
+                                sts1solver.mirror.PlayTrace.describe(traceMark),
+                                turnBefore, Solver.hp(), Solver.block(), EnergyPanel.totalCount,
+                                Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames());
+                        if (i == list.size() - 1) {
+                            replayStep.victory = replayStep.hp > 0 && !Driver.playerDead() && Solver.monstersDead();
+                            // Read victory effects before uninstalling this route's world.
+                            if (replayStep.victory) replayStep.postHeal = PostCombatHealing.bound();
+                        }
+                        stats.finish(replayStep);
+                        replayStep.handPosition = handPosition;
+                        replayStep.energyBefore = energyBefore;
+                        steps.add(replayStep);
+                        if(timed) Log.info("REPLAY-PROFILE index="+i+" action="+action.kind+
+                                " ticks="+(Driver.updates-ticks)+" bind="+(stepStart-bindStart)/1000+
+                                " apply="+(applied-stepStart)/1000+" annotate="+(System.nanoTime()-applied)/1000);
+                        if(i+1<list.size() && deadline!=Long.MAX_VALUE && System.nanoTime()>=deadline) {
+                            // Carry mutated statics and the same physical card identities
+                            // into the next window. Do not fork or replay the prefix again.
+                            if(binder!=null) fork.readBack();
+                            return false;
+                        }
                     }
-                    // B85 (m23938 / m24017): the turn a step belongs to is the turn it was TAKEN in,
-                    // read BEFORE the action runs. Read afterwards, an end-turn step already reports
-                    // the turn it advanced into and an extra-turn card (Vault) reports the NEXT turn,
-                    // so both used to be guessed back with a "-1" inside Gameplay.turnOfStep(). That
-                    // guess is wrong whenever the turn does not advance (poison killing the last
-                    // monster inside the end turn -> the step was filed under turn 0 and the plan was
-                    // dropped) and wrong for a CARD that advances it (Vault -> filed under the next
-                    // turn). AutoWatcher records the same fact instead of reconstructing it: the card
-                    // is tagged as ending the turn and its turn pipeline advances the turn
-                    // (AutoWatcher src/WatcherVerbs.cs:272-282 and
-                    // docs/VERIFICATION.md:72-74).
-                    int turnBefore = GameActionManager.turn;
-                    int energyBefore = EnergyPanel.totalCount;
-                    // B126: remember both ends on the action too, so the Step this replay builds
-                    // reports how many turns the action moved the fight through.
-                    action.turnBefore = turnBefore;
-                    // B135 (user m07728): the plan that gets printed and executed is THIS replay, so
-                    // its "（自动：…）" list is recorded here as well -- a line rebuilt from the
-                    // deferred pool may never have passed through the branch that learned it.
-                    Solver.readPlayedNames(before);
-                    // B147 (user m12327): the sandbox's side of the play trace. Every play inside
-                    // this action (the player's card and whatever the fight plays by itself) lands
-                    // on the engine-side trace with the random position it happened at, so the plan
-                    // carries what the simulation did and the live fight can be compared play by
-                    // play instead of by a hand diff that cannot see order, duplicates or RNG.
-                    long traceMark = sts1solver.mirror.PlayTrace.mark();
-                    int handPosition = Legal.positionHint(action);
-                    ReplayStats stats=ReplayStats.begin();
-                    Legal.applyOrRefuse(action);
-                    long applied=timed?System.nanoTime():0;
-                    // The plan stores the answer it chose for any screen the action opened
-                    // (Action.choice). Replaying without answering it left HAND_SELECT/GRID/
-                    // card-reward screens open, so endTurn became a no-op and the line died at the
-                    // next "no card at hand index N" -- the reason reported plans were far shorter
-                    // than the explored line and autopilot had to recompute mid-fight.
-                    // B78 (user m21889): a planned answer the screen does not offer means this
-                    // line cannot be reproduced. The old fallback guessed with
-                    // resolveSelectionHeuristically(), which answered with a different card and
-                    // shifted every later hand position -- the printed plan and the verified plan
-                    // were then two different games.
-                    if(binder instanceof LockedChoices) {
-                        action=((LockedChoices)binder).answer(i,action);
-                        if(action==null) break;
-                        list.set(i,action);
-                    } else Solver.answerForReplay(action);
-                    Solver.readPlayedNames(after);
-                    Solver.recordAutoPlays(action, before, after);
-                    action.turnAfter = Solver.turnAfterOf(turnBefore);
-                    world2.trimPresentation();
-                    // Planner replay stays in this one installed window until the
-                    // disposable fork is discarded. Digest and RNG read the
-                    // installed game, so it needs no future installation image.
-                    if(binder==null) world2.readBack();
-                    if(afterLast!=null && i+1==list.size() && !afterLast.getAsBoolean()) break;
-                    Step replayStep = new Step(action, Digest.ofCurrent(),
-                            sts1solver.mirror.RngStamp.of(),
-                            sts1solver.mirror.PlayTrace.describe(traceMark),
-                            turnBefore, Solver.hp(), Solver.block(), EnergyPanel.totalCount,
-                            Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames());
-                    if (i == list.size() - 1) {
-                        replayStep.victory = replayStep.hp > 0 && !Driver.playerDead() && Solver.monstersDead();
-                        // Read victory effects before uninstalling this route's world.
-                        if (replayStep.victory) replayStep.postHeal = PostCombatHealing.bound();
-                    }
-                    stats.finish(replayStep);
-                    replayStep.handPosition = handPosition;
-                    replayStep.energyBefore = energyBefore;
-                    arrayList.add(replayStep);
-                    if(timed) Log.info("REPLAY-PROFILE index="+i+" action="+action.kind+
-                            " ticks="+(Driver.updates-ticks)+" bind="+(stepStart-bindStart)/1000+
-                            " apply="+(applied-stepStart)/1000+" annotate="+(System.nanoTime()-applied)/1000);
+                }
+                finally {
+                    ReplayStats.clear();
+                    fork.uninstall();
                 }
             }
+            catch (Throwable throwable) {
+                World.forceRestore();
+                REPLAY_FAILED_AT.set(Integer.valueOf(steps.size()));
+                REPLAY_FAILED_ON.set(steps.size() < list.size() && list.get(steps.size()) != null
+                        ? list.get(steps.size()).label : "");
+                if (throwable instanceof ReplayException) {
+                    String kind = ((ReplayException)throwable).kind;
+                    String detail = String.valueOf(throwable.getMessage());
+                    // The message already names the bucket ("… : not-offered: …"); do not say it twice.
+                    REPLAY_FAILURE.set(detail.indexOf(kind) >= 0 ? detail : kind + ": " + detail);
+                } else {
+                    REPLAY_FAILURE.set(String.valueOf(throwable));
+                }
+                Log.warn("plan replay failed at step " + steps.size() + ": " + throwable);
+                if(Boolean.getBoolean("sts1bench.audit")) throwable.printStackTrace();
+            }
             finally {
-                ReplayStats.clear();
-                world2.uninstall();
+                Driver.end();
             }
+            finished=true;
+            return true;
         }
-        catch (Throwable throwable) {
-            World.forceRestore();
-            REPLAY_FAILED_AT.set(Integer.valueOf(arrayList.size()));
-            REPLAY_FAILED_ON.set(arrayList.size() < list.size() && list.get(arrayList.size()) != null
-                    ? list.get(arrayList.size()).label : "");
-            if (throwable instanceof ReplayException) {
-                String kind = ((ReplayException)throwable).kind;
-                String detail = String.valueOf(throwable.getMessage());
-                // The message already names the bucket ("… : not-offered: …"); do not say it twice.
-                REPLAY_FAILURE.set(detail.indexOf(kind) >= 0 ? detail : kind + ": " + detail);
-            } else {
-                REPLAY_FAILURE.set(String.valueOf(throwable));
-            }
-            Log.warn("plan replay failed at step " + arrayList.size() + ": " + throwable);
-            if(Boolean.getBoolean("sts1bench.audit")) throwable.printStackTrace();
-        }
-        finally {
-            Driver.end();
-        }
-        return arrayList;
     }
 
     /**
@@ -3496,6 +3555,7 @@ public final class Solver {
         public final boolean win;
         public final int hpLoss;
         public int goldDelta, growthHp;
+        boolean priceConflict;
         public sts1solver.fast.VictoryOrder order = sts1solver.fast.VictoryOrder.HP_FIRST;
         public final int potionsUsed;
         /** Sum of the SMART expectations, kept separate from actual HP loss. */

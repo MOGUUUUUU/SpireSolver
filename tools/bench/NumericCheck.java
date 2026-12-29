@@ -109,6 +109,8 @@ public final class NumericCheck {
         Solver.Result answer;
         String status;
         long pausedAt=0;
+        Solver.Result published=prior;
+        int deliveries=0,deliveredSteps=0;
         boolean mismatch=label.endsWith("mismatch");
         NumericProbe.start();
         try {
@@ -134,6 +136,26 @@ public final class NumericCheck {
                 job.advance(8L);
                 require(!World.anyInstalled() && !Driver.isInstalled(),label+" leaked window");
                 require(job.nodes()==0 && !"beam".equals(job.searchPath()),label+" native search");
+                // Every replay must correspond to a distinct, visible delivery.
+                // Count actions across all of them, even if a later plan is shorter.
+                if(!unsupported && !mismatch) {
+                    Solver.Result current=job.verifiedWinner();
+                    if(current!=published) {
+                        require(current!=null && current==job.result() && current.completeVictory &&
+                                current.planVerified && current.lineFinished && !current.forcedUnsatisfied &&
+                                current.plan.get(current.plan.size()-1).endsInVictory() &&
+                                current.predictedTurns==current.plan.get(current.plan.size()-1).turnAfter &&
+                                (published==null || Solver.betterForTest(current,published)),
+                                label+" invalid replacement");
+                        deliveredSteps+=current.plan.size();
+                        deliveries++;
+                        published=current;
+                        unchanged(before);
+                    }
+                    require(NumericProbe.replays==deliveries && NumericProbe.replayInstalls==deliveries &&
+                            NumericProbe.replayForks==deliveries && NumericProbe.replaySteps==deliveredSteps &&
+                            NumericProbe.replayActions==deliveredSteps,label+" extra or partial replay");
+                }
             }
             require(job.finished() || job.paused(),label+" stalled");
             answer=job.result();
@@ -158,10 +180,7 @@ public final class NumericCheck {
             require("verified".equals(status) && answer.win && answer.planVerified
                     && !answer.escaped && !answer.forcedUnsatisfied && !answer.plan.isEmpty()
                     && answer.plan.get(answer.plan.size()-1).endsInVictory(),label+" missing verified win "+status);
-            int deliveries=answer==prior ? 0 : 1;
-            require(NumericProbe.replays==deliveries && NumericProbe.replayInstalls==deliveries
-                    && NumericProbe.replayForks==deliveries && NumericProbe.replaySteps==deliveries*answer.plan.size()
-                    && NumericProbe.replayActions==NumericProbe.replaySteps,label+" extra or partial replay");
+            require(answer==published && (deliveries>0 || answer==prior),label+" unpublished answer");
             if(prior!=null && prior!=answer)
                 require(Solver.betterForTest(answer,prior),"Non-improving replacement");
             boolean saved=Cloner.disableCloneOpt;
@@ -174,6 +193,61 @@ public final class NumericCheck {
         Log.info("NUMERIC PASS "+label+" path="+job.searchPath()+" status="+status
                 +" pausedAt="+pausedAt+" nodes="+job.nodes()+" work="+job.workNodes()+NumericProbe.counters());
         return answer;
+    }
+
+    // Exercise the actual frame pump contract independently of CPU speed.
+    // Pause with the first action committed only to the detached fork, then
+    // resume that fork. A refusal on the next frame must leave no plan.
+    private void frameReplay(boolean reject) throws Exception {
+        String before=state();
+        QuickSession job=new QuickSession(World.captureLive(),12000L,false).background();
+        long end=System.nanoTime()+20000000000L;
+        boolean parked=false;
+        NumericProbe.start();
+        try {
+            NumericProbe.failReplay=reject;
+            NumericProbe.oneAction=true;
+            while(!job.finished() && job.verifiedWinner()==null && System.nanoTime()<end) {
+                int prior=NumericProbe.replayActions;
+                job.advance(5L);
+                unchanged(before);
+                require(NumericProbe.replayActions<=prior+1 && NumericProbe.replays<=1 &&
+                        NumericProbe.replayForks<=1 && NumericProbe.replayInstalls==NumericProbe.replayActions,
+                        "Repeated native action or fork");
+                if(!parked && NumericProbe.replayActions==1) {
+                    require(job.verifiedWinner()==null && job.result()==null,"Partial plan was exposed");
+                    job.requestStop();
+                    require(!job.advance(5) && job.paused() && job.verifiedWinner()==null,"Partial stop");
+                    double time=job.measuredMs();
+                    require(!job.advance(5) && time==job.measuredMs() && NumericProbe.replayActions==1,
+                            "Stopped replay advanced");
+                    unchanged(before);
+                    require(job.resume(1000),"Cannot resume suspended replay");
+                    parked=true;
+                }
+                if(NumericProbe.replays==0) Thread.sleep(1L);
+            }
+        } finally { NumericProbe.stop(); }
+        unchanged(before);
+        require(parked && NumericProbe.installs==1 && NumericProbe.forks==0 &&
+                NumericProbe.actions==0 && NumericProbe.drains==0 && NumericProbe.frames==0 &&
+                NumericProbe.replayForks==1 && NumericProbe.replays==1,"Missing frame coverage");
+        Solver.Result win=job.verifiedWinner();
+        if(reject) {
+            require(job.finished() && "mismatch".equals(job.numericStatus()) && win==null &&
+                    job.result().plan.isEmpty() && NumericProbe.replayActions==2,"Accepted partial replay");
+        } else {
+            require(win!=null && win.completeVictory && win.lineFinished && win.potionsUsed==1 &&
+                    win.plan.size()==NumericProbe.replaySteps && win.plan.size()==NumericProbe.replayActions &&
+                    win.predictedTurns==win.plan.get(win.plan.size()-1).turnAfter,"Incorrect frame result");
+            boolean saved=Cloner.disableCloneOpt;
+            try {
+                Cloner.disableCloneOpt=true;
+                require(Boolean.TRUE.equals(check.invoke(null,World.captureLive(),win)),"Frame independent replay");
+            } finally { Cloner.disableCloneOpt=saved; }
+            unchanged(before);
+        }
+        Log.info("FRAME REPLAY PASS reject="+reject+NumericProbe.counters());
     }
 
     private void general() throws Exception {
@@ -192,6 +266,10 @@ public final class NumericCheck {
                     "Forced potion/choice did not reach verified route");
             examine("vanilla-refine",winner,false,false);
             examine("vanilla-mismatch",null,false,false);
+            if(NumericProbe.sliced) {
+                frameReplay(false);
+                frameReplay(true);
+            }
         } finally { PotionPolicy.setMode(0,bottle.ID,PotionPolicy.Mode.SMART); }
     }
 

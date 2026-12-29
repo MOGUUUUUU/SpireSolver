@@ -48,8 +48,8 @@ public final class Face {
                 starterStrike==o.starterStrike && starterDefend==o.starterDefend && healing==o.healing &&
                 id.equals(o.id) && color.equals(o.color) && rarity.equals(o.rarity);
     }
-    int hash(int h) {
-        return (h*31+id.hashCode())*31+uuid*101+upgrades*41+turnCost*19+damage+magic*7+block*11+flags;
+    int hash(int h,int liveDamage) {
+        return (h*31+id.hashCode())*31+uuid*101+upgrades*41+turnCost*19+liveDamage+magic*7+block*11+flags;
     }
     @Override public String toString() {
         return id+(upgrades>0?"+"+upgrades:"")+"#"+serial+"("+cost+"/"+turnCost+")";

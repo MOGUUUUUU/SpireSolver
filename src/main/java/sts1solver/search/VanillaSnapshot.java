@@ -203,6 +203,7 @@ public final class VanillaSnapshot {
         stock(p.stance,"stances","姿态");
         s.turn=GameActionManager.turn; s.ascension=AbstractDungeon.ascensionLevel;
         s.fastConfirm=Settings.FAST_HAND_CONF;
+        s.discoveryRerolls=Driver.discoveryRerolls();
         if(AbstractDungeon.isScreenUp) s.opening=VanillaOpening.capture(this);
         s.stance=p.stance.ID;
         s.gold=p.gold; s.energy=EnergyPanel.totalCount; s.recharge=p.energy.energy;

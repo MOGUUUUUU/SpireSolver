@@ -26,6 +26,7 @@ public final class State {
 
     public String stance="Neutral";
     public boolean playerTurn=true,ended,escaped,fastConfirm;
+    public int discoveryRerolls;
     public final Unit player=new Unit();
     public Unit[] enemies=NO_ENEMIES;
     public final Pile hand=new Pile(),draw=new Pile(),discard=new Pile(),exhaust=new Pile(),limbo=new Pile();
@@ -150,6 +151,7 @@ public final class State {
         consumed=o.consumed; potionPrice=o.potionPrice; required=o.required; used=o.used;
         growth=o.growth; growthHp=o.growthHp; brewed=o.brewed; brewedPlus=o.brewedPlus;
         playerTurn=o.playerTurn; ended=o.ended; escaped=o.escaped; fastConfirm=o.fastConfirm;
+        discoveryRerolls=o.discoveryRerolls;
         player.copyFrom(o.player);
         if(enemies.length!=o.enemies.length) enemies=new Unit[o.enemies.length];
         for(int i=0;i<enemies.length;i++) {
@@ -187,13 +189,25 @@ public final class State {
         shareCards();
     }
     /** Fast bucket lookup only. No merging of colliding states without same(). */
-    public int hash() {
+    public int hash() { return hash(false); }
+    // Keep exploration hints out of the physical opening fingerprint.
+    int tacticalHash() { return hash(true); }
+    private int hash(boolean tactical) {
         int h=player.hash(turn*1009+energy+played*97+used*31+stance.hashCode());
         for(Unit enemy:enemies) h=enemy.hash(h);
         h=limbo.hash(exhaust.hash(discard.hash(draw.hash(hand.hash(h)))));
         h=vars.hash(relics.hash(h));
         for(int i=0;i<orbCount;i++) h=(h*31+orbs[i].id.hashCode())*31+orbs[i].value;
-        for(int i=1;i<=count;i++) h=cards[i].hash(h);
+        for(int i=1;i<=count;i++) {
+            Face f=cards[i];
+            // The exploration passes also use this hash to vary move order.
+            // A stale Body Slam display must not perturb them. In hand the
+            // card always attacks for current block. same() and the native
+            // replay still compare its exact cached value.
+            int damage=tactical && f.kind==CardIndex.BODY_SLAM && f.damage!=player.block && hand.contains(i)
+                    ?player.block:f.damage;
+            h=f.hash(h,damage);
+        }
         h=h*31+cardRandom.counter()*31+shuffle.counter()*17+ai.counter();
         return h^(h>>>16);
     }
@@ -207,6 +221,7 @@ public final class State {
                 recharge!=o.recharge || handSize!=o.handSize || gold!=o.gold || orbCount!=o.orbCount ||
                 orbSlots!=o.orbSlots || stanceTurns!=o.stanceTurns || mantra!=o.mantra ||
                 playerTurn!=o.playerTurn || ended!=o.ended || escaped!=o.escaped || fastConfirm!=o.fastConfirm ||
+                discoveryRerolls!=o.discoveryRerolls ||
                 !stance.equals(o.stance) || !player.same(o.player) || enemies.length!=o.enemies.length ||
                 !hand.same(o.hand) || !draw.same(o.draw) || !discard.same(o.discard) ||
                 !exhaust.same(o.exhaust) || !limbo.same(o.limbo) || !drawn.same(o.drawn) ||

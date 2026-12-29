@@ -16,11 +16,13 @@ Drag the title bar to move the panel or its edges to resize it. Scroll through t
 
 ## Search and execution
 
-- **停止搜索** pauses the search. Use **继续搜索** to resume from the same position. **暂未找到胜局** means the search has yet to find a win.
+- The general planner starts with a short beam search and switches to depth-first search within about half a second. The panel shows depth, pending branches and estimated cache use. Reaching the reward ceiling can end a search early. Turn count does not break ties.
+- **停止搜索** pauses the search. If the general planner has a winning candidate, it tries to verify it first. Use **继续搜索** to resume from the same position. **暂未找到胜局** means the search has yet to find a win.
+- The general planner makes its first verified win playable immediately. Background search continues and replaces it only after a better route passes replay. Starting playback locks the displayed route and ends refinement.
 - **继续优化** keeps the verified win while looking for a better one. Use it before taking the first action.
 - **执行本回合** follows the current turn, including End Turn if planned. **执行本场战斗** follows the whole route. Enable **自动搜索** before turning on automatic execution (**自动执行**).
 - **停止执行** turns off automatic execution. Actions already submitted may still resolve. If you deviate from the plan, wait for animations to finish and restart with **重新搜索**.
-- Open **设置** to adjust the time limit, play interval or panel opacity, enable play hints or copy a verified route.
+- Open **设置** to adjust the search time limit and play interval. Choose **立即** to fast-forward card plays, selections and enemy turns during route execution. Normal speed resumes when execution ends. **0 ms** removes the extra delay between plays and keeps normal animation speed.
 
 ## Potions and growth
 

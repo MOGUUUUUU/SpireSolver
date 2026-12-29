@@ -60,7 +60,7 @@ public final class EncounterGuards {
         return fields.toString();
     }
 
-    private static void open(String[] row) throws Exception {
+    static void open(String[] row) throws Exception {
         Synthetic.Spec spec=new Synthetic.Spec();
         spec.playerClass="com.megacrit.cardcrawl.characters."+row[1];
         spec.encounterKey=row[2];

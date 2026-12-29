@@ -104,6 +104,19 @@ public final class HandOrderPlanner {
                     (s.playerVulnerable()>0?3:2)*(s.stance==WRATH?2:1)/8;
         }
         int damage=Math.max(0,incoming-s.block);
+        // Consider the damage already affordable in hand. This gives a
+        // strength drink followed by several hits a chance before spending
+        // the energy on unbuffed attacks. Only a hint, even for one enemy.
+        if(kernel.belt!=null && kernel.belt.satisfied(s.drinks)) {
+            int energy=s.energy,available=0;
+            for(int i=0;i<s.n;i++) {
+                Card card=in.cards[s.hand(i)];
+                if(card.hit<=0 || card.cost<0 || card.cost>energy) continue;
+                energy-=card.cost;
+                available+=CombatKernel.attackUnits(s,card)/4;
+            }
+            if(available>=hp) return (s.loss+price(s))*16+hp-512;
+        }
         if(kernel.belt!=null && Integer.bitCount(kernel.belt.slots())>1) {
             if(in.orichalcum && s.block==0) damage=Math.max(0,damage-6);
             // Multiple drink orders compete with the first few attacks in

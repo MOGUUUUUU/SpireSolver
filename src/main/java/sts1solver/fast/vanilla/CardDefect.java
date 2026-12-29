@@ -15,9 +15,12 @@ final class CardDefect {
             case AGGREGATE: c.energy(s.draw.n/k); break;
             case ALL_FOR_ONE: {
                 c.attack(m,d);
-                int[] pool=s.discard.array();
-                for (int id:pool)
-                    if (s.hand.n<10 && (s.card(id).cost==0 || s.card(id).free) && s.discard.remove(id)) c.addHand(id);
+                // AllCostToHandAction queues the physical cards now.
+                // Earlier actions (e.g. Ink Bottle) get hand space first.
+                for (int i=0;i<s.discard.n;i++) {
+                    int id=s.discard.a[i];
+                    if (s.card(id).cost==0 || s.card(id).free) CardRules.queueReturn(c,id);
+                }
                 break;
             }
             case AMPLIFY: c.apply(p,"Amplify",k); break;

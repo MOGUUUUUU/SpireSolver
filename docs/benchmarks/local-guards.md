@@ -1,11 +1,12 @@
 # 本地战斗回归
 
-在仓库根目录运行 `./verify.ps1 -Suite quick`。共检查 192 个固定胜局。`guards.csv` 记录 9 个基础胜局和 1 次安全拒绝，`native.csv` 记录 9 个历史退步起点，`local-guards.csv` 记录 15 个重建起点和 9 个局外收益用例。`encounter-guards.csv` 另含 [150 个独立战斗](encounter-guards.md)。复测已构建的 JAR 时可以只跑本地组，或指定一个名称。
+在仓库根目录运行 `./verify.ps1 -Suite quick`。共检查 193 个固定胜局。`guards.csv` 记录 9 个基础胜局和 1 次安全拒绝，`native.csv` 记录 9 个历史退步起点，`local-guards.csv` 记录 16 个重建起点和 9 个局外收益用例。`encounter-guards.csv` 另含 [150 个独立战斗](encounter-guards.md)。复测已构建的 JAR 时可以只跑本地组，或指定一个名称。
 
 ```powershell
 ./bench.ps1 -Mode local-guards
 ./bench.ps1 -Mode local-guards -Only lagavulin
 ./bench.ps1 -Mode local-guards -Only heart-turn3
+./bench.ps1 -Mode local-guards -Only slavers-regen
 ./bench.ps1 -Mode local-guards -Only ritual
 ```
 
@@ -25,6 +26,9 @@
 | 00:26:58 | `lagavulin`、`lagavulin-force` | A20 猎人，乐加维林，智能用药、强制熔炉 | 49 / 1 / 10 |
 | 00:26:58 | `lagavulin-disabled` | 同一局面，禁用两瓶药 | 19 / 0 / 8 |
 | 01:18:21 | `heart`、`heart-turn3` | A13 观者，腐化之心，第 1、3 回合 | 38 / 1 / 10 |
+| 19:35:48 | `slavers-regen` | A20 猎人，第 25 层三奴隶，各有 5 层再生 | 2 / 1 / 9 |
+
+`slavers-regen` 从第 1 回合 44/72 血起算，精炼混沌和敏捷药水均为智能用药。自主求解结束后，从相同起点单独重放一条参考路线。第 6 回合用刀刃之舞+和打击集火奴隶头子，第 8 回合剩 21 血获胜，只消耗精炼混沌。该成绩记入 `witnessHp` 和 `witnessTurn`，不参与自主求解评分。
 
 21:58:45 的 A19 猎人对 1 血邪教徒已经由 [LiveProfileCheck](../../tools/bench/LiveProfileCheck.java) 覆盖，检查启用成就和地图 Mod 时能否交付胜局。大脑袋、巨口的自动出牌中断仍由执行检查覆盖。
 
@@ -42,9 +46,13 @@
 
 以上用例同时核对默认成长预算。另有两组独立原版机制检查，单独记录在 `growth-relics.txt` 和 `victory-relics.txt`。前者重放蠕动块施加寄生的两种结果，核对黑石护符、陶瓷小鱼和毒巫娃娃的预算累加与御守拦截。后者核对牧师的脸在满血、禁疗等条件下的上限增量和胜利回血。这些机制检查不参与固定胜局排名。
 
+## 按候选数复核
+
+`quick` 还运行 [30 个追踪起点](../../tests/loss-study.tsv)和 [30 个独立重放起点](../../tests/loss-replays.tsv)。后者包括 27 个历史重放分歧，以及三个更换种子后出现战损退步的起点。均保留原指纹、构筑和候选上限。求解器自行找路，先复核结果再读取参考动作。两组与 193 个计时胜局分开。重放通过仅验证路线合法，[战损对照](loss-reduction.md)单列已知退步与原始成绩。
+
 ## 如何读成绩
 
-每局默认给 30 秒预算，每片 10 毫秒。正式求解器必须独立找到完整胜局，并从重新捕获的起点用原版引擎复核整条路线。测试还会检查原始战斗状态和随机流是否恢复。中途起点先用原版推进到指定回合，再启动搜索。
+每局默认给 30 秒预算，`slavers-regen` 沿用原报告的 600 秒预算。所有用例每片 10 毫秒。正式求解器必须独立找到完整胜局，并从重新捕获的起点用原版引擎复核整条路线。测试还会检查原始战斗状态和随机流是否恢复。中途起点先用原版推进到指定回合，再启动搜索。
 
 按顺序比较结算后生命、消耗数（越少越好）、金币净收益、生命上限增量、永久升级次数、匕首伤害成长、遗传算法格挡成长和药水栏净增量。只看第一项差异。结算后生命 `victoryHp = hp + postHeal`，包括受生命上限限制后的实际回血。永久成长读取重放结束时的永久牌组，战斗中临时升级不算。消耗数是主动喝药次数 `potions` 与被动消耗次数 `passive` 之和，例如蜥蜴尾巴触发一次。药水估值 `price` 单列，不从生命扣除。这个口径和游戏内智能用药的折价排序可能给出不同评价。
 

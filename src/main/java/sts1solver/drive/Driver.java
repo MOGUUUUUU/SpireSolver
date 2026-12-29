@@ -1109,6 +1109,16 @@ public final class Driver {
      */
     private static final float SCREEN_DELTA = 1.0f / 60.0f;
 
+    /** Unpatched DiscoveryAction generates before each tickDuration. The
+     * opening tick already has a screen, subsequent ticks follow the answer.
+     * Match the engine's float subtraction and strict negative end test. */
+    public static int discoveryRerolls() {
+        if (sts1solver.mirror.DiscoveryRandom.installed()) return 0;
+        int ticks=0;
+        for (float left=Settings.ACTION_DUR_FAST-SCREEN_DELTA; left>=0; left-=SELECTION_DELTA) ticks++;
+        return ticks;
+    }
+
     /**
      * Upper bound on combinations scanned for one multi-select screen (P2-57).
      *

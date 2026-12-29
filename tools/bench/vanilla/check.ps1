@@ -40,6 +40,7 @@ if(!$Compiled) {
     $sources+="$src/fast/CombatRng.java"
     $sources+="$src/fast/SlimeTurns.java"
     $sources+="$src/drive/Driver.java"
+    $sources+="$src/mirror/DiscoveryRandom.java"
     if(Test-Path "$src/mirror/VanillaRewards.java") { $sources+="$src/mirror/VanillaRewards.java" }
 }
 & javac '-J-XX:+UseSerialGC' '-J-XX:TieredStopAtLevel=1' -proc:none -source 8 -target 8 -encoding UTF-8 -cp $cp -d $work $sources

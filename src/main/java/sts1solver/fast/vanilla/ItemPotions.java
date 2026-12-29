@@ -152,7 +152,9 @@ final class ItemPotions {
         // A Melange scry goes behind all the PlayTopCardActions, but is
         // still an action and runs before the first queued card is used.
         if(!prior) CardRules.afterDrawAction(c);
-        for(int i=0;i<size && !s.ended;i++) c.playAuto(cards[i],targets[i],true,false,energy);
+        int queue=c.queueGeneration;
+        for(int i=0;i<size && !s.ended && queue==c.queueGeneration;i++)
+            c.playAuto(cards[i],targets[i],true,false,energy);
     }
 
     private static void randomize(State s) {
@@ -196,7 +198,7 @@ final class ItemPotions {
 
     private static void discover(Combat c,String pool,int n) {
         State s=c.s;
-        int selected=c.choose("REWARD",c.offer(pool,3),1,1)[0];
+        int selected=c.discovery(pool);
         for(int i=0;i<n;i++) {
             int id=c.create(s.card(selected).id,false);
             if(s.card(id).turnCost>0) s.edit(id).turnCost=0;

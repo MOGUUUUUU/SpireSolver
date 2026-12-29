@@ -152,6 +152,8 @@ class GuardTests(unittest.TestCase):
                 rows[0]["hp"] = int(rows[0]["hp"]) + 1
             else:
                 rows[0]["turn"] = int(rows[0]["turn"]) + 10
+            if group == "local-guards":
+                next(row for row in rows if row["case"] == "slavers-regen")["budgetMs"] = 600000
             if group == "encounter-guards":
                 fixtures = guards.encounters()
                 for row in rows:
@@ -177,6 +179,18 @@ class GuardTests(unittest.TestCase):
             before = path.read_bytes()
             self.assertEqual(guards.promote(run, path), [])
             self.assertEqual(path.read_bytes(), before)
+
+    def test_regenerating_slavers_require_full_search_budget(self):
+        with TemporaryDirectory() as directory:
+            run = Path(directory)
+            path = self.release(run)
+            report = run / "local-guards.csv"
+            rows = guards.read_rows(report)
+            next(row for row in rows if row["case"] == "slavers-regen")["budgetMs"] = 30000
+            guards.write_rows(report, rows)
+            with self.assertRaisesRegex(ValueError, "Unexpected battle budget for slavers-regen"):
+                guards.promote(run, path)
+            self.assertEqual(path.read_bytes(), guards.BASELINES.read_bytes())
 
     def test_invalid_last_group_never_promotes_earlier_improvements(self):
         with TemporaryDirectory() as directory:

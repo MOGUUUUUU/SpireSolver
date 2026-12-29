@@ -1,7 +1,13 @@
 # Changelog
 
 English | [中文](CHANGELOG.zh-CN.md)
-## Unreleased
+
+## 0.5.0
+- Play the first win as soon as it passes native replay. Background search continues and replaces it only when a better route passes replay.
+- Native replay can yield between settled actions to reduce stalls. The solver rechecks the fight and potion settings before executing the displayed plan.
+- Use opening search progress to start depth-first search more consistently across cold starts and different frame timings. The default search cache budget is 8 GiB, capped by the JVM heap limit.
+- Set individual HP budgets for permanent gains. Fixed random stream predictions for some card offers and potions.
+- Fixed thief priority controls in the combat panel and added support for Quick Restart Modified 2.1.3.
 - Switched maintainer-owned code to the standard [MIT License](LICENSE).
 
 ## 0.4.1

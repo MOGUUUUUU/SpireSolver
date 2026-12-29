@@ -11,6 +11,12 @@ final class CardTurns {
     static void start(Combat c) {
         State s=c.s;
         Unit p=s.player;
+        // A hit during the enemy turn can draw into the next hand. Eviscerate
+        // resets at turn start even when that draw saw last turn's discards.
+        for(int i=0;i<s.hand.n;i++) {
+            Face f=s.card(s.hand.a[i]);
+            if(f.kind==EVISCERATE && f.turnCost!=f.cost) s.edit(f.serial).turnCost=f.cost;
+        }
         if (p.has("Panache")) p.set("Panache",5);
         if (p.has("DevaForm")) {
             c.energy(s.vars.get("card.deva"));
@@ -118,7 +124,8 @@ final class CardTurns {
                 // card. Mind Blast remembers the pile size at this point.
                 CardRules.refreshCard(c.s,c.s.card(queued[i]),false);
             }
-            for (int i=0;i<amount && queued[i]!=0 && !c.s.ended;i++) {
+            int queue=c.queueGeneration;
+            for (int i=0;i<amount && queued[i]!=0 && !c.s.ended && queue==c.queueGeneration;i++) {
                 c.s.vars.put("card.primed",queued[i]);
                 c.playAuto(queued[i],targets[i],true,false);
                 c.s.vars.remove("card.primed");
@@ -128,19 +135,20 @@ final class CardTurns {
             c.s.vars.put("card.returnReady",1);
     }
 
-    static void end(Combat c) {
+    static void end(Combat c,int[] hand,int queue) {
         State s=c.s;
         Unit p=s.player;
         if (p.has("LikeWaterPower") && "Calm".equals(s.stance)) c.gainBlock(p,p.power("LikeWaterPower"));
-        // Regret snapshots the whole hand before any queued auto-use card
-        // has left it. Burn, Decay, Shame and Doubt are queued left to right.
-        int[] hand=s.hand.array();
+        // Pride creates an action outside the card queue. Regret stores
+        // the original hand size even if its automatic play is cancelled.
         for (int serial:hand) {
             if (s.ended) return;
             Face f=s.card(serial);
+            if (f.kind==PRIDE) { c.addDraw(c.create(id(PRIDE),false),false); continue; }
+            if (f.kind==REGRET) s.edit(serial).magic=hand.length;
+            if (queue!=c.queueGeneration) continue;
             switch (f.kind) {
-                case PRIDE: c.addDraw(c.create(id(PRIDE),false),false); continue;
-                case REGRET: s.edit(serial).magic=hand.length; c.loseHp(hand.length); break;
+                case REGRET: c.loseHp(hand.length); break;
                 case BURN: case DECAY: c.hit(p,p,f.kind==BURN?f.magic:2,Combat.THORNS); break;
                 case DOUBT: case SHAME: {
                     String id=f.kind==DOUBT?"Weakened":"Frail";

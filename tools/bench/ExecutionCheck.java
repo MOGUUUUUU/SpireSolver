@@ -12,6 +12,7 @@ import com.megacrit.cardcrawl.potions.AbstractPotion;
 import com.megacrit.cardcrawl.potions.FirePotion;
 import com.megacrit.cardcrawl.potions.PoisonPotion;
 import com.megacrit.cardcrawl.potions.PotionSlot;
+import com.megacrit.cardcrawl.rooms.AbstractRoom;
 import com.megacrit.cardcrawl.vfx.AbstractGameEffect;
 import com.megacrit.cardcrawl.vfx.cardManip.ExhaustCardEffect;
 import com.megacrit.cardcrawl.vfx.combat.BattleStartEffect;
@@ -401,6 +402,77 @@ public final class ExecutionCheck {
         Log.info("EXECUTION PASS guarded-discard");
     }
 
+    // Deliberately do not drive the room between ticks. Only immediate
+    // execution may advance the native manager on its own.
+    private static void immediatePlayback() throws Exception {
+        int saved = AutoPace.delayMs();
+        boolean fade = AbstractDungeon.isFadingIn;
+        try {
+            com.megacrit.cardcrawl.helpers.controller.CInputActionSet.load();
+            AbstractPlayer p = room("Dagger Throw", "Wound", "Wound", "Wound", "Wound");
+            p.currentHealth = 1;
+            enemy().currentHealth = 15;
+            p.drawPile.addToTop(CardLibrary.getCopy("Strike_G"));
+            Solver.Result win = solve();
+            AutoPace.write(0);
+            Gameplay.executeBattle();
+            for (int i=0;i<4;i++) Gameplay.tick();
+            require(Gameplay.pendingForTest() && enemy().currentHealth == 15
+                    && !AbstractDungeon.actionManager.cardQueue.isEmpty(),"0 ms advanced the engine");
+            AutoPace.write(AutoPace.class.getField("IMMEDIATE").getInt(null));
+            AutoPace.invalidate();
+            require(AutoPace.delayMs()==0 && AutoPace.label().contains("立即"),"Immediate profile not saved");
+            int frames=0;
+            // A synthetic dungeon has no renderer to complete its opening fade.
+            AbstractDungeon.isFadingIn=true;
+            Gameplay.tick();
+            require(!AbstractDungeon.actionManager.cardQueue.isEmpty(),"Advanced through a fade");
+            AbstractDungeon.isFadingIn=false;
+            AbstractDungeon.screen=AbstractDungeon.CurrentScreen.SETTINGS;
+            AbstractDungeon.isScreenUp=true;
+            Gameplay.tick();
+            require(Gameplay.pausedByMenu() && !AbstractDungeon.actionManager.cardQueue.isEmpty(),
+                    "Advanced through the pause menu");
+            AbstractDungeon.screen=AbstractDungeon.CurrentScreen.NONE;
+            AbstractDungeon.isScreenUp=false;
+            while (frames<30 && Gameplay.executing()) {
+                Gameplay.tick();
+                frames++;
+            }
+            AbstractRoom room=AbstractDungeon.getCurrRoom();
+            float remaining=(Float)sts1solver.reflect.Reflect.get(AbstractRoom.class,"endBattleTimer",room);
+            require(enemy().currentHealth==0 && p.currentHealth==win.endHp() && p.drawPile.isEmpty()
+                    && Gameplay.verifiedSteps()==2 && !Gameplay.executing() && !AbstractDungeon.isScreenUp
+                    && room.isBattleOver && remaining>=0 && remaining<=com.badlogic.gdx.Gdx.graphics.getDeltaTime()
+                    && !World.anyInstalled() && !Driver.isInstalled(),"Immediate discard and strike failed");
+            Log.info("IMMEDIATE discard and strike frames="+frames);
+
+            p = room("Wound","Wound","Wound","Wound","Wound");
+            AbstractDungeon.isFadingIn=false;
+            for(int i=0;i<5;i++) p.drawPile.addToTop(CardLibrary.getCopy("Strike_G"));
+            enemy().currentHealth=6;
+            int turn=GameActionManager.turn, hp=p.currentHealth;
+            win=solve();
+            require(win.plan.get(0).action.isEndTurn(),"Expected a forced end turn");
+            Gameplay.executeTurn();
+            for(int i=0;i<50 && Gameplay.executing();i++) Gameplay.tick();
+            require(!Gameplay.executing() && Gameplay.verifiedSteps()==1 && Gameplay.canExecute()
+                    && GameActionManager.turn==turn+1 && p.currentHealth<hp && enemy().currentHealth==6,
+                    "Turn boundary was missed");
+            Gameplay.executeBattle();
+            Gameplay.stopExecution();
+            Gameplay.tick();
+            require(enemy().currentHealth==6 && Gameplay.canExecute(),"Stopped playback continued");
+            Gameplay.executeBattle();
+            for(int i=0;i<30 && enemy().currentHealth>0;i++) Gameplay.tick();
+            require(enemy().currentHealth==0 && p.currentHealth==win.endHp(),"Immediate resume failed");
+            Log.info("IMMEDIATE turn, stop and resume passed");
+        } finally {
+            AbstractDungeon.isFadingIn=fade;
+            AutoPace.write(saved);
+        }
+    }
+
     // With no playable cards and two forced Fire Potions the only one-turn
     // victory needs both slots.
     private static void guardedBattle() throws Exception {
@@ -615,9 +687,17 @@ public final class ExecutionCheck {
             root.install();
             try { require(t.inspectInstalled(),"Numeric rejection fixture unsupported"); }
             finally { root.uninstall(); }
-            java.lang.reflect.Method plan=NativeTactics.class.getDeclaredMethod("plan",long.class,long.class);
+            java.lang.reflect.Method plan;
+            Object[] args;
+            try {
+                plan=NativeTactics.class.getDeclaredMethod("plan",long.class,long.class,boolean.class);
+                args=new Object[]{Long.MAX_VALUE,Long.MAX_VALUE,false}; // blocking rejection fixture
+            } catch(NoSuchMethodException previousNumericJar) {
+                plan=NativeTactics.class.getDeclaredMethod("plan",long.class,long.class);
+                args=new Object[]{Long.MAX_VALUE,Long.MAX_VALUE};
+            }
             plan.setAccessible(true);
-            require((Boolean)plan.invoke(t,Long.MAX_VALUE,Long.MAX_VALUE),"Numeric rejection fixture did not finish");
+            require((Boolean)plan.invoke(t,args),"Numeric rejection fixture did not finish");
             Field ready=NativeTactics.class.getDeclaredField("ready");
             ready.setAccessible(true);
             ready.setBoolean(t,true);
@@ -852,6 +932,7 @@ public final class ExecutionCheck {
         discard("discard-stop-queued", true, false);
         discard("discard-stop-open", false, true);
         if (!LEGACY) {
+            immediatePlayback();
             discountedAttack(1, false);
             discountedAttack(2, false);
             discountedAttack(3, false);

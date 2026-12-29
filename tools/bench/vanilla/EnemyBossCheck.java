@@ -413,6 +413,54 @@ public final class EnemyBossCheck {
                     t.c.s.hand.n+" native="+AbstractDungeon.player.hand.size());
         } finally { Driver.end(); w.uninstall(); }
     }
+    private static void endTurnQueue(int level,int hp) {
+        Synthetic.Spec spec=EnemyCheck.spec(AWAKENED_ONE,level);
+        spec.relics=new String[]{"StoneCalendar"};
+        ExecutionCheck.room(spec);
+        World w=World.captureLive();
+        w.install(); Driver.begin();
+        try {
+            AbstractPlayer p=AbstractDungeon.player;
+            AbstractMonster target=AbstractDungeon.getMonsters().monsters.get(EnemyCheck.slot(AWAKENED_ONE));
+            target.currentHealth=hp;
+            p.getRelic("StoneCalendar").counter=7;
+            p.hand.clear();
+            for(String id:new String[]{"Burn","Strike_R","Regret","Burn","Defend_R"})
+                p.hand.addToTop(CardLibrary.getCard(id).makeCopy());
+            p.hand.applyPowers();
+            Trace t=new Trace(w);
+            t.end();
+            require(t.c.s.turn==2 && t.c.s.discard.n==5,"Missing end-turn cards");
+            // Calendar kills form one before any queued status can play.
+            require(t.c.s.card(t.c.s.discard.top()).id.equals(hp==52?"Burn":"Strike_R"),
+                    "Unexpected order after the queued plays");
+        } finally { Driver.end(); w.uninstall(); }
+    }
+    // The last allowed play draws a card and discards it without
+    // returning to a player decision in between.
+    private static void queuedDraw(int level) {
+        ExecutionCheck.room(EnemyCheck.spec(TIME_EATER,level));
+        World w=World.captureLive();
+        w.install(); Driver.begin();
+        try {
+            AbstractDungeon.getMonsters().monsters.get(0).getPower("Time Warp").amount=11;
+            AbstractPlayer p=AbstractDungeon.player;
+            p.currentBlock=16;
+            p.hand.clear();
+            p.hand.addToTop(CardLibrary.getCard("Finesse").makeCopy());
+            p.hand.applyPowers();
+            p.drawPile.clear();
+            for(int i=0;i<8;i++) p.drawPile.addToTop(CardLibrary.getCard("Strike_R").makeCopy());
+            p.drawPile.addToTop(CardLibrary.getCard("Body Slam").makeCopy());
+            Trace t=new Trace(w);
+            int drawn=t.c.s.draw.top();
+            require(t.card("Finesse",-1),"No Finesse");
+            State s=t.c.s;
+            // The monster can add more cards to the discard pile afterwards.
+            require(s.turn==2 && s.discard.contains(drawn) && "Body Slam".equals(s.card(drawn).id) &&
+                    s.card(drawn).damage==18,"Missing block on forced discard");
+        } finally { Driver.end(); w.uninstall(); }
+    }
     private static void burst(int n,int level) {
         Synthetic.Spec s=EnemyCheck.spec(TIME_EATER,level);
         s.playerClass="com.megacrit.cardcrawl.characters.TheSilent";
@@ -495,6 +543,8 @@ public final class EnemyBossCheck {
             trial("Shield.A"+a,()->effects(SPIRE_SHIELD,a));
             for(int k:new int[]{GREMLIN_LEADER,AWAKENED_ONE})
                 trial("Escape."+species(k)+".A"+a,()->escape(a,k));
+            for(int hp:new int[]{52,53}) trial("Queue."+hp+".A"+a,()->endTurnQueue(a,hp));
+            trial("Queue.Draw.A"+a,()->queuedDraw(a));
             for(int slot:new int[]{0,1,2}) for(boolean revive:new boolean[]{false,true})
                 for(boolean thorns:new boolean[]{false,true})
                     trial("Darkling."+slot+"."+(revive?"Revive":"Wait")+"."+

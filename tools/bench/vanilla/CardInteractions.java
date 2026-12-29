@@ -50,9 +50,25 @@ public final class CardInteractions {
         for (int i=draw.length-1;i>=0;i--) CardProbe.add(p.drawPile,Math.abs(draw[i]),draw[i]<0);
         for (int k:new int[]{STRIKE_R,DEFEND_B,NEUTRALIZE,DEFEND_R}) CardProbe.add(p.discardPile,k,false);
         if (label.startsWith("artifact")) m.powers.add(new ArtifactPower(m,1));
+        if (label.equals("mark-lethal-block")) {
+            m.currentHealth=21;
+            m.currentBlock=10;
+        }
         if (label.startsWith("beat-block-")) {
             m.powers.add(new com.megacrit.cardcrawl.powers.BeatOfDeathPower(m,2));
             p.currentBlock=24;
+        }
+        if (label.startsWith("puzzle-")) p.relics.add(new com.megacrit.cardcrawl.relics.CentennialPuzzle());
+        if (label.startsWith("tongs-")) p.relics.add(new com.megacrit.cardcrawl.relics.WarpedTongs());
+        if (label.startsWith("tongs-horn")) {
+            m.currentHealth=3;
+            p.relics.add(new com.megacrit.cardcrawl.relics.MercuryHourglass());
+            p.relics.add(new com.megacrit.cardcrawl.relics.GremlinHorn());
+        }
+        if (label.startsWith("ink-return")) {
+            com.megacrit.cardcrawl.relics.InkBottle ink=new com.megacrit.cardcrawl.relics.InkBottle();
+            ink.counter=9;
+            p.relics.add(ink);
         }
         if (label.startsWith("confusion-")) p.powers.add(new com.megacrit.cardcrawl.powers.ConfusionPower(p));
         if (label.endsWith("-frail")) p.powers.add(new com.megacrit.cardcrawl.powers.FrailPower(p,3,false));
@@ -302,6 +318,11 @@ public final class CardInteractions {
         deck("split-draw-limit",hand(SKIM,STRIKE_G,DEFEND_G,STRIKE_G,DEFEND_G,STRIKE_G,DEFEND_G,STRIKE_G),
                 hand(ENDLESS_AGONY),SKIM,END);
         line("discard",hand(-PREPARED,TACTICIAN,REFLEX,EVISCERATE,SNEAKY_STRIKE),PREPARED,EVISCERATE,SNEAKY_STRIKE,END);
+        deck("puzzle-end",hand(STRIKE_G,DEFEND_G,SLICE),hand(EVISCERATE,DEFEND_G,STRIKE_G,DEFEND_G,STRIKE_G,DEFEND_G,STRIKE_G,SLICE),END);
+        deck("puzzle-burn",hand(STRIKE_G,BURN,DEFEND_G,SLICE),hand(EVISCERATE,DEFEND_G,STRIKE_G,DEFEND_G,STRIKE_G,DEFEND_G,STRIKE_G,SLICE),END);
+        deck("discard-mind",hand(DAGGER_THROW,MIND_BLAST,STRIKE_G),hand(DEFEND_G,STRIKE_G,SLICE),DAGGER_THROW,END);
+        deck("discard-mind-void",hand(DAGGER_THROW,MIND_BLAST,STRIKE_G),hand(VOID_CARD,STRIKE_G,SLICE),DAGGER_THROW,END);
+        deck("discard-mind-draw",hand(PREPARED,MIND_BLAST,STRIKE_G),hand(DEFEND_G,STRIKE_G,SLICE),PREPARED,END);
         deck("discard-self",hand(PREPARED,EVISCERATE,STRIKE_G),hand(NEUTRALIZE),pick(PREPARED,3),END);
         deck("discard-both",hand(-PREPARED,EVISCERATE,-EVISCERATE,STRIKE_G),
                 hand(NEUTRALIZE,DEFEND_G),PREPARED,END);
@@ -327,7 +348,19 @@ public final class CardInteractions {
         line("body-ethereal",hand(FEEL_NO_PAIN,DEFEND_R,BODY_SLAM,DAZED,DAZED),FEEL_NO_PAIN,DEFEND_R,END);
         line("beat-block-power",hand(FEEL_NO_PAIN,BODY_SLAM),FEEL_NO_PAIN,BODY_SLAM,END);
         line("beat-block-skill",hand(DEFEND_R,BODY_SLAM),DEFEND_R,BODY_SLAM,END);
+        line("beat-block-exhaust",hand(-TRUE_GRIT,BODY_SLAM),TRUE_GRIT,END);
+        line("block-exhaust",hand(TRUE_GRIT,-BODY_SLAM),TRUE_GRIT,END);
         line("beat-block-attack",hand(STRIKE_R,BODY_SLAM),STRIKE_R,BODY_SLAM,END);
+        line("beat-block-copy",hand(DOUBLE_TAP,STRIKE_R,BODY_SLAM),DOUBLE_TAP,STRIKE_R,BODY_SLAM,END);
+        line("beat-block-discard-copy",hand(DOUBLE_TAP,STRIKE_R,BODY_SLAM),DOUBLE_TAP,STRIKE_R,END);
+        line("beat-block-multi",hand(DOUBLE_TAP,STRIKE_R,STRIKE_R,DEFEND_R,BODY_SLAM),DOUBLE_TAP,STRIKE_R,END);
+        line("beat-block-multi-power",hand(FEEL_NO_PAIN,STRIKE_R,DEFEND_R,BODY_SLAM),FEEL_NO_PAIN,END);
+        line("beat-block-multi-sword",hand(DOUBLE_TAP,SWORD_BOOMERANG,STRIKE_R,DEFEND_R,BODY_SLAM),DOUBLE_TAP,SWORD_BOOMERANG,END);
+        line("beat-block-double-plus",hand(-DOUBLE_TAP,STRIKE_R,BODY_SLAM),DOUBLE_TAP,STRIKE_R,END);
+        line("beat-block-double-used",hand(-DOUBLE_TAP,STRIKE_R,STRIKE_R,BODY_SLAM),DOUBLE_TAP,STRIKE_R,STRIKE_R,END);
+        line("beat-block-burst",hand(-BURST,INTIMIDATE,BODY_SLAM),BURST,INTIMIDATE,END);
+        line("beat-block-discard-power",hand(FEEL_NO_PAIN,BODY_SLAM),FEEL_NO_PAIN,END);
+        line("beat-block-copy-refresh",hand(DOUBLE_TAP,STRIKE_R,BODY_SLAM,DEFEND_R),DOUBLE_TAP,STRIKE_R,END);
         line("beat-block-corruption",hand(CORRUPTION,DEFEND_R,BODY_SLAM),CORRUPTION,DEFEND_R,BODY_SLAM,END);
         line("phantasm",hand(PHANTASMAL_KILLER,INFINITE_BLADES,TOOLS_OF_THE_TRADE),PHANTASMAL_KILLER,INFINITE_BLADES,TOOLS_OF_THE_TRADE,END,STRIKE_R);
         line("nightmare",hand(NIGHTMARE,-DASH,STRIKE_G),NIGHTMARE,END,DASH);
@@ -377,6 +410,16 @@ public final class CardInteractions {
         line("amplify",hand(AMPLIFY,DEFRAGMENT,ZAP,DUALCAST),AMPLIFY,DEFRAGMENT,ZAP,DUALCAST,END);
         line("rebound",hand(REBOUND,STREAMLINE,COOLHEADED),REBOUND,STREAMLINE,COOLHEADED,STREAMLINE,END);
         line("claws",hand(CLAW,CLAW,-CLAW,ALL_FOR_ONE),CLAW,CLAW,CLAW,ALL_FOR_ONE,CLAW,END);
+        line("tongs-horn",hand(DEFEND_B),END);
+        deck("tongs-horn-eligible",hand(DEFEND_B),hand(-COLD_SNAP,-DEFEND_B,-STRIKE_B,-CLAW,-BARRAGE,BEAM_CELL),END);
+        deck("tongs-evolve",hand(EVOLVE),hand(WOUND,-STRIKE_R,-DEFEND_R,-BASH,-ANGER,DEFEND_R),EVOLVE,END);
+        deck("tongs-evolve-eligible",hand(-EVOLVE),
+                hand(WOUND,-STRIKE_R,-DEFEND_R,-BASH,ANGER,DEFEND_R,STRIKE_R),EVOLVE,END);
+        line("ink-return",hand(ALL_FOR_ONE),ALL_FOR_ONE,NEUTRALIZE,END);
+        line("mark-lethal-block",hand(PRESSURE_POINTS,PRESSURE_POINTS,STRIKE_P),
+                PRESSURE_POINTS,PRESSURE_POINTS,STRIKE_P);
+        line("ink-return-full",hand(ALL_FOR_ONE,STRIKE_B,STRIKE_B,STRIKE_B,STRIKE_B,STRIKE_B,STRIKE_B,STRIKE_B,STRIKE_B,STRIKE_B),
+                ALL_FOR_ONE,END);
         line("orbs",hand(LOCK_ON,GLACIER,ZAP,ZAP,BARRAGE,BLIZZARD,THUNDER_STRIKE),
                 LOCK_ON,GLACIER,ZAP,ZAP,BARRAGE,BLIZZARD,THUNDER_STRIKE,END);
         line("dark",hand(DARKNESS,-DARKNESS,RECURSION,DUALCAST),DARKNESS,DARKNESS,RECURSION,DUALCAST,END);
@@ -421,6 +464,8 @@ public final class CardInteractions {
         line("weave-after-cut",hand(WEAVE,-WEAVE,CUT_THROUGH_FATE),WEAVE,WEAVE,CUT_THROUGH_FATE,END);
         line("weave-scry-order",hand(WEAVE,-WEAVE,JUST_LUCKY),WEAVE,WEAVE,pick(JUST_LUCKY,1),END);
         line("divinity-return",hand(FLURRY_OF_BLOWS,WORSHIP,WORSHIP),WORSHIP,WORSHIP,FLURRY_OF_BLOWS,END);
+        line("divinity-block",hand(-MENTAL_FORTRESS,WORSHIP,WORSHIP),MENTAL_FORTRESS,WORSHIP,WORSHIP,END);
+        line("divinity-blur",hand(BLUR,MENTAL_FORTRESS,WORSHIP,WORSHIP),BLUR,MENTAL_FORTRESS,WORSHIP,WORSHIP,END);
         line("wrath",hand(SIMMERING_FURY,LIKE_WATER,VIGILANCE),SIMMERING_FURY,LIKE_WATER,VIGILANCE,END,END);
         deck("wrath-shuffle",hand(RUSHDOWN,ERUPTION,DEFEND_P),hand(),RUSHDOWN,ERUPTION,END);
         deck("wrath-flurry",hand(RUSHDOWN,FLURRY_OF_BLOWS,ERUPTION),hand(),

@@ -101,6 +101,39 @@ public final class VanillaItemTest {
         assert after.shuffle.counter()==s.shuffle.counter()+1 && after.cardRandom.same(s.cardRandom);
         assert after.counter(SUNDIAL.id)==2 && after.player.block==0;
     }
+    private static void startTurnDeath() {
+        State s=duel(WARPED_TONGS,MERCURY_HOURGLASS,GREMLIN_HORN);
+        s.enemies=new Unit[]{s.enemy(0),duel().enemy(0)};
+        s.enemy(0).hp=3;
+        s.vars.put("card.skipEnemies",1);
+        s.handSize=1;
+        int bonus=s.create("Strike_R",false),normal=s.create("Defend_R",true);
+        s.draw.add(bonus);
+        s.draw.add(normal);
+        int before=s.shuffle.counter();
+        new Combat(s).step(Move.END_TURN);
+        // Only the already-upgraded card was present at the Tongs trigger.
+        assert s.enemy(0).dead && s.energy==s.recharge+1;
+        assert s.hand.n==2 && s.hand.a[0]==normal && s.hand.top()==bonus;
+        assert !s.card(bonus).upgraded && s.shuffle.counter()==before;
+    }
+    private static void startTurnDraw() {
+        for(boolean ready:new boolean[]{false,true}) {
+            State s=duel(WARPED_TONGS);
+            s.vars.put("card.skipEnemies",1);
+            s.handSize=2;
+            s.player.set("Evolve",1);
+            int extra=s.create("Strike_R",false),initial=s.create("Defend_R",ready);
+            s.draw.add(extra);
+            s.draw.add(initial);
+            s.draw.add(s.create("Wound",false));
+            int before=s.shuffle.counter();
+            new Combat(s).step(Move.END_TURN);
+            assert s.hand.n==3 && s.hand.top()==extra && s.card(initial).upgraded;
+            assert !s.card(extra).upgraded && s.shuffle.counter()==before+(ready?0:1);
+            assert !s.vars.has("card.drawQueue");
+        }
+    }
     private static void curse() {
         State s=duel(OMAMORI,DARKSTONE_PERIAPT,CERAMIC_FISH,BLOODY_IDOL);
         Combat c=new Combat(s);
@@ -148,7 +181,7 @@ public final class VanillaItemTest {
 
     public static void main(String[] args) {
         if(!VanillaItemTest.class.desiredAssertionStatus()) throw new AssertionError("Enable -ea");
-        policy(); brew(); missingPotionStream(); revive(); privateUpgrade(); curse(); limits();
+        policy(); brew(); missingPotionStream(); revive(); privateUpgrade(); startTurnDeath(); startTurnDraw(); curse(); limits();
         System.out.println("VanillaItemTest OK");
     }
 }

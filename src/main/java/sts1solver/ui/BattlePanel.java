@@ -39,7 +39,7 @@ public final class BattlePanel {
     private static long noticeUntil, nextRefresh;
     private static String changedPolicy="";
     private static boolean loaded, changed=true, captured;
-    private static Solver.Result lastPlan;
+    private static Solver.Result lastPlan, lastVerified, displayed;
     private static int lastStep=-1, lastPreview;
     private static float scale=1;
 
@@ -51,7 +51,7 @@ public final class BattlePanel {
         noticeUntil=0;
         s.scroll=-1;
         s.closeMenu();
-        lastPlan=null;
+        lastPlan=lastVerified=displayed=null;
         view=null;
         changed=true;
     }
@@ -138,7 +138,7 @@ public final class BattlePanel {
                 drag=queued="";
                 noticeUntil=0;
                 s.closeMenu();
-                if(texture!=null || pixels!=null || view!=null) { dispose(); view=null; lastPlan=null; changed=true; }
+                if(texture!=null || pixels!=null || view!=null) { dispose(); view=null; lastPlan=lastVerified=displayed=null; changed=true; }
                 return;
             }
             bounds();
@@ -177,7 +177,6 @@ public final class BattlePanel {
     }
     private static void choose(String id,String expectedId,int value) {
         switch(id) {
-            case "opacity": s.opacity=value; save(); break;
             case "seconds": Budget.write(value,Budget.nodes()); break;
             case "pace": AutoPace.write(value); break;
             default:
@@ -221,9 +220,7 @@ public final class BattlePanel {
                 s.sideScroll=0;
                 s.collapsed=false; break;
             case "fold": s.collapsed=!s.collapsed; s.side=""; save(); break;
-            case "reset": geometry.reset(); save(); break;
             case "export": BugReport.export(); break;
-            case "guide": s.guide=!s.guide; save(); break;
             case "hpFirst": case "goldFirst":
                 if(Gameplay.selectGoldFirst(id.equals("goldFirst"))) {
                     changedPolicy="盗贼战优先级";
@@ -231,11 +228,15 @@ public final class BattlePanel {
                     save();
                 }
                 break;
-            case "copy": Gameplay.copyPlan(); break;
             case "autoSearch": Gameplay.setAutoSearch(!Gameplay.autoSearch()); save(); break;
             case "autoPlay": Gameplay.setAutoExecute(!Gameplay.autoExecute()); save(); break;
-            case "turn": Gameplay.executeTurn(); break;
-            case "battle": Gameplay.executeBattle(); break;
+            case "turn": case "battle":
+                // Input can be queued before the game thread publishes a new
+                // win. Never apply the click to a route we haven't drawn.
+                if(displayed==null || displayed!=visibleResult()) break;
+                if(id.equals("turn")) Gameplay.executeTurn();
+                else Gameplay.executeBattle();
+                break;
             case "halt": Gameplay.stopExecution(); save(); break;
             case "stop": Gameplay.stopSearch(); break;
             case "search": Gameplay.startQuickSolve(); follow(); break;
@@ -289,6 +290,9 @@ public final class BattlePanel {
                 p.masterDeck,p.hand,p.drawPile,p.discardPile,p.exhaustPile,p.limbo})
             for(AbstractCard card:pile.group) s.own(card.cardID);
     }
+    private static Solver.Result visibleResult() {
+        return Gameplay.searching()?Gameplay.previewReplay():Gameplay.currentPlan();
+    }
     private static void refresh(long now) {
         Solver.Result r=Gameplay.currentPlan();
         s.search=Gameplay.searching(); s.play=Gameplay.executing();
@@ -298,7 +302,6 @@ public final class BattlePanel {
         s.ready=Gameplay.canExecute();
         s.paused=Gameplay.canResumeSearch();
         s.hasPlan=r!=null || s.paused;
-        s.canCopy=Gameplay.canCopyPlan();
         s.won=!s.search && r!=null && r.win && !r.escaped && r.planVerified && !r.forcedUnsatisfied;
         s.current=s.search?0:Gameplay.currentStep();
         s.refine=s.won && s.current==0 && r.projected>0;
@@ -307,13 +310,13 @@ public final class BattlePanel {
         s.noWin=!s.search && r!=null && !s.won;
         s.summary=null; s.outcome=""; s.details=""; s.speed="";
         if(s.search) {
-            s.status="搜索中";
+            s.status=s.ready?"可执行 · 后台优化中":"搜索中";
             s.message=Gameplay.searchProgress();
             s.speed=Gameplay.searchSpeed();
             boolean retained=Gameplay.refiningPlan() && r!=null && r.win;
             s.summary=Gameplay.previewSummary();
             s.details="已用 "+Math.max(0,Gameplay.searchElapsed())/1000+" 秒    ·    "+
-                    (Gameplay.previewReplay()!=null || retained && !Gameplay.previewActive()?"已保留校验通过的胜局，继续优化中":
+                    (s.ready?"已复核，可直接执行当前路线":Gameplay.previewReplay()!=null || retained && !Gameplay.previewActive()?"已保留校验通过的胜局，继续优化中":
                     s.summary!=null?"当前最佳候选，尚未回放校验":"搜索完成并校验后可执行");
             if(s.summary==null && retained) s.summary=RouteMetrics.replay(r);
             s.outcome=s.summary!=null?s.summary.budget():"正在比较出牌与用药方案";
@@ -352,16 +355,18 @@ public final class BattlePanel {
             s.status="等待结算";
             s.message="已停止执行，请手动处理选牌。结算后会核对局面。";
         }
-        int preview=s.search && Gameplay.previewActive()?Gameplay.route().hashCode():0;
-        if(r!=lastPlan || lastStep!=s.current || preview!=lastPreview || s.search!=wasSearching) {
-            if(lastPlan!=r || lastStep!=s.current) s.scroll=-1;
-            if((!s.search && r!=null) || preview!=0) route(s.search?Gameplay.previewReplay():r);
+        Solver.Result verified=visibleResult();
+        int preview=s.search && verified==null && Gameplay.previewActive()?Gameplay.route().hashCode():0;
+        if(r!=lastPlan || verified!=lastVerified || lastStep!=s.current || preview!=lastPreview || s.search!=wasSearching) {
+            if(lastPlan!=r || lastStep!=s.current || verified!=lastVerified) s.scroll=-1;
+            if(verified!=null || preview!=0) route(verified);
             else s.turns.clear();
+            lastVerified=verified;
             lastPlan=r; lastStep=s.current; lastPreview=preview; wasSearching=s.search;
         }
         if(s.side.equals("settings")) {
             s.seconds=Budget.seconds();
-            s.pace=AutoPace.delayMs(); s.copied=s.canCopy && Gameplay.copyFlashing();
+            s.pace=AutoPace.profile();
             s.export=BugReport.label();
         }
         s.bottles.clear();
@@ -405,7 +410,7 @@ public final class BattlePanel {
         try {
             bounds();
             long now=System.currentTimeMillis();
-            if(view==null || changed || now>=nextRefresh || Gameplay.currentPlan()!=lastPlan
+            if(view==null || changed || now>=nextRefresh || Gameplay.currentPlan()!=lastPlan || visibleResult()!=lastVerified
                     || !s.search && Gameplay.currentStep()!=lastStep || Gameplay.searching()!=s.search || Gameplay.executing()!=s.play
                     || Gameplay.awaitingSettlement()!=s.settling) {
                 refresh(now);
@@ -421,6 +426,7 @@ public final class BattlePanel {
                 sb.setColor(Color.WHITE);
                 sb.draw(texture,geometry.x*scale,Settings.HEIGHT-(geometry.y+s.height)*scale,
                         texture.getWidth()*scale,texture.getHeight()*scale);
+                displayed=lastVerified;
             } finally {
                 sb.setColor(old);
                 if(begin) sb.end();

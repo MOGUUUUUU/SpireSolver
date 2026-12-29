@@ -1,10 +1,54 @@
 package sts1solver.search;
 
+import java.util.Arrays;
+import sts1solver.fast.vanilla.Combat;
+import sts1solver.fast.vanilla.Move;
+import sts1solver.fast.vanilla.State;
+import sts1solver.fast.vanilla.Unit;
+
 public final class ReplayEquivalenceTest {
     private static String sample(String e) {
         return "|t=4 hp=52 H=A,B D=C,D X=D E="+e+"|M0=Sentry:22 b=0";
     }
+    // twins-r-blood, turn 6. Only the two cards fading together may
+    // trade places. A Ghostly Armor exhausted by another action stays put.
+    private static void ghostlyArmor(boolean upgraded) {
+        State s=new State();
+        s.player.hp=s.player.maxHp=52;
+        s.enemies=new Unit[]{new Unit(22)};
+        s.enemy(0).species="Sentry";
+        s.turn=6;
+        s.handSize=0;
+        s.vars.put("card.skipEnemies",1);
+        s.hand.add(s.create("Ghostly Armor",upgraded));
+        s.hand.add(s.create("Dazed",false));
+        s.hand.add(s.create("Ghostly Armor",upgraded));
+        State root=s.copy();
+        Combat combat=new Combat(s);
+        combat.exhaust(s.hand.a[0]);
+        combat.step(Move.END_TURN);
+        assert ReplayEquivalence.canCompareFadeBatches(root,s);
+        int[] times=ReplayEquivalence.batches(s);
+        assert Arrays.equals(times,new int[]{0,6,6});
+        String armor=upgraded?"Ghostly Armor+":"Ghostly Armor";
+        String a=sample(armor+",Dazed,"+armor);
+        String b=sample(armor+","+armor+",Dazed");
+        assert ReplayEquivalence.sameBatches(a,b,times);
+        assert ReplayEquivalence.sameBatches(b,a,times);
+        assert !ReplayEquivalence.inertPermutation(a,b);
+        assert !ReplayEquivalence.sameBatches(a,sample("Dazed,"+armor+","+armor),times);
+        assert !ReplayEquivalence.sameBatches(a,b,new int[]{0,5,6});
+        assert !ReplayEquivalence.sameBatches(a,b.replace("52","51"),times);
+        assert !ReplayEquivalence.sameBatches(a,b.replace("Dazed","Wound"),times);
+        assert !ReplayEquivalence.sameBatches(sample("Ghostly Armor,Dazed,Ghostly Armor+"),
+                sample("Ghostly Armor,Ghostly Armor,Dazed+"),times);
+        combat.playAuto(s.create("Exhume",false),null,true,false);
+        assert combat.choices.count()==1;
+        assert !ReplayEquivalence.canCompareFadeBatches(root,s);
+    }
     public static void main(String[] args) {
+        ghostlyArmor(false);
+        ghostlyArmor(true);
         String a=sample("Dazed,AscendersBane,Dazed");
         String b=sample("AscendersBane,Dazed,Dazed");
         assert ReplayEquivalence.inertPermutation(a,b);

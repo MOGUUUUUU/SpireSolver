@@ -141,7 +141,8 @@ final class CardWatcher {
     }
 
     static void discover(Combat c,String pool,boolean free) {
-        int id=c.choose("REWARD",c.offer(pool,3),1,1)[0];
+        // Foreign Influence has a different action and draws just once.
+        int id="CLASS".equals(pool)?c.discovery(pool):c.choose("REWARD",c.offer(pool,3),1,1)[0];
         if (c.player().has("MasterRealityPower")) c.s.upgrade(id);
         if (free && c.s.card(id).turnCost>=0) c.s.edit(id).turnCost=0;
         c.addHand(id);
@@ -171,11 +172,12 @@ final class CardWatcher {
             vars.put("card.omniEnergy."+slot,s.energy);
         }
         if (!outer) return;
+        int queue=c.queueGeneration;
         for (int i=1;i<=vars.get("card.omniCount");i++) {
             String key="card.omni."+i,energy="card.omniEnergy."+i;
             int card=vars.get(key);
             // EndTurnAction clears the remaining card queue.
-            if (!s.ended && !vars.has("card.end"))
+            if (!s.ended && queue==c.queueGeneration && !vars.has("card.end"))
                 c.playAuto(card,c.randomEnemy(),true,s.card(card).purge,vars.get(energy));
             vars.remove(key);
             vars.remove(energy);

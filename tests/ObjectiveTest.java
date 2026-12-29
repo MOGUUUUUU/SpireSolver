@@ -1,6 +1,7 @@
 package sts1solver.search;
 
 import java.util.Collections;
+import sts1solver.fast.VictoryOrder;
 
 /** Exercise the final portfolio merge without launching a game. */
 public final class ObjectiveTest {
@@ -32,8 +33,8 @@ public final class ObjectiveTest {
                 "Saving one HP outweighs all potions and turns");
         check(CombatObjective.compare(true, false, 2, 1, 20, true, false, 2, 2, 1) < 0,
                 "At equal HP fewer potions beats a faster line");
-        check(CombatObjective.compare(true, false, 2, 1, 3, true, false, 2, 1, 2) > 0,
-                "Earlier victory breaks a tie");
+        check(CombatObjective.compare(true, false, 2, 1, 3, true, false, 2, 1, 2) == 0,
+                "Turn count does not break a reward tie");
         check(CombatObjective.compare(true, false, -1, 1, 4, true, false, -1, 1, 4) == 0,
                 "Equally good lines compare equal");
         Solver.Result heal = line(true, false, 31, 5, true);
@@ -88,10 +89,29 @@ public final class ObjectiveTest {
                 "Two bottles may have different expectations");
         check(CombatObjective.compare(true, false, 5, 99, 1, 1, false, false, 0, 0, 0, 2) < 0,
                 "Winning has priority regardless of estimated price");
+        VictoryOrder smart=VictoryOrder.HP_FIRST;
+        check(smart.compare(7,0,0,0,5, 0,9,1,0,5)<0, "A 9 HP bottle is worth keeping for 7 HP");
+        check(!smart.improvesWin(24,0,0,0, 15,9,1,0), "Do not trade a verified 29 HP for 20 HP");
+        check(!smart.improvesWin(43,0,0,0, 39,18,1,0), "Do not lose 4 HP to keep the Tail");
+        check(!smart.improvesWin(1,9,1,0, 10,0,0,0), "Keep a bottle at break-even");
+        check(smart.improvesWin(0,9,1,0, 10,0,0,0), "Spend a bottle for a net gain");
+        check(smart.improvesWin(10,0,0,0, 10,9,1,0), "Save a bottle at equal settlement HP");
+        check(!VictoryOrder.GOLD_FIRST.improvesWin(0,0,0,0, 10,0,0,1), "Keep the selected gold priority");
+        Solver.Result opening=line(true,false,10,2,false);
+        check(!Solver.improvesPublished(smart,14,9,1,0,0,false,opening),
+                "Ordinary SMART threshold still applies");
+        check(Solver.improvesPublished(smart,14,9,1,0,0,true,opening),
+                "A provisional 10 HP opening cannot suppress the guide's protected 16 HP win");
+        check(!Solver.improvesPublished(smart,20,9,1,0,0,true,opening),
+                "Price conflict alone never justifies spending a bottle");
+        check(!Solver.improvesPublished(VictoryOrder.GOLD_FIRST,14,9,1,-1,0,true,opening),
+                "Publication honours gold priority");
         check(heal.endHp() == 31 && heal.hpLoss == 0 && heal.potionsUsed == 1,
                 "Replay metrics must preserve healing");
         check(Solver.betterForTest(line(true, false, 31, 6, false), heal), "Potion tiebreak");
-        check(Solver.betterForTest(line(true, false, 31, 4, true), heal), "Turn tiebreak");
+        Solver.Result faster=line(true, false, 31, 4, true);
+        check(!Solver.betterForTest(faster,heal) && !Solver.betterForTest(heal,faster),
+                "Equally rewarding routes keep the incumbent regardless of turn count");
         heal.planVerified = false;
         check(Solver.betterForTest(zero, heal), "Reject incomplete replays");
         check(!zero.provenOptimal && !PlanText.headline(zero).contains("已证明"), "No false proof");

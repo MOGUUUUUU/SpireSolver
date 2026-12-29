@@ -82,6 +82,46 @@ public final class VanillaCardRulesTest {
         assert !beat.vars.has("card.cachedBody");
         play(beat,BODY_SLAM);
         assert beat.enemy(0).hp==78 && beat.card(2).damage==22 && beat.player.block==20;
+        State blocked=room(-TRUE_GRIT,BODY_SLAM);
+        blocked.player.block=7;
+        blocked.enemy(0).set("BeatOfDeath",2);
+        play(blocked,TRUE_GRIT);
+        assert blocked.exhaust.contains(2) && blocked.card(2).damage==16;
+        assert blocked.player.block==14;
+        State drawn=room();
+        drawn.player.block=20;
+        drawn.draw.add(drawn.create("Body Slam",true));
+        Combat drawAction=new Combat(drawn);
+        drawAction.draw(1);
+        drawAction.discard(1,false);
+        assert drawn.discard.contains(1) && drawn.card(1).damage==20;
+        State copy=room(DOUBLE_TAP,STRIKE_R,BODY_SLAM);
+        copy.player.block=24;
+        copy.enemy(0).set("BeatOfDeath",2);
+        play(copy,DOUBLE_TAP,STRIKE_R);
+        assert copy.player.block==18 && copy.card(3).damage==20;
+        assert !copy.vars.has("card.cachedBody");
+        State refreshed=copy.copy();
+        CardRules.refresh(new Combat(refreshed));
+        assert copy.tacticalHash()==refreshed.tacticalHash();
+        assert copy.hash()!=refreshed.hash() && !copy.same(refreshed);
+        assert copy.card(3).damage==20 && refreshed.card(3).damage==18;
+        State end=copy.copy();
+        end.handSize=0;
+        end.vars.put("card.skipEnemies",1);
+        new Combat(end).step(Move.END_TURN);
+        assert end.discard.top()==3 && end.card(3).damage==20;
+        play(copy,BODY_SLAM);
+        assert copy.enemy(0).hp==70 && copy.card(3).damage==18;
+        State unused=room(-DOUBLE_TAP,STRIKE_R,BODY_SLAM);
+        unused.player.block=24;
+        unused.enemy(0).set("BeatOfDeath",2);
+        play(unused,DOUBLE_TAP,STRIKE_R);
+        assert unused.card(3).damage==20 && unused.player.power("Double Tap")==1;
+        unused.handSize=0;
+        unused.vars.put("card.skipEnemies",1);
+        new Combat(unused).step(Move.END_TURN);
+        assert unused.discard.top()==3 && unused.card(3).damage==18;
     }
 
     private static void green() {
@@ -106,6 +146,22 @@ public final class VanillaCardRulesTest {
         assert prepared.discarded==2 && prepared.discard.a[0]==2 && prepared.discard.a[1]==3;
         assert prepared.card(2).turnCost==3 && prepared.card(2).flightCost==1;
         assert prepared.card(3).turnCost==3 && prepared.card(3).flightCost==2;
+        State mind=room(DAGGER_THROW,MIND_BLAST,STRIKE_G);
+        mind.draw.add(mind.create(id(DEFEND_G),false));
+        mind.draw.add(mind.create(id(VOID_CARD),false));
+        CardRules.refresh(new Combat(mind));
+        assert mind.card(2).damage==2;
+        play(mind,DAGGER_THROW);
+        assert mind.discard.a[0]==2 && mind.card(2).damage==1;
+        State late=room();
+        late.discarded=3;
+        late.draw.add(late.create(id(EVISCERATE),false));
+        Combat after=new Combat(late);
+        after.draw(1);
+        assert late.card(1).turnCost==0;
+        late.discarded=0;
+        CardRules.startTurn(after);
+        assert late.card(1).turnCost==3;
         State night=room(BURST,NIGHTMARE,DASH,STRIKE_G);
         night.edit(3).turnCost=0;
         play(night,BURST,NIGHTMARE);
@@ -165,6 +221,22 @@ public final class VanillaCardRulesTest {
         discount.edit(1).turnCost=1;
         play(discount,STREAMLINE,ALL_FOR_ONE);
         assert discount.hand.top()==1 && discount.card(1).cost==0;
+        for(int held:new int[]{0,8,9}) {
+            State ink=room(ALL_FOR_ONE);
+            ink.counter("InkBottle",9);
+            for(int i=0;i<held;i++) ink.hand.add(ink.create(id(DEFEND_B),false));
+            int drawn=ink.create(id(STRIKE_B),false);
+            ink.draw.add(drawn);
+            int first=ink.create(id(CLAW),false),second=ink.create(id(CLAW),false);
+            ink.discard.add(first);
+            ink.discard.add(second);
+            play(ink,ALL_FOR_ONE);
+            // Ink Bottle draws before either captured serial can return.
+            assert ink.hand.a[held]==drawn && ink.hand.n==Math.min(10,held+3);
+            assert ink.hand.indexOf(first)==(held<9?held+1:-1);
+            assert ink.hand.indexOf(second)==(held<8?held+2:-1);
+            assert !ink.vars.has("card.pending") && !ink.vars.has("card.return.1");
+        }
         State doubled=room(STREAMLINE);
         doubled.player.set("Echo Form",1);
         play(doubled,STREAMLINE);
@@ -178,6 +250,19 @@ public final class VanillaCardRulesTest {
         assert s.card(4).magic==10;
         play(s,BRILLIANCE);
         assert s.enemy(0).hp==34;
+        for(int keep=0;keep<4;keep++) {
+            State turn=room(-MENTAL_FORTRESS,WORSHIP,WORSHIP);
+            turn.player.block=6;
+            play(turn,MENTAL_FORTRESS,WORSHIP,WORSHIP);
+            assert turn.stance.equals("Divinity") && turn.player.block==12;
+            if(keep==1) turn.counter("Calipers",-1);
+            if(keep==2) turn.player.set("Barricade",1);
+            if(keep==3) turn.player.set("Blur",1);
+            turn.handSize=0;
+            turn.vars.put("card.skipEnemies",1);
+            new Combat(turn).step(Move.END_TURN);
+            assert turn.stance.equals("Neutral") && turn.player.block==(keep>=2?18:6);
+        }
         State copy=room(OMNISCIENCE);
         int anger=copy.create(id(ANGER),false);
         copy.draw.add(anger);

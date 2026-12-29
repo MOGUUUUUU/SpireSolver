@@ -64,6 +64,16 @@ function Invoke-CombatVerification {
             Tee-Object -FilePath "$run\potions.txt" | Write-Output
         if (!(Select-String -LiteralPath "$run\potions.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
             (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete potion checks or changed solver.' }
+        # Timed fights use unpatched DiscoveryAction. Verify its discarded
+        # draws separately as well as the installed mod's single-offer path.
+        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Potion.' -RawDiscovery -Compiled -Jar "$run\solver.jar" |
+            Tee-Object -FilePath "$run\potions-raw.txt" | Write-Output
+        if (!(Select-String -LiteralPath "$run\potions-raw.txt" -Pattern 'ITEM GROUP potion passed=84 failed=0 steps=84' -Quiet) -or
+            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete raw potion checks or changed solver.' }
+        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases 'master-offers,generate-hand' -RawDiscovery -Compiled -Jar "$run\solver.jar" |
+            Tee-Object -FilePath "$run\discovery-raw.txt" | Write-Output
+        if (!(Select-String -LiteralPath "$run\discovery-raw.txt" -Pattern 'CARD INTERACTIONS roots=2 .* errors=0$' -Quiet) -or
+            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete raw Discovery checks or changed solver.' }
         & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Enemy.parasite.' -Compiled -Jar "$run\solver.jar" |
             Tee-Object -FilePath "$run\growth-relics.txt" | Write-Output
         if (!(Select-String -LiteralPath "$run\growth-relics.txt" -Pattern 'ITEM GROUP relic passed=2 failed=0 steps=4' -Quiet) -or
@@ -72,6 +82,19 @@ function Invoke-CombatVerification {
             Tee-Object -FilePath "$run\victory-relics.txt" | Write-Output
         if (!(Select-String -LiteralPath "$run\victory-relics.txt" -Pattern 'ITEM GROUP victory passed=16 failed=0 steps=16' -Quiet) -or
             (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete victory checks or changed solver.' }
+        # Compare both continuous and freshly imported decisions. The
+        # existing card harness uses the installed Discovery hook. The
+        # queue checks and the timed victory suites use the raw engine.
+        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases all -Compiled -Jar "$run\solver.jar" |
+            Tee-Object -FilePath "$run\card-interactions.txt" | Write-Output
+        $cards=Select-String -LiteralPath "$run\card-interactions.txt" -Pattern 'CARD INTERACTIONS roots=(\d+) .* errors=0$'
+        if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 227 -or
+            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete card interactions or changed solver.' }
+        & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases Queue -RawDiscovery -Compiled -Jar "$run\solver.jar" |
+            Tee-Object -FilePath "$run\end-turn-queue.txt" | Write-Output
+        $queue=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS cases=(\d+) .* failed=0$'
+        if (!$queue -or [int]$queue.Matches[0].Groups[1].Value -lt 21 -or
+            (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete end-turn queue checks or changed solver.' }
         & "$PSScriptRoot\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
             Tee-Object -FilePath "$run\guards.txt" | Write-Output
         if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during guards" }
@@ -79,6 +102,26 @@ function Invoke-CombatVerification {
             & "$PSScriptRoot\bench.ps1" @locationArgs -Mode $mode -Workers $Workers -SolverJar "$run\solver.jar" -Report "$run\$mode.csv" |
                 Tee-Object -FilePath "$run\$mode.txt" | Write-Output
             if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during $mode" }
+        }
+        # This development corpus is separate from the timed release scores.
+        # A second, observed solve must reproduce each independent solve exactly.
+        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode loss-study -Candidates 6500000 -Repeats 1 -Trace -SolverJar "$run\solver.jar" -Report "$run\loss-study.csv" |
+            Tee-Object -FilePath "$run\loss-study.txt" | Write-Output
+        $study = @(Import-Csv -LiteralPath "$run\loss-study.csv")
+        if ($study.Count -ne 30 -or @($study | Where-Object {
+            $_.status -ne 'verified' -or $_.discovery -ne 'raw' -or $_.solverSha256 -ne $sha256 -or !$_.reason -or $_.reason -eq 'NO_BEAM'
+        }).Count -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
+            throw 'Incomplete loss study or changed solver'
+        }
+        # Reproduce known replay failures from their unopened encounter,
+        # including the original deck, random streams and candidate cap.
+        & "$PSScriptRoot\bench.ps1" @locationArgs -Mode loss-study -ReplayChecks -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\loss-replays.csv" |
+            Tee-Object -FilePath "$run\loss-replays.txt" | Write-Output
+        $replays = @(Import-Csv -LiteralPath "$run\loss-replays.csv")
+        if ($replays.Count -ne 30 -or @($replays | Where-Object {
+            $_.status -ne 'verified' -or $_.discovery -ne 'raw' -or $_.solverSha256 -ne $sha256
+        }).Count -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
+            throw 'Incomplete replay checks or changed solver'
         }
         if ($BaselineJar) {
             & "$PSScriptRoot\tools\deep_bench.ps1" @locationArgs -Numeric -Set smoke -Rounds 1 -Baseline $BaselineJar -Jar "$run\solver.jar" -Output "$run\paired"
