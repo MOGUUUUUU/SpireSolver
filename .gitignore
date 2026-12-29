@@ -34,3 +34,20 @@ __pycache__/
 .vscode/
 *.jar
 *.zip
+
+# Local workspace, assistant instructions and development plans
+/AGENTS.md
+/HANDOFF.md
+/ROADMAP.md
+/.codex/
+/.claude/
+/tmp/
+/output/
+/docs/pikafish-search-notes.md
+
+# Keep only regression fixtures and their documentation in this directory.
+/docs/benchmarks/*
+!/docs/benchmarks/encounter-guards.csv
+!/docs/benchmarks/execution.json
+!/docs/benchmarks/encounter-guards.md
+!/docs/benchmarks/local-guards.md

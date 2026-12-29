@@ -18,4 +18,4 @@
 - 执行前由原生引擎复核整条路线。
 - A20 挑战组新增 3 胜，共同胜局战损降低 48.8%。常规组两版均为 1,160 局中获胜 1,148 局，耗时增加 2.9%。
 
-[实测报告](docs/benchmarks/vanilla.md)
+[实测报告](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.md)

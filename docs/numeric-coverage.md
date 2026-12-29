@@ -2,7 +2,7 @@
 
 [卡牌](#卡牌) · [遗物](#遗物) · [药水](#药水) · [敌人](#敌人)
 
-中文名取自一代 `desktop-1.0.jar`（SHA-256 前八位 `CFAD868A`）的 `localization/zhs`。同名对象用 ID 或类名区分。表中只列游戏条目，规则验证见[原版差分记录](benchmarks/vanilla.md#原生差分)。
+中文名取自一代 `desktop-1.0.jar`（SHA-256 前八位 `CFAD868A`）的 `localization/zhs`。同名对象用 ID 或类名区分。表中只列游戏条目，规则验证见[原版差分记录](https://github.com/MOGUUUUUU/sts1-solver/blob/6fa2b3fb3a241eda1649ff7f75af97e875153d23/docs/benchmarks/vanilla.md#原生差分)。
 
 ## 卡牌
 
