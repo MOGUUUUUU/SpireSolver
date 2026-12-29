@@ -171,6 +171,30 @@ public final class VanillaBattleTest {
         m.nextMove=3; m.intent="ESCAPE";
         return m;
     }
+    private static void avoidCurse() {
+        State s=room(6,"Hemokinesis");
+        s.player.hp=48;
+        Unit m=new Unit(6);
+        m.id=m.species="WrithingMass";
+        m.enemy=new int[]{EnemyCatalog.WRITHING_MASS,32,7,15,10};
+        EnemyOps.intent(m,4,"STRONG_DEBUFF");
+        s.enemies=new Unit[]{m};
+        s.vars.put("master.Parasite",1);
+        s.counter("Darkstone Periapt",-1);
+        s.counter("CeramicFish",-1);
+        s.draw.add(s.create("Strike_R",false));
+        // Waiting would win with more health and gold but another Parasite.
+        assert s.growth.hp(GrowthPolicy.Source.MASS,false)==-5;
+        assert solve(s).best().curses==1; // 6 actual healing + 2 HP beats the default budget.
+        s.growth=s.growth.with("growth.MASS",-8);
+        BattlePlanner.Result clean=solve(s).best();
+        assert clean.curses==0 && clean.loss==2 && clean.goldDelta==0;
+        s.hand.clear();
+        BattlePlanner.Result forced=solve(s).best();
+        assert forced.curses==1 && forced.estimate().curses==1 && forced.growthHp==-8 && forced.goldDelta==9;
+        s.counter("Omamori",1);
+        assert solve(s).best().curses==0;
+    }
     private static void growth() {
         // Strength kills now. Taking gold instead needs a second Strike after one attack.
         State s=room(9,"Wish","Strike_P");
@@ -190,7 +214,9 @@ public final class VanillaBattleTest {
         s.growth.save(saved);
         GrowthPolicy restored=new GrowthPolicy(saved);
         assert restored.hp(GrowthPolicy.Source.WISH,true)==0 && restored.hp(GrowthPolicy.Source.WISH,false)==2;
-        assert restored.hp(GrowthPolicy.Source.FEED,true)==3 && restored.hp(GrowthPolicy.Source.FISH,false)==2;
+        assert restored.hp(GrowthPolicy.Source.FEED,true)==3 && restored.hp(GrowthPolicy.Source.CLERIC,false)==2;
+        for(String removed:new String[]{"growth.FISH","growth.PERIAPT","growth.DOLL"})
+            assert !saved.containsKey(removed) && restored.with(removed,99)==restored;
         s=room(6,"Strike_B","Genetic Algorithm");
         s.edit(s.hand.a[1]).master=true;
         win=solve(s).best();
@@ -259,7 +285,7 @@ public final class VanillaBattleTest {
         s.vars.put("thiefRoomGold",12);
         s.gold=3;
         BattlePlanner.Result split=solve(s).best();
-        assert split.goldDelta==52 && split.moves.get(0).target==1;
+        assert split.growthHp==-5 && split.goldDelta==52 && split.moves.get(0).target==1;
         // Gold stolen during the plan is deducted from the wallet once.
         // Killing the thief returns only that amount plus the room reward.
         s=room(6);
@@ -276,8 +302,12 @@ public final class VanillaBattleTest {
 
         s=room(6,"Hemokinesis");
         s.enemies=new Unit[]{fleeing(EnemyCatalog.MUGGER,40)};
+        assert solve(s).best().goldDelta==55;
+        s.growth=s.growth.with("growth.THIEVES",-1);
         BattlePlanner.Result escape=solve(s).best();
-        assert escape.goldDelta==0 && escape.loss==0;
+        assert escape.goldDelta==0 && escape.loss==0 && escape.growthHp==-1;
+        s.growth=s.growth.with("growth.THIEVES",-2);
+        assert solve(s).best().goldDelta==55;
         BattlePlanner.Result paid=solve(s,VictoryOrder.GOLD_FIRST).best();
         assert paid.loss==2 && paid.goldDelta==55;
         s.player.hp=2;
@@ -401,7 +431,7 @@ public final class VanillaBattleTest {
         assert s.discard.a[0]==serial && s.card(serial).turnCost==0;
     }
     public static void main(String[] args) {
-        isolation(); victoryHealth(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold(); growth();
+        isolation(); victoryHealth(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold(); growth(); avoidCurse();
         System.out.println("VanillaBattleTest passed");
     }
 }

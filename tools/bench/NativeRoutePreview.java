@@ -29,9 +29,11 @@ public final class NativeRoutePreview {
             s.side=belt?"potion":"settings";
             refresh.invoke(null,System.currentTimeMillis());
             BattleView view=new BattleView(s);
+            String stats=s.play?s.details:s.message;
             if(!s.won || !Gameplay.canCopyPlan() || s.turns.size()!=(belt?1:2) || s.turns.get(0).pills.size()!=(belt?4:2) ||
                     !s.outcome.contains((belt?1:2)+" 回合") || !s.outcome.contains("HP 变化") || s.outcome.contains("用药")!=belt ||
-                    !s.speed.endsWith("节点/秒") || !s.turns.get(0).columns[0].matches("⚔ \\d+") ||
+                    !stats.contains("已遍历 ") || !stats.contains(" 世界线 · ") || !stats.contains(" /s") ||
+                    !s.turns.get(0).columns[0].matches("⚔ \\d+") ||
                     !s.turns.get(0).columns[2].matches("⚡ \\d+") ||
                     !belt && s.turns.get(1).pills.size()!=1  ||
                     !"close".equals(view.at(s.width+BattleView.SIDE-42,28)))
@@ -43,8 +45,8 @@ public final class NativeRoutePreview {
                         !row.potionNames.equals(s.bottles.get(1).name) || !s.outcome.contains(row.potionNames) ||
                         !s.turns.get(0).columns[3].equals("🧪 1") || row.damaged ||
                         s.bottles.get(0).mode!=Mode.DISABLED || s.bottles.get(1).mode!=Mode.SMART ||
-                        !"slot2".equals(view.at(s.width+BattleView.GAP+56,209)) ||
-                        !"hp2".equals(view.at(s.width+BattleView.SIDE-54,209)))
+                        !"slot2".equals(view.at(s.width+BattleView.GAP+56,163)) ||
+                        !("step:hp2:"+(s.bottles.get(1).hp+1)).equals(view.at(s.width+BattleView.GAP+240,163)))
                     throw new AssertionError("Wrong belt, stack or final target HP "+row.pills+" "+s.bottles);
             }
             if(!ImageIO.write(view.image,"png",new File(belt?"verified-belt.png":"verified-route.png")))
@@ -62,28 +64,24 @@ public final class NativeRoutePreview {
         click.setAccessible(true);
         String id=s.bottles.get(1).id;
         int original=s.bottles.get(1).hp;
-        if(Gameplay.selectPotion(2,"replaced",true,0) || !Gameplay.canExecute())
+        if(Gameplay.selectPotion(0,"",false,0) || Gameplay.selectPotion(2,"replaced",true,0) || !Gameplay.canExecute())
             throw new AssertionError("Stale menu changed a replacement bottle");
         for(int hp:new int[]{11,original}) {
-            BattleView view=new BattleView(s);
-            click.invoke(null,view.at(s.width+BattleView.SIDE-54,209));
-            if(!s.dropdown.equals("hp2") || !Gameplay.canExecute())
-                throw new AssertionError("Opening the dropdown changed the plan");
-            view=new BattleView(s);
-            int x=s.width+BattleView.GAP;
-            String wanted="pick:hp2:"+hp, found="";
-            for(int y=0;y<s.height && found.isEmpty();y+=8) {
-                for(int i=12;i<260;i+=16) if(wanted.equals(view.at(x+i,y))) {
-                    found=view.at(x+i,y);
-                    break;
-                }
+            int value=s.bottles.get(1).hp;
+            while(value!=hp) {
+                BattleView view=new BattleView(s);
+                int delta=Integer.signum(hp-value);
+                String hit=view.at(s.width+BattleView.GAP+(delta>0?240:180),163);
+                value+=delta;
+                if(!hit.equals("step:hp2:"+value)) throw new AssertionError("Missing HP button "+hit);
+                click.invoke(null,hit);
+                Limits.resetCache();
+                refresh.invoke(null,System.currentTimeMillis());
+                if(!s.dropdown.isEmpty() || Gameplay.canExecute() ||
+                        Gameplay.currentPlan()!=null || !Gameplay.route().isEmpty() ||
+                        PotionPolicy.expectedHp(1,id)!=value || s.bottles.get(1).hp!=value)
+                    throw new AssertionError("Selecting "+value+" did not replace the obsolete policy");
             }
-            click.invoke(null,found);
-            Limits.resetCache();
-            if(found.isEmpty() || !s.dropdown.isEmpty() || Gameplay.canExecute() ||
-                    Gameplay.currentPlan()!=null || !Gameplay.route().isEmpty() ||
-                    PotionPolicy.expectedHp(1,id)!=hp)
-                throw new AssertionError("Selecting "+hp+" did not replace the obsolete policy");
             Gameplay.startQuickSolve(false);
             for(int i=0;i<200 && Gameplay.searching();i++) Gameplay.advanceQuickForTest(40);
             refresh.invoke(null,System.currentTimeMillis());

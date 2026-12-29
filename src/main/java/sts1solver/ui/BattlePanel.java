@@ -17,10 +17,8 @@ import sts1solver.SolverMod;
 import sts1solver.diag.BugReport;
 import sts1solver.search.Action;
 import sts1solver.search.CombatObjective;
-import sts1solver.fast.VictoryOrder;
 import sts1solver.fast.vanilla.GrowthPolicy;
 import sts1solver.fast.vanilla.GrowthPolicy.Source;
-import sts1solver.search.Limits;
 import sts1solver.search.Solver;
 import sts1solver.util.Log;
 
@@ -82,7 +80,6 @@ public final class BattlePanel {
             s.opacity=clamp(number(p,"opacity",96),60,100);
             s.guide=Boolean.parseBoolean(p.getProperty("guide"));
             s.showAvatar=Boolean.parseBoolean(p.getProperty("showAvatar","true"));
-            CombatObjective.setGoldFirst(Boolean.parseBoolean(p.getProperty("thiefGoldFirst")));
             s.collapsed=Boolean.parseBoolean(p.getProperty("collapsed"));
             Gameplay.setAutoSearch(Boolean.parseBoolean(p.getProperty("autoSearch","true")));
             Gameplay.setAutoExecute(Boolean.parseBoolean(p.getProperty("autoExecute","false")));
@@ -97,7 +94,6 @@ public final class BattlePanel {
         p.setProperty("mode",""+Gameplay.mode().ordinal());
         p.setProperty("guide",""+s.guide);
         p.setProperty("showAvatar",""+s.showAvatar);
-        p.setProperty("thiefGoldFirst",""+(CombatObjective.thiefOrder()==VictoryOrder.GOLD_FIRST));
         p.setProperty("collapsed",""+s.collapsed);
         p.setProperty("autoSearch",""+Gameplay.autoSearch());
         p.setProperty("autoExecute",""+Gameplay.autoExecute());
@@ -159,7 +155,8 @@ public final class BattlePanel {
                 bounds();
                 if(!InputHelper.isMouseDown) { drag=""; save(); }
             }
-            if(id.equals("routes") || id.equals("sidebar") || BattleView.selector(id) || !s.dropdown.isEmpty()) {
+            if(id.equals("routes") || id.equals("sidebar") || BattleView.selector(id) ||
+                    id.startsWith("step:") || !s.dropdown.isEmpty()) {
                 int delta=InputHelper.scrolledDown?1:InputHelper.scrolledUp?-1:0;
                 if(delta!=0) {
                     if(!s.dropdown.isEmpty()) s.menuScroll=clamp(view.menuStart+delta*3,0,view.maxMenu);
@@ -223,6 +220,12 @@ public final class BattlePanel {
             }
             return;
         }
+        if(id.startsWith("step:")) {
+            String[] parts=id.split(":");
+            if(parts.length==3 && open.isEmpty() && !s.play && !s.settling)
+                choose(parts[1],bottleId(parts[1]),Integer.parseInt(parts[2]));
+            return;
+        }
         if(id.startsWith("pick:")) {
             String[] parts=id.split(":");
             if(parts.length==3 && parts[1].equals(open)) choose(open,expectedId,Integer.parseInt(parts[2]));
@@ -245,13 +248,6 @@ public final class BattlePanel {
                 } catch(RuntimeException e) {
                     s.linkFailed=true;
                     Log.warn("Cannot open repository: "+e);
-                }
-                break;
-            case "hpFirst": case "goldFirst":
-                if(Gameplay.selectGoldFirst(id.equals("goldFirst"))) {
-                    changedPolicy="盗贼战优先级";
-                    noticeUntil=System.currentTimeMillis()+3500;
-                    save();
                 }
                 break;
             case "autoSearch": Gameplay.setAutoSearch(!Gameplay.autoSearch()); save(); break;
@@ -309,7 +305,10 @@ public final class BattlePanel {
         com.megacrit.cardcrawl.characters.AbstractPlayer p=com.megacrit.cardcrawl.dungeons.AbstractDungeon.player;
         if(p==null) return;
         for(Source source:Source.values())
-            if(!source.card() && p.hasRelic(source.id)) s.own(source.id);
+            if(!source.encounter() && !source.card() && p.hasRelic(source.id)) s.own(source.id);
+        if(AbstractDungeon.getCurrRoom()!=null && AbstractDungeon.getMonsters()!=null)
+            for(com.megacrit.cardcrawl.monsters.AbstractMonster enemy:AbstractDungeon.getMonsters().monsters)
+                if(!enemy.isDeadOrEscaped()) s.enemy(enemy.id);
         // Include generated cards while they exist. Exhausting a card never
         // removes its permanent copy or makes the highlight depend on success.
         for(com.megacrit.cardcrawl.cards.CardGroup pile:new com.megacrit.cardcrawl.cards.CardGroup[]{
@@ -326,7 +325,6 @@ public final class BattlePanel {
         s.search=Gameplay.searching(); s.play=Gameplay.executing();
         s.settling=Gameplay.awaitingSettlement();
         s.autoSearch=Gameplay.autoSearch(); s.autoPlay=Gameplay.autoExecute();
-        s.goldFirst=CombatObjective.thiefOrder()==VictoryOrder.GOLD_FIRST;
         s.ready=Gameplay.canExecute();
         s.paused=Gameplay.canResumeSearch();
         s.hasPlan=r!=null || s.paused;
@@ -387,7 +385,7 @@ public final class BattlePanel {
             s.status=s.paused?"已暂停":"等待搜索";
             s.message=Gameplay.battleStatus().replace("计算","搜索");
             if(s.message.isEmpty()) s.message="从当前局面搜索整场战斗";
-            s.details=s.goldFirst?"优先获胜，盗贼战优先保住金币":"优先获胜，按成长预算和用药策略比较战损";
+            s.details="优先获胜，按局外收益和用药策略比较战损";
         }
         if(s.settling) {
             s.status="等待结算";
@@ -408,7 +406,12 @@ public final class BattlePanel {
             s.export=BugReport.label();
         }
         s.bottles.clear();
-        s.potionsAllowed=Limits.potionsOffered();
+        s.hasPotion=false;
+        for(int i=0;i<Gameplay.potionMenuRows();i++) {
+            Gameplay.Bottle bottle=Gameplay.bottle(i);
+            if(bottle!=null && bottle.mode!=sts1solver.search.PotionPolicy.Mode.DISABLED) s.hasPotion=true;
+            if(s.side.equals("potion")) s.bottles.add(bottle);
+        }
         // Keep the header indicator current without scanning piles on every hover.
         if(view==null || s.side.equals("growth") || now>=nextOwnershipCheck) {
             refreshOwnership();
@@ -420,7 +423,6 @@ public final class BattlePanel {
                 if(s.play || s.settling) s.closeMenu();
                 break;
             case "potion":
-                for(int i=0;i<Gameplay.potionMenuRows()-1;i++) s.bottles.add(Gameplay.bottle(i));
                 if(s.play || s.settling || !s.menuBottle.equals(bottleId(s.dropdown))) s.closeMenu();
                 break;
         }

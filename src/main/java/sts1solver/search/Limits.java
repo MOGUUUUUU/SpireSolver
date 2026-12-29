@@ -278,46 +278,14 @@ public final class Limits {
         return fallback;
     }
 
-    /** Test hook: pin the potion policy without touching settings.txt (null = read the file). */
+    // Only isolated benchmarks can disable every slot. Ignore legacy
+    // search.potions values so they cannot override a player's slot directives.
     private static Boolean potionsForced;
-
-    /** Test hook: pin / release the potion policy. */
     public static void forcePotionsForTest(Boolean allowed) {
         potionsForced = allowed;
     }
-
-    /**
-     * Whether the search may offer potion branches (P6-12 {@code search.potions=allow|ban}).
-     *
-     * <p>Banning the belt is a MEASUREMENT, not a difficulty: the same fight is solved twice and the
-     * difference in HP deficit is what the potions were worth. It is also the sanity check that no
-     * line silently depends on a potion the player did not have.
-     */
     public static boolean potionsOffered() {
-        if (potionsForced != null) {
-            return potionsForced.booleanValue();
-        }
-        String v = read("search.potions", "allow").trim().toLowerCase(java.util.Locale.ROOT);
-        if (v.isEmpty()) {
-            return true;
-        }
-        return !(v.equals("ban") || v.equals("off") || v.equals("no") || v.equals("false")
-                || v.equals("\u7981\u6b62") || v.equals("\u4e0d\u559d"));
-    }
-
-    /**
-     * Flips the potion policy and SAVES it (P6-12 panel switch, user m04782).
-     *
-     * <p>Banning the belt is a measurement, not a difficulty: solve the same fight twice and the
-     * difference in HP deficit is what the potions were worth. Persisted on purpose -- a switch that
-     * forgets itself after a restart is worse than no switch, because the next measurement silently
-     * runs under the old policy.
-     */
-    public static boolean togglePotions() {
-        boolean next = !potionsOffered();
-        potionsForced = null;
-        write("search.potions", next ? "allow" : "ban");
-        return next;
+        return !Boolean.FALSE.equals(potionsForced);
     }
 
     /**
@@ -358,12 +326,6 @@ public final class Limits {
 
     static void setPotionExpectation(int slot, String value) {
         write("potions.expectedHp." + slot, value);
-    }
-
-    /** m00448: the whole-belt ban, the old {@code search.potions=ban} switch, without the toggle. */
-    public static void setPotionsBanned(boolean banned) {
-        potionsForced = null;
-        write("search.potions", banned ? "ban" : "allow");
     }
 
     /** The panel label for the potion switch, carrying the live state (m00448: three-state). */

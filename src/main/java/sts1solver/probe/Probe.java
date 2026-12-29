@@ -5594,55 +5594,20 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                         "and says that no screen opened", failure);
             }
         });
-        Probe.core("S160 the potion switch flips the policy, saves it, and the search obeys (P6-12)",
-                new Runnable(){
-            @Override
-            public void run() {
-                java.io.File f = new java.io.File(sts1solver.SolverMod.dir(), "settings.txt");
-                byte[] original = null;
+        Probe.core("S160 a potion directive persists for one slot and one bottle",new Runnable(){
+            @Override public void run() {
+                String before=sts1solver.search.Limits.potionDirective(0);
+                String sibling=sts1solver.search.Limits.potionDirective(1);
                 try {
-                    if (f.isFile()) {
-                        original = java.nio.file.Files.readAllBytes(f.toPath());
-                    }
-                } catch (Throwable ignored) {
-                    // the gate still runs without a backup
-                }
-                try {
-                    sts1solver.search.Limits.forcePotionsForTest(null);
+                    sts1solver.search.Limits.setPotionDirective(0,"Fire Potion:DISABLED");
                     sts1solver.search.Limits.resetCache();
-                    boolean before = sts1solver.search.Limits.potionsOffered();
-                    sts1solver.search.Limits.togglePotions();
-                    sts1solver.search.Limits.resetCache();
-                    boolean after = sts1solver.search.Limits.potionsOffered();
-                    String saved = java.nio.file.Files.readAllLines(f.toPath(),
-                            java.nio.charset.StandardCharsets.UTF_8).toString();
-                    String label = sts1solver.search.Limits.potionsLabel();
-                    Log.info("  S160 potion switch: before=" + before + " after=" + after
-                            + " label=" + label + " settings=" + saved);
-                    Probe.check(after != before, "the button flips the policy",
-                            before + " -> " + after);
-                    Probe.check(saved.indexOf("search.potions=" + (after ? "allow" : "ban")) >= 0,
-                            "and the choice is written to settings.txt (a measurement must not be"
-                                    + " forgotten by a restart)", saved);
-                    Probe.check(label.startsWith("\u836f\u6c34:"),
-                            "the panel label carries the live state", label);
-                    // Second press flips it back: the switch is a cycle, not a one-way door.
-                    sts1solver.search.Limits.togglePotions();
-                    sts1solver.search.Limits.resetCache();
-                    Probe.check(sts1solver.search.Limits.potionsOffered() == before,
-                            "a second press restores the original policy",
-                            String.valueOf(sts1solver.search.Limits.potionsOffered()));
-                } catch (Throwable t) {
-                    Probe.check(false, "the potion switch gate ran", String.valueOf(t));
+                    Probe.check(!sts1solver.search.PotionPolicy.allowsUse(0,"Fire Potion"),
+                            "the saved slot directive applies",before);
+                    Probe.check(sts1solver.search.PotionPolicy.allowsUse(0,"Strength Potion") &&
+                            sibling.equals(sts1solver.search.Limits.potionDirective(1)),
+                            "replacement bottles and other slots are unaffected",sibling);
                 } finally {
-                    sts1solver.search.Limits.forcePotionsForTest(null);
-                    try {
-                        if (original != null) {
-                            java.nio.file.Files.write(f.toPath(), original);
-                        }
-                    } catch (Throwable ignored) {
-                        // the policy itself was restored above
-                    }
+                    sts1solver.search.Limits.setPotionDirective(0,before);
                     sts1solver.search.Limits.resetCache();
                 }
             }

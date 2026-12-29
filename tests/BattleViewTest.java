@@ -121,7 +121,6 @@ public class BattleViewTest {
         s.opacity=60;
         s.side="growth";
         s.own("Wish");
-        s.potionsAllowed=false;
         s.summary=RouteMetrics.projected(new sts1solver.fast.TurnPlanner.Estimate(-2,1,1,25,
                 sts1solver.fast.VictoryOrder.HP_FIRST),60,"格挡药水");
         BattleView v=new BattleView(s);
@@ -178,7 +177,7 @@ public class BattleViewTest {
     public static void main(String[] args) throws Exception {
         for(String id:new String[]{"hpFirst","goldFirst","hp","slot","hp0","hp-1","slotX","hp9999999999"})
             check(!selector(id),"Unexpected dropdown for "+id);
-        check(selector("hp1") && selector("slot12"),"Potion dropdowns");
+        check(!selector("hp1") && !selector("growth.FEED") && selector("slot12"),"Only modes use dropdowns");
         checkFit();
         checkFooter();
         checkDecorations();
@@ -246,6 +245,17 @@ public class BattleViewTest {
         check(s.hint().isEmpty(),"Ready status keeps elapsed time inline without a verification hint");
         preview(view,s,BattleAvatar.Hero.IRONCLAD);
         save(view,"battle");
+        RouteMetrics origSummary=s.summary;
+        s.summary=RouteMetrics.projected(new sts1solver.fast.TurnPlanner.Estimate(4,0,2,20,
+                sts1solver.fast.VictoryOrder.HP_FIRST,73,0,5,0,0,
+                java.util.Arrays.asList("贪婪之手","狂宴+ ×2","牧师的脸")),69,"");
+        s.outcome=s.summary.budget();
+        BattleView gainsView=new BattleView(s);
+        check(hasColor(gainsView,540,65,260,36,0xf0c277),"Out-of-combat gains show on the right of summary");
+        preview(gainsView,s,BattleAvatar.Hero.IRONCLAD);
+        save(gainsView,"battle-gains");
+        s.summary=origSummary;
+        s.outcome=s.summary.budget();
         check(!hasRed(view,420,273,370,35),"Idle status has no turn stats");
         check(hasColor(view,730,275,70,32,0x98a3b5),"Elapsed time aligned right");
         s.play=true; s.elapsed=""; s.details=s.message; s.status="执行中"; s.current=1; s.message="预计获胜     第 2 / 10 步";
@@ -286,89 +296,93 @@ public class BattleViewTest {
         save(compact,"battle-narrow");
         check(!hasRed(compact,128,65,410,48),"Zero damage stays neutral");
         check(hasRed(compact,350,124,180,40),"Compact broken shield is red");
+        s.hasPotion=true;
         s.bottles.add(new Bottle("火焰药水","Fire Potion",Mode.SMART,9));
         s.bottles.add(new Bottle("格挡药水","Block Potion",Mode.DISABLED,9));
         s.bottles.add(null);
         s.side="potion";
         view=new BattleView(s);
         int left=s.width+GAP;
-        check("slot0".equals(view.at(left+188,80)) && "potion".equals(view.at(650,24)),"Right sidebar offset");
-        check("slot1".equals(view.at(left+40,144)) && "hp1".equals(view.at(left+198,144)),"Mode and HP");
-        check(!"hp2".equals(view.at(left+198,209)),"Disabled potion cannot set estimate");
+        check(!selector("slot0") && "potion".equals(view.at(650,24)),"Only per-slot directives");
+        check("slot1".equals(view.at(left+40,98)) && "step:hp1:8".equals(view.at(left+180,98))
+                && "step:hp1:10".equals(view.at(left+240,98)),"Smart potion buttons");
+        check(!view.at(left+240,163).startsWith("step:"),"Disabled potion cannot set estimate");
         preview(view,s,BattleAvatar.Hero.IRONCLAD);
         save(view,"potions");
-        s.dropdown="hp1";
-        view=new BattleView(s);
-        check(view.maxMenu==92 && "pick:hp1:9".equals(view.at(left+198,293)),"Scroll to active HP");
-        s.menuScroll=92;
-        view=new BattleView(s);
-        check("pick:hp1:99".equals(view.at(left+198,377)),"Maximum expected HP reachable");
-        s.closeMenu();
         s.dropdown="slot1";
         view=new BattleView(s);
-        check("pick:slot1:1".equals(view.at(left+42,202)),"Dropdown captures covered controls");
+        check("pick:slot1:1".equals(view.at(left+42,156)),"Dropdown captures covered controls");
         s.closeMenu();
         s.settling=true;
         view=new BattleView(s);
-        check(!"slot0".equals(view.at(left+188,80)) && !"restart".equals(view.at(220,371)),
+        check(!"slot1".equals(view.at(left+40,98)) && !"restart".equals(view.at(220,371)),
               "Stopped actions must finish settling before policy changes or a replacement search");
         check(!"autoPlay".equals(view.at(86,393)) && !"turn".equals(view.at(450,371))
               && !"battle".equals(view.at(625,371)) && !"refine".equals(view.at(220,391)),
               "No action or auto-play toggle can bypass an outstanding settlement");
         check("close".equals(view.at(s.width+SIDE-42,28)),"A stopped execution does not lock the sidebar");
         s.side="growth";
-        s.own("Wish"); s.own("CeramicFish");
-        check(s.owns(Source.WISH) && s.owns(Source.FISH) && !s.owns(Source.FEED),"Ownership before a win");
-        check(!selector(new BattleView(s).at(left+125,185)),"No budget change while settling");
-        check(!"goldFirst".equals(new BattleView(s).at(left+180,115)),"No priority change while settling");
+        s.own("Wish"); s.own("FaceOfCleric");
+        s.enemy("Mugger"); s.enemy("Looter");
+        check(s.owns(Source.WISH) && s.owns(Source.CLERIC) && s.owns(Source.THIEVES)
+                && Integer.bitCount(s.owned)==3,"Both thieves share one active row");
+        view=new BattleView(s);
+        check(!view.at(left+112,149).startsWith("step:") && !view.at(left+236,103).startsWith("step:"),
+                "No edits while settling");
         s.settling=false;
         view=new BattleView(s);
-        check("hpFirst".equals(view.at(left+70,115)) && "goldFirst".equals(view.at(left+180,115)),
-                "Both thief priorities are clickable");
+        check("step:growth.THIEVES:-6".equals(view.at(left+118,103)) &&
+                "step:growth.THIEVES:-4".equals(view.at(left+236,103)),"Default thief budget");
         preview(view,s,BattleAvatar.Hero.IRONCLAD);
         save(view,"growth");
-        check(Source.WISH.key(false).equals(view.at(left+125,185)) &&
-              Source.WISH.key(true).equals(view.at(left+214,185)),"Owned card has two independent budgets");
-        check(Source.FISH.key(false).equals(view.at(left+214,231)),"Owned relic has one budget");
-        check((view.image.getRGB(left+12,182)&0xffffff)==GREEN,"Highlight ownership before growth");
-        s.dropdown=Source.FISH.key(false);
+        check("step:growth.WISH:1".equals(view.at(left+112,149)) &&
+              "step:growth.WISH.plus:4".equals(view.at(left+244,149)),"Owned card has two independent budgets");
+        check("step:growth.CLERIC:3".equals(view.at(left+236,195)),"Owned relic has one budget");
+        check((view.image.getRGB(left+12,149)&0xffffff)==GREEN,"Highlight before growth");
+        s.growth=s.growth.with("growth.WISH",0).with("growth.WISH.plus",99);
         view=new BattleView(s);
-        check("pick:growth.FISH:0".equals(view.at(left+145,112)),"Wide relic dropdown stays inside the panel");
-        s.closeMenu();
-        s.dropdown=Source.WISH.key(true);
-        s.menuScroll=92;
+        check(!view.at(left+112,149).startsWith("step:") && !view.at(left+244,149).startsWith("step:"),
+                "HP bounds disable only the outward direction");
+        check("step:growth.WISH:1".equals(view.at(left+164,149)) &&
+                "step:growth.WISH.plus:98".equals(view.at(left+194,149)),"Both bounds reversible");
+        s.owned=0;
+        s.enemy("WrithingMass");
         view=new BattleView(s);
-        check(view.maxMenu==92 && "pick:growth.WISH.plus:99".equals(view.at(left+140,265)),
-                "Growth menu reaches 99 HP");
-        s.closeMenu();
+        check(s.owns(Source.MASS) && "step:growth.MASS:-4".equals(view.at(left+236,103)),
+                "Active curse budget first");
+        check("step:growth.THIEVES:-6".equals(view.at(left+118,149)),"Inactive thief budget");
+        s.growth=s.growth.with("growth.MASS",-99).with("growth.THIEVES",0);
+        view=new BattleView(s);
+        check(!view.at(left+118,103).startsWith("step:") && !view.at(left+236,149).startsWith("step:"),
+                "Negative budgets respect bounds");
         s.sideScroll=view.maxSide;
         view=new BattleView(s);
-        check(Source.DOLL.key(false).equals(view.at(left+214,369)),"All growth sources reachable");
+        check("step:growth.CLERIC:3".equals(view.at(left+236,333)),"All growth sources reachable");
         s.sideScroll=0;
         s.side="settings"; s.seconds=10; s.pace=AutoPace.IMMEDIATE;
         view=new BattleView(s);
         preview(view,s,BattleAvatar.Hero.WATCHER);
         save(view,"settings");
-        check("repository".equals(view.at(left+136,273)),"Centered star opens GitHub");
-        check(view.at(left+136,306).isEmpty(),"No repository URL row below star");
+        check("repository".equals(view.at(left+136,321)),"Centered star opens GitHub");
+        check(view.at(left+136,354).isEmpty(),"No repository URL row below star");
         s.hover="repository";
         BattleView starHover=new BattleView(s);
         preview(starHover,s,BattleAvatar.Hero.WATCHER);
         save(starHover,"settings-star-hover");
-        check(hasColor(starHover,left+20,256,230,34,0xffe484) || hasColor(starHover,left+20,256,230,34,0xffe599),
+        check(hasColor(starHover,left+20,304,230,34,0xffe484) || hasColor(starHover,left+20,304,230,34,0xffe599),
                 "Hovering the star lights it up in warm gold");
         s.hover="";
-        check("mode".equals(view.at(left+130,29)),"Search mode selector");
+        check("mode".equals(view.at(left+188,77)) && !"mode".equals(view.at(left+130,29)),"Search mode selector");
         s.dropdown="mode";
         BattleView modes=new BattleView(s);
-        for(int i=0;i<3;i++) check(("pick:mode:"+i).equals(modes.at(left+130,66+i*28)),
+        for(int i=0;i<3;i++) check(("pick:mode:"+i).equals(modes.at(left+188,114+i*28)),
                 "Mode selection "+i);
         s.closeMenu();
         s.dropdown="seconds";
         BattleView menu=new BattleView(s,view.image);
         check(menu.image==view.image,"Refresh reuses the full panel bitmap");
-        check("pick:seconds:0".equals(menu.at(left+188,113)) &&
-                "pick:seconds:600".equals(menu.at(left+188,311)),"Time dropdown bounds");
+        check("pick:seconds:0".equals(menu.at(left+188,161)) &&
+                "pick:seconds:600".equals(menu.at(left+188,359)),"Time dropdown bounds");
         check(s.seconds==10,"Opening the menu leaves the value unchanged");
         preview(menu,s,BattleAvatar.Hero.WATCHER);
         save(menu,"dropdown");
@@ -386,22 +400,22 @@ public class BattleViewTest {
                 check("close".equals(view.at(width+SIDE-42,28)),"Close is always on the right");
                 check("turn".equals(view.at(width==560?290:450,s.height-69)),"Sidebar leaves combat actions accessible");
                 if(kind.equals("settings")) {
-                    String[] controls={"seconds","pace","avatar","export"};
+                    String[] controls={"mode","seconds","pace","avatar","export"};
                     for(int i=0;i<controls.length;i++) {
                         int y=77+i*48;
                         check(controls[i].equals(view.at(width+SIDE-60,y)),"Settings control "+controls[i]);
                     }
-                    check("repository".equals(view.at(width+SIDE-60,274)),"Open GitHub from settings");
-                    check(view.at(width+SIDE-60,330).isEmpty(),"Compact settings leave the game clickable");
+                    check("repository".equals(view.at(width+SIDE-60,322)),"Open GitHub from settings");
+                    check(view.at(width+SIDE-60,352).isEmpty(),"Compact settings leave the game clickable");
                     for(String choice:new String[]{"pace","seconds"}) {
                         s.dropdown=choice;
                         BattleView opened=new BattleView(s);
                         check("close".equals(opened.at(width+SIDE-42,28)),"Dropdown never covers close");
-                        check(!"repository".equals(opened.at(width+SIDE-60,274)),"Menu hides the external link");
-                        check(!"avatar".equals(opened.at(width+SIDE-32,173)),"Menu covers avatar toggle");
+                        check(!"repository".equals(opened.at(width+SIDE-60,322)),"Menu hides the external link");
+                        check(!"avatar".equals(opened.at(width+SIDE-32,221)),"Menu covers avatar toggle");
                         if(choice.equals("pace")) {
-                            check(("pick:pace:"+AutoPace.IMMEDIATE).equals(opened.at(width+SIDE-60,162))
-                                    && "pick:pace:0".equals(opened.at(width+SIDE-60,190)),"Immediate and zero hits");
+                            check(("pick:pace:"+AutoPace.IMMEDIATE).equals(opened.at(width+SIDE-60,210))
+                                    && "pick:pace:0".equals(opened.at(width+SIDE-60,236)),"Immediate and zero hits");
                         }
                         s.closeMenu();
                     }

@@ -290,12 +290,12 @@ final class DepthSearch {
         if(priced!=null && (!guideDone || guide.guideWin()!=null)) return guide.guideWin();
         return winner;
     }
-    private boolean better(int loss,int price,int used,int gold,int credit,Result old) {
-        return old==null || order.compare(loss,price,used,gold,0,credit,
-                old.victoryLoss,old.price,old.used,old.goldDelta,0,old.growthHp)<0;
+    private boolean better(int loss,int price,int used,int gold,int credit,int curses,Result old) {
+        return old==null || order.compare(loss,price,used,gold,0,credit,curses,
+                old.victoryLoss,old.price,old.used,old.goldDelta,0,old.growthHp,old.curses)<0;
     }
     private boolean better(Result r,Result old) {
-        return better(r.victoryLoss,r.price,r.used,r.goldDelta,r.growthHp,old);
+        return better(r.victoryLoss,r.price,r.used,r.goldDelta,r.growthHp,r.curses,old);
     }
     private int bucket(int price) {
         if(priced!=null) for(int i=0;i<priced.size();i++) if(priced.get(i).price==price) return i;
@@ -351,7 +351,7 @@ final class DepthSearch {
         int credit=GrowthPolicy.credit(root,s);
         int index=bucket(s.potionPrice);
         Result incumbent=priced==null?winner:index<0?null:priced.get(index);
-        if(!better(loss,s.potionPrice,s.consumed,gold,credit,incumbent)) return;
+        if(!better(loss,s.potionPrice,s.consumed,gold,credit,s.addedCurses(root),incumbent)) return;
         accept(new Result(root,s,new Path(p,ranks==null?base:base.with(ranks)),gold,order),index);
     }
 

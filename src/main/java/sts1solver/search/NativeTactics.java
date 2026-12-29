@@ -1288,7 +1288,7 @@ final class NativeTactics {
     private void general() {
         baseGenerated=generated; baseExpanded=expanded;
         previousSteps=in.kernelSteps;
-        vanilla=new BattlePlanner(fallbackRoot,CombatObjective.thiefOrder()).searchToLimit();
+        vanilla=new BattlePlanner(fallbackRoot).searchToLimit();
         in.hp=fallbackRoot.player.hp;
         turn=fallbackRoot.turn;
         fallbackRoot=null;
@@ -1398,7 +1398,7 @@ final class NativeTactics {
         if(retained==null) return true;
         int loss=vanilla!=null?vanilla.best().victoryLoss:finish!=null?finish.victoryLoss():in.victoryLoss(win.loss);
         if(vanilla!=null) return Solver.improvesPublished(win.order,loss,potionCost(win.potions),
-                win.potions,win.goldDelta,win.growthHp,vanilla.priceConflict(),retained);
+                win.potions,win.goldDelta,win.growthHp,win.curses,vanilla.priceConflict(),retained);
         int prior=Solver.netValueOf(retained);
         return win.order.compare(loss,potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,win.growthHp,
                 prior,retained.potionHpSpent,retained.potionsUsed,retained.goldDelta,

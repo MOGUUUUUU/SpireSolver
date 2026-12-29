@@ -289,7 +289,10 @@ final class EnemyBeyond {
                 }
                 if(v==4) {
                     set(m,"usedMegaDebuff",1);
-                    if(ItemRules.obtainCurse(c)) c.s.vars.add("master.Parasite",1);
+                    if(ItemRules.obtainCurse(c)) {
+                        c.s.vars.add("master.Parasite",1);
+                        c.s.award(GrowthPolicy.Source.MASS,false);
+                    }
                 }
                 break;
             default: c.fail("Unknown beyond action "+m.species);

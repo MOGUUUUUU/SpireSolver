@@ -8,6 +8,7 @@ import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
+import com.megacrit.cardcrawl.potions.AbstractPotion;
 import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
 import java.util.ArrayList;
@@ -840,15 +841,15 @@ public final class Solver {
      * its HP floor. In a price conflict the guide has already ruled out
      * cheaper wins below that floor. Do not reinstate them during publication. */
     static boolean improvesPublished(sts1solver.fast.VictoryOrder order, int loss, int price,
-                                     int used, int gold, int growth, boolean priceConflict, Result old) {
+                                     int used, int gold, int growth, int curses, boolean priceConflict, Result old) {
         int prior = netValueOf(old);
         if (order == sts1solver.fast.VictoryOrder.HP_FIRST && growth <= old.growthHp) {
             if (loss > prior || loss == prior && used > old.potionsUsed) return false;
             if (priceConflict && growth == old.growthHp && price > old.potionHpSpent && loss < prior)
                 return true;
         }
-        return order.compare(loss, price, used, gold, 0, growth, prior, old.potionHpSpent,
-                old.potionsUsed, old.goldDelta, 0, old.growthHp) < 0;
+        return order.compare(loss, price, used, gold, 0, growth, curses, prior, old.potionHpSpent,
+                old.potionsUsed, old.goldDelta, 0, old.growthHp, old.curses) < 0;
     }
 
     /** B171: package-visible so a sliced job (QuickSession) can merge passes the same way. */
@@ -864,10 +865,11 @@ public final class Solver {
         if (result.win && !result.escaped && result2.win && !result2.escaped) {
             if (result.planVerified && "vanilla".equals(result.reason))
                 return improvesPublished(result.order, netValueOf(result), result.potionHpSpent,
-                        result.potionsUsed, result.goldDelta, result.growthHp, result.priceConflict, result2);
+                        result.potionsUsed, result.goldDelta, result.growthHp, result.curses, result.priceConflict, result2);
             return result.order.compare(netValueOf(result), result.potionHpSpent, result.potionsUsed,
-                    result.goldDelta, result.predictedTurns, result.growthHp, netValueOf(result2), result2.potionHpSpent,
-                    result2.potionsUsed, result2.goldDelta, result2.predictedTurns, result2.growthHp) < 0;
+                    result.goldDelta, result.predictedTurns, result.growthHp, result.curses,
+                    netValueOf(result2), result2.potionHpSpent, result2.potionsUsed, result2.goldDelta,
+                    result2.predictedTurns, result2.growthHp, result2.curses) < 0;
         }
         return CombatObjective.compare(result.win, result.escaped, netValueOf(result), result.potionHpSpent,
                 result.potionsUsed, result.predictedTurns, result2.win, result2.escaped,
@@ -879,6 +881,10 @@ public final class Solver {
         if (b == null) return true;
         if (!a.win && !b.win) return a.score > b.score;
         if (a.win != b.win) return a.win;
+        if (a.engineRank!=null && b.engineRank!=null)
+            return sts1solver.fast.VictoryOrder.HP_FIRST.compare(
+                    a.hpLoss-a.postHeal,a.potionCost(),usedBy(a)+a.deathSaves,0,a.turn,a.engineRank.growth,a.engineRank.curses,
+                    b.hpLoss-b.postHeal,b.potionCost(),usedBy(b)+b.deathSaves,0,b.turn,b.engineRank.growth,b.engineRank.curses)<0;
         return CombatObjective.compare(true, false, a.hpLoss-a.postHeal, a.potionCost(), usedBy(a)+a.deathSaves, a.turn,
                 true, false, b.hpLoss-b.postHeal, b.potionCost(), usedBy(b)+b.deathSaves, b.turn) < 0;
     }
@@ -2491,7 +2497,46 @@ public final class Solver {
         private final List<String> before=new ArrayList<>(), after=new ArrayList<>();
         private final boolean timed;
         private World fork;
-        private boolean finished;
+        private boolean finished, capturedStart;
+        private int startGold, startBottles;
+        private int prevGold, prevMaxHp, prevUpgrades, prevDagger, prevGenetic, prevBottles;
+        private final int[] stepCounts = new int[2 * sts1solver.fast.vanilla.GrowthPolicy.Source.values().length];
+        int goldDelta;
+        List<String> gains = Collections.emptyList();
+
+        private static boolean upgradedAction(Action a) {
+            if (a == null) return false;
+            String n = a.cardName != null && !a.cardName.isEmpty() ? a.cardName : a.label;
+            if (n == null) return false;
+            int arrow = n.indexOf(" → ");
+            if (arrow >= 0) n = n.substring(0, arrow);
+            return n.endsWith("+");
+        }
+
+        private void noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source source, boolean plus, int times) {
+            if (times > 0) stepCounts[2 * source.ordinal() + (plus && source.card() ? 1 : 0)] += times;
+        }
+
+        private static int[] snapshotPlayer() {
+            int[] out = new int[6];
+            AbstractPlayer player = AbstractDungeon.player;
+            if (player == null) return out;
+            out[0] = player.gold;
+            out[1] = player.maxHealth;
+            if (player.masterDeck != null) {
+                for (AbstractCard card : player.masterDeck.group) {
+                    out[2] += card.timesUpgraded;
+                    if ("RitualDagger".equals(card.cardID)) out[3] += card.misc;
+                    if ("Genetic Algorithm".equals(card.cardID)) out[4] += card.misc;
+                }
+            }
+            if (player.potions != null) {
+                for (AbstractPotion potion : player.potions) {
+                    if (potion != null && !(potion instanceof PotionSlot)) out[5]++;
+                }
+            }
+            return out;
+        }
 
         ReplayCursor(int size,java.util.function.IntFunction<Action> binder,
                      java.util.function.BooleanSupplier afterLast) {
@@ -2521,6 +2566,16 @@ public final class Solver {
             try {
                 fork.install();
                 try {
+                    if (!capturedStart) {
+                        capturedStart = true;
+                        int[] snap = snapshotPlayer();
+                        startGold = prevGold = snap[0];
+                        prevMaxHp = snap[1];
+                        prevUpgrades = snap[2];
+                        prevDagger = snap[3];
+                        prevGenetic = snap[4];
+                        startBottles = prevBottles = snap[5];
+                    }
                     for (int i = steps.size(); i < list.size(); ++i) {
                         long bindStart=timed?System.nanoTime():0;
                         long ticks=timed?Driver.updates:0;
@@ -2586,10 +2641,67 @@ public final class Solver {
                                 sts1solver.mirror.PlayTrace.describe(traceMark),
                                 turnBefore, Solver.hp(), Solver.block(), EnergyPanel.totalCount,
                                 Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames());
+                        int[] nowSnap = snapshotPlayer();
+                        int dGold = nowSnap[0] - prevGold;
+                        int dMaxHp = nowSnap[1] - prevMaxHp;
+                        int dUpgrades = nowSnap[2] - prevUpgrades;
+                        int dDagger = nowSnap[3] - prevDagger;
+                        int dGenetic = nowSnap[4] - prevGenetic;
+                        int dBottles = nowSnap[5] - prevBottles;
+                        prevGold = nowSnap[0]; prevMaxHp = nowSnap[1]; prevUpgrades = nowSnap[2];
+                        prevDagger = nowSnap[3]; prevGenetic = nowSnap[4]; prevBottles = nowSnap[5];
+                        boolean plus = upgradedAction(action);
+                        String cid = action.cardId == null ? "" : action.cardId;
+                        if (dMaxHp > 0 && "Feed".equals(cid))
+                            noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source.FEED, plus, Math.max(1, dMaxHp / (plus ? 4 : 3)));
+                        if (dUpgrades > 0)
+                            noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source.LESSON, plus, dUpgrades);
+                        if (dDagger > 0)
+                            noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source.DAGGER, plus, Math.max(1, dDagger / (plus ? 5 : 3)));
+                        if (dGenetic > 0)
+                            noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source.GENETIC, plus, Math.max(1, dGenetic / (plus ? 3 : 2)));
+                        if (dGold > 0) {
+                            if ("HandOfGreed".equals(cid))
+                                noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source.GREED, plus, Math.max(1, dGold / (plus ? 25 : 20)));
+                            else if ("Wish".equals(cid) || "FameAndFortune".equals(cid))
+                                noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source.WISH, plus, Math.max(1, dGold / (plus ? 30 : 25)));
+                        }
+                        if (dBottles > 0 && "Venomology".equals(cid))
+                            noteSource(sts1solver.fast.vanilla.GrowthPolicy.Source.ALCHEMY, plus, dBottles);
                         if (i == list.size() - 1) {
                             replayStep.victory = replayStep.hp > 0 && !Driver.playerDead() && Solver.monstersDead();
                             // Read victory effects before uninstalling this route's world.
-                            if (replayStep.victory) replayStep.postHeal = PostCombatHealing.bound();
+                            if (replayStep.victory) {
+                                replayStep.postHeal = PostCombatHealing.bound();
+                                if(action.expectedPosition!=null) {
+                                    replayStep.masterCurses = EngineBeam.masterCurses();
+                                    replayStep.lostStashes = EngineBeam.lostStashes();
+                                }
+                            }
+                            goldDelta = nowSnap[0] - startGold;
+                            int bottleDelta = nowSnap[5] - startBottles;
+                            List<String> labels = new ArrayList<>();
+                            for (sts1solver.fast.vanilla.GrowthPolicy.Source src : sts1solver.fast.vanilla.GrowthPolicy.Source.values()) {
+                                if (!src.card() || src == sts1solver.fast.vanilla.GrowthPolicy.Source.ALCHEMY) continue;
+                                int pCount = stepCounts[2 * src.ordinal() + 1];
+                                int bCount = stepCounts[2 * src.ordinal()];
+                                if (pCount > 0) labels.add(pCount > 1 ? src.label + "+ ×" + pCount : src.label + "+");
+                                if (bCount > 0) labels.add(bCount > 1 ? src.label + " ×" + bCount : src.label);
+                            }
+                            if (bottleDelta > 0) {
+                                sts1solver.fast.vanilla.GrowthPolicy.Source alc = sts1solver.fast.vanilla.GrowthPolicy.Source.ALCHEMY;
+                                int pAll = stepCounts[2 * alc.ordinal() + 1];
+                                int bAll = stepCounts[2 * alc.ordinal()];
+                                int totalBrewed = Math.min(bottleDelta, pAll + bAll);
+                                int pCount = Math.min(totalBrewed, pAll);
+                                int bCount = totalBrewed - pCount;
+                                if (pCount > 0) labels.add(pCount > 1 ? alc.label + "+ ×" + pCount : alc.label + "+");
+                                if (bCount > 0) labels.add(bCount > 1 ? alc.label + " ×" + bCount : alc.label);
+                            }
+                            if (replayStep.victory && PostCombatHealing.victoryMaxHp() > 0) {
+                                labels.add(sts1solver.fast.vanilla.GrowthPolicy.Source.CLERIC.label);
+                            }
+                            gains = labels.isEmpty() ? Collections.<String>emptyList() : Collections.unmodifiableList(labels);
                         }
                         if(action.expectedPosition!=null && !action.expectedPosition.equals(
                                 combatKey(replayStep.digest,Driver.settled()))) {
@@ -3563,7 +3675,8 @@ public final class Solver {
         public final List<Step> plan;
         public final boolean win;
         public final int hpLoss;
-        public int goldDelta, growthHp;
+        public int goldDelta, growthHp, curses;
+        public List<String> gains = Collections.emptyList();
         boolean priceConflict;
         public sts1solver.fast.VictoryOrder order = sts1solver.fast.VictoryOrder.HP_FIRST;
         public final int potionsUsed;
@@ -4641,7 +4754,7 @@ public final class Solver {
         public int damageDealt, damagePrevented, damageThrough, energySpent, fairyUsed, passiveUsed, passivePrice;
         public String passiveNames = "";
         private boolean victory;
-        int postHeal;
+        int postHeal, masterCurses, lostStashes;
         public boolean endsInVictory() { return victory; }
         private int handPosition;
 
@@ -5460,6 +5573,8 @@ public final class Solver {
                 Step end=steps.isEmpty()?null:steps.get(steps.size()-1);
                 if(lastReplayFailedAt()>=0 || steps.size()!=best.path.size() || end==null
                         || !end.endsInVictory() || end.hp!=startHp-best.hpLoss || end.turnAfter!=best.turn
+                        || Math.max(0,end.lostStashes-engineBeam.startStashes)!=best.engineRank.stashes
+                        || Math.max(0,end.masterCurses-engineBeam.startCurses)!=best.engineRank.curses
                         || end.postHeal!=best.postHeal || !PotionPolicy.satisfied(mustUse,best.path)) {
                     result=null;
                     mismatch=finished=true;
@@ -5467,11 +5582,13 @@ public final class Solver {
                 }
                 result=buildResult(best,false,false);
                 result.engineSearch=true;
+                result.curses=best.engineRank.curses;
+                result.growthHp=best.engineRank.growth;
                 published=best;
                 engineBeam.verified(best,mustUse.size());
                 proof=null;
                 // Stop at full health with only required drinks. No optimality claim.
-                if(end.hp+end.postHeal>=startMaxHp && result.potionsUsed==mustUse.size()) {
+                if(result.growthHp==0 && result.curses==0 && end.hp+end.postHeal>=startMaxHp && result.potionsUsed==mustUse.size()) {
                     done=true;
                     reason="win";
                 }
@@ -5798,7 +5915,7 @@ public final class Solver {
                 int saves = DeathSaves.used(this.startFairies, choice.fairies, choice.lizardTail);
                 int n3 = Solver.score(n, 0, choice.win, choice.dead, this.layer + 1,
                         choice.mhp, choice.block, choice.alive, saves);
-                int rank=engine ? EngineBeam.rank(choice,n+node.potionCost()+PotionPolicy.cost(action))
+                int rank=engine ? engineBeam.rank(choice,n+node.potionCost()+PotionPolicy.cost(action))
                         : Solver.rankOf(n3,choice.block,choice.energy,choice.powers);
                 Node node3 = new Node(choice.child, arrayList, n3,
                         rank, n,
@@ -6245,7 +6362,12 @@ public final class Solver {
                     lineFinished = Boolean.TRUE.equals(LINE_FINISHED.get());
                 }
             }
-            List<Step> list4 = engine ? proof.steps : Solver.replay(this.root, list);
+            ReplayCursor cursor = engine ? proof : null;
+            if (cursor == null) {
+                cursor = new ReplayCursor(list, null, null);
+                cursor.advance(this.root, Long.MAX_VALUE);
+            }
+            List<Step> list4 = cursor.steps;
             int failedAt = Solver.lastReplayFailedAt();
             boolean verified = failedAt < 0 && list4 != null && list4.size() == list.size();
             String failedOn = Solver.lastReplayFailedOn();
@@ -6280,6 +6402,10 @@ public final class Solver {
             r.totalExpansions = this.expansions;
             r.passes = this.rung + 1;
             r.startHp = this.startHp;
+            if (won) {
+                if (r.goldDelta == 0) r.goldDelta = cursor.goldDelta;
+                r.gains = cursor.gains;
+            }
             r.netHpLoss = Math.max(0, loss-r.postHeal);
             r.netHpValue = loss;
             r.planVerified = verified;

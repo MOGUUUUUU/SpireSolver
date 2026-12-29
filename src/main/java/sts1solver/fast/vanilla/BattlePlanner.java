@@ -48,11 +48,13 @@ public final class BattlePlanner {
     }
     public static final class Result {
         // hp/loss describe the replayed combat action. victoryLoss includes room healing.
-        public final int hp,turns,price,used,loss,victoryLoss,turn,goldDelta,growthHp;
+        public final int hp,turns,price,used,loss,victoryLoss,turn,goldDelta,growthHp,curses;
+        public final List<String> gains;
         private final int maxHp,repair;
         public final VictoryOrder order;
         public final List<Move> moves;
         Result(State root,State state,Path path,int goldDelta,VictoryOrder order) {
+            curses=state.addedCurses(root);
             growthHp=GrowthPolicy.credit(root,state);
             this.goldDelta=goldDelta; this.order=order;
             hp=state.player.hp; loss=root.player.hp-hp; turn=state.turn;
@@ -62,9 +64,10 @@ public final class BattlePlanner {
             Move[] route=new Move[path.length];
             for(Path link=path;link!=null;link=link.prior) route[link.length-1]=link.move;
             moves=Collections.unmodifiableList(Arrays.asList(route));
+            gains=GrowthPolicy.gains(root,state,moves);
         }
         public TurnPlanner.Estimate estimate() {
-            return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order,maxHp,repair,growthHp,price);
+            return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order,maxHp,repair,growthHp,price,curses,gains);
         }
     }
 
@@ -342,8 +345,6 @@ public final class BattlePlanner {
         }
         for(int i=0;i<root.potions.length;i++)
             if(root.policy[i]>=0 && "Fruit Juice".equals(root.potions[i])) growth=true;
-        for(Unit u:root.enemies) if("WrithingMass".equals(u.id) && (root.relic("Darkstone Periapt") ||
-                root.relic("CeramicFish") || root.relic("Du-Vu Doll"))) growth=true;
         canGrow=growth;
         int pool=0;
         boolean theft=false;
@@ -726,11 +727,12 @@ public final class BattlePlanner {
                     Result current=localBest!=null?localBest:best;
                     boolean refine=localBest!=null || extension instanceof Refinement || extension instanceof FollowUp;
                     int credit=GrowthPolicy.credit(root,scratch);
-                    boolean better=current==null || (refine && credit==current.growthHp
+                    int curses=scratch.addedCurses(root);
+                    boolean better=current==null || (refine && credit==current.growthHp && curses==current.curses
                             ? order.improvesWin(loss,scratch.potionPrice,scratch.consumed,gold,
                                     current.victoryLoss,current.price,current.used,current.goldDelta)
-                            : order.compare(loss,scratch.potionPrice,scratch.consumed,gold,scratch.turn,credit,
-                                    current.victoryLoss,current.price,current.used,current.goldDelta,current.turn,current.growthHp)<0);
+                            : order.compare(loss,scratch.potionPrice,scratch.consumed,gold,scratch.turn,credit,curses,
+                                    current.victoryLoss,current.price,current.used,current.goldDelta,current.turn,current.growthHp,current.curses)<0);
                     if(trace!=null) {
                         boolean saved=!better && (loss<current.victoryLoss ||
                                 loss==current.victoryLoss && scratch.consumed<current.used);
@@ -787,7 +789,7 @@ public final class BattlePlanner {
         apply.choices.reuseOrders();
     }
     private boolean highQuality() {
-        return !canGrow && !canEarn && !thieves && best!=null &&
+        return !canGrow && !canEarn && !thieves && best!=null && best.curses==0 &&
                 root.player.hp-best.victoryLoss>=root.player.maxHp+(root.relic("FaceOfCleric")?1:0) &&
                 best.used==Integer.bitCount(root.required) && best.price==0;
     }
@@ -795,10 +797,12 @@ public final class BattlePlanner {
     // heal common to every route must not shorten the search budget.
     private int avoidableLoss() { return best.victoryLoss+openingHeal; }
     private boolean lowCost() {
-        return avoidableLoss()<=Math.min(6,root.player.hp/12) && best.price==0 &&
+        return best.growthHp>=0 && avoidableLoss()<=Math.min(6,root.player.hp/12) && best.price==0 &&
                 best.used==Integer.bitCount(root.required);
     }
-    private long resourceLoss(Result line) { return (long)line.victoryLoss+openingHeal+line.price; }
+    private long resourceLoss(Result line) {
+        return (long)line.victoryLoss+openingHeal+line.price-Math.min(0,line.growthHp);
+    }
     private long resourceLoss() { return resourceLoss(best); }
     private boolean costly() { return resourceLoss()>=Math.max(10,root.player.hp/5); }
     private boolean highResourceLoss() { return highResourceLoss(best); }
@@ -1027,6 +1031,7 @@ public final class BattlePlanner {
             State s=replay.s;
             if(s.turn!=now.state.turn || s.ended || s.won()) {
                 long cost=(long)now.state.player.hp-s.player.hp+s.potionPrice-now.state.potionPrice;
+                cost+=Math.max(0,now.state.growthHp-s.growthHp);
                 if(cost>secondCost && now.prefix!=null && now.state.turn-root.turn<horizon) {
                     if(cost>maxTurnCost) {
                         second=lossTurn;
@@ -1047,7 +1052,7 @@ public final class BattlePlanner {
             if(complete() && (!s.won() || s.player.hp!=original.hp || s.turn!=original.turn ||
                     s.consumed!=original.used || s.potionPrice!=original.price ||
                     root.player.hp-ItemRules.victoryHp(s)!=original.victoryLoss ||
-                    goldDelta(s)!=original.goldDelta || GrowthPolicy.credit(root,s)!=original.growthHp))
+                    s.addedCurses(root)!=original.curses || goldDelta(s)!=original.goldDelta || GrowthPolicy.credit(root,s)!=original.growthHp))
                 throw new IllegalStateException("Replayed prefix does not match winner");
             return true;
         }
@@ -1085,7 +1090,7 @@ public final class BattlePlanner {
                     if(finished && !regular.truncated) return stop("EXHAUSTED");
                     limit=Math.min(LOCAL_LIMIT/2,remaining());
                     if(limit<=0) return stop("NO_BUDGET");
-                    if(best.price==0) return stop("NO_PRICE");
+                    if(best.growthHp>=0 && best.price==0) return stop("NO_PRICE");
                     branch=new Beam(Mode.ENCOUNTER,3,WIDTH[3]+WIDTH[3]/10);
                     record("RESTART",branch,remaining());
                     break;

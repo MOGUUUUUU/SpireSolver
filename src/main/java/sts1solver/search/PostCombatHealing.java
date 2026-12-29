@@ -27,6 +27,19 @@ public final class PostCombatHealing {
         return estimate(null, -1, -1, -1);
     }
 
+    /** Permanent Max HP awarded by victory relics on this board without mutating state. */
+    public static int victoryMaxHp() {
+        AbstractPlayer p = AbstractDungeon.player;
+        if (p == null || p.currentHealth <= 0 || p.relics == null) return 0;
+        AbstractRoom room = AbstractDungeon.currMapNode == null ? null : AbstractDungeon.getCurrRoom();
+        if (room != null && room.isBattleOver) return 0;
+        if (Settings.isEndless && p.hasBlight("FullBelly")) return 0;
+        int gain = 0;
+        for (AbstractRelic relic : p.relics)
+            if (relic != null && relic.getClass() == FaceOfCleric.class) gain++;
+        return gain;
+    }
+
     public static String describe() {
         StringBuilder sources = new StringBuilder();
         int healed = estimate(sources, -1, -1, -1);

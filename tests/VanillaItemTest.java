@@ -141,8 +141,8 @@ public final class VanillaItemTest {
         assert !ItemRules.obtainCurse(c) && s.growthHp==0;
         assert s.gold==0 && s.player.hp==40 && s.player.maxHp==80 && s.counter(OMAMORI.id)==0;
         assert ItemRules.obtainCurse(c);
-        assert s.gold==9 && s.player.hp==51 && s.player.maxHp==86 && s.growthHp==4;
-        assert ItemRules.obtainCurse(c) && s.growthHp==8;
+        assert s.gold==9 && s.player.hp==51 && s.player.maxHp==86 && s.growthHp==0;
+        assert ItemRules.obtainCurse(c) && s.growthHp==0;
         State root=duel();
         State brew=root.copy();
         Face card=CardIndex.create("Venomology",true);

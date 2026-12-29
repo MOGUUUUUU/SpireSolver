@@ -79,6 +79,11 @@ public final class RouteMetricsTest {
         String projection = RouteMetrics.projected(new TurnPlanner.Estimate(4,1,2), 62, "力量药水").budget();
         assert projection.startsWith("3 回合") && projection.contains("剩余 58 HP") && projection.contains("力量药水");
         assert !RouteMetrics.projected(new TurnPlanner.Estimate(4,0,2), 62, "力量药水").budget().contains("力量药水");
+        String gains = RouteMetrics.projected(new TurnPlanner.Estimate(2,0,1,20,
+                sts1solver.fast.VictoryOrder.HP_FIRST,70,0,5,0,0,
+                Arrays.asList("贪婪之手","狂宴+ ×2","牧师的脸")), 62, "").budget();
+        assert gains.contains("贪婪之手") && gains.contains("狂宴+ ×2") && gains.contains("牧师的脸")
+                && !gains.contains("金币 +20");
         List<Action> drinks = Arrays.asList(Action.potion(1, 0, "火焰药水::大颚虫", "Fire Potion"),
                 Action.potion(2, -1, "力量药水", "Strength Potion"), Action.potion(0, 1, "火焰药水::虱虫", "Fire Potion"));
         RouteMetrics mix = RouteMetrics.preview(drinks, 62, 0);

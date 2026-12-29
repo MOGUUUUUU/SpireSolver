@@ -256,7 +256,7 @@ public final class WorkshopBench extends ApplicationAdapter {
             Log.open();
             com.evacipated.cardcrawl.modthespire.Loader.MODINFOS=new com.evacipated.cardcrawl.modthespire.ModInfo[0];
             BenchBoot.prepare();
-            Limits.setPotionsBanned(false);
+            Limits.forcePotionsForTest(null);
             int budget=Integer.getInteger("budget"), block=Integer.getInteger("block");
             long base=202612290L+block*1009L;
             out.println("scenario,seed,root,budgetMs,elapsedUs,status,hp,potions,turn,steps,path");

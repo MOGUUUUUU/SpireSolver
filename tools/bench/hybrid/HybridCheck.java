@@ -188,7 +188,7 @@ public final class HybridCheck extends ApplicationAdapter {
                         && basemod.BaseMod.getRedCardsToAdd().get(0) instanceof Nova,"BaseMod registration");
             }
             com.megacrit.cardcrawl.helpers.controller.CInputActionSet.load();
-            Limits.setPotionsBanned(false);
+            Limits.forcePotionsForTest(null);
             if(fixture.equals("unsafe")) {
                 open("starter",17);
                 for(Mode mode:Mode.values()) refuse(run(mode,1000,false));

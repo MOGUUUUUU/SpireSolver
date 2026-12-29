@@ -330,13 +330,40 @@ final class ItemRelicCheck {
                     require(AbstractDungeon.player!=p && AbstractDungeon.player.masterDeck!=p.masterDeck,"shared player");
                     State s=capture();
                     step(s,Move.END_TURN);
-                    require(s.growthHp==(blocked?0:6),"permanent curse relic budgets");
+                    require(s.growthHp==(blocked?0:-5),"only the curse penalty applies");
+                    require(s.vars.get("master.Parasite")==(blocked?0:1),"permanent Parasite receipt");
                     require(s.player.maxHp==hp+(blocked?0:6) && s.gold==gold+(blocked?0:9),"curse receipt");
                     require(AbstractDungeon.player.masterDeck.size()==cards+(blocked?0:1),"master deck");
                 } finally { copy.uninstall(); }
                 require(!World.anyInstalled() && AbstractDungeon.player==p && p.masterDeck.size()==cards &&
                         p.maxHealth==hp && p.gold==gold && AbstractDungeon.effectList.size()==effects &&
                         live.equals(Digest.ofCurrent()) && rng.equals(RngStamp.of()),"live state changed");
+            }
+            if(!blocked) {
+                // Ending the turn earns health and gold but leaves a Parasite.
+                // Remove the immediate kill to exercise the only-win fallback too.
+                m.currentHealth=6;
+                cards(p.drawPile,"Strike_R");
+                cards(p.discardPile);
+                sts1solver.fast.vanilla.GrowthPolicy saved=CombatObjective.growth();
+                try {
+                    for(int budget:new int[]{-5,-8}) {
+                        CombatObjective.setGrowth(saved.with("growth.MASS",budget));
+                        for(boolean avoidable:new boolean[]{true,false}) {
+                            cards(p.hand,avoidable?"Hemokinesis":"Defend_R");
+                            String before=Digest.ofCurrent();
+                            boolean clean=avoidable && budget==-8;
+                            for(QuickSession.Mode mode:new QuickSession.Mode[]{QuickSession.Mode.FAST,QuickSession.Mode.COMPAT}) {
+                                Solver.Result win=QuickSession.solve(World.captureLive(),1500,mode);
+                                require(win!=null && win.win && win.planVerified && win.curses==(clean?0:1)
+                                        && win.growthHp==(clean?0:budget) && win.endHp()==(clean?46:54),
+                                        "curse budget "+mode+" "+budget+" "+avoidable+" "+win);
+                                require(before.equals(Digest.ofCurrent()) && rng.equals(RngStamp.of()) &&
+                                        p.masterDeck.size()==cards && !World.anyInstalled(),"curse solve changed live room");
+                            }
+                        }
+                    }
+                } finally { CombatObjective.setGrowth(saved); }
             }
         });
     }

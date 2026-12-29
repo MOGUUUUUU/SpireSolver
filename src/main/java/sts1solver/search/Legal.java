@@ -92,9 +92,6 @@ public final class Legal {
             // Potions: worth a branch only when the fight is still going and the slot holds a real
             // potion (PotionSlot is the empty placeholder).
             //
-            // The whole bar can be switched off (settings.txt search.potions=ban, P6-12): the same
-            // fight is then solved twice -- with and without the belt -- which is the only way to see
-            // what the potions are actually worth in the plan.
             for (int s = 0; potionQuotaLeft > 0 && sts1solver.search.Limits.potionsOffered()
                     && s < AbstractDungeon.player.potions.size(); s++) {
                 AbstractPotion p = AbstractDungeon.player.potions.get(s);

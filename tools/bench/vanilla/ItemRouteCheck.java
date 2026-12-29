@@ -92,8 +92,16 @@ public final class ItemRouteCheck {
         String live=Digest.ofCurrent(),rng=RngStamp.of();
         World root=World.captureLive();
         QuickSession job=new QuickSession(root,1500L,false);
+        Solver.Result observed=null;
+        int verified=0;
         for(int i=0;i<4096 && !job.finished() && !job.paused();i++) {
             job.advance(16L);
+            Solver.Result next=job.verifiedWinner();
+            if(next!=null && next!=observed) {
+                check(next.planVerified && Solver.better(next,observed),"unverified or regressed publication");
+                observed=next;
+                verified++;
+            }
             check(!World.anyInstalled() && !Driver.isInstalled(),"leaked replay window");
         }
         unchanged(p,live,rng);
@@ -110,7 +118,8 @@ public final class ItemRouteCheck {
         check(job.numericOnly() && job.nodes()==0 && job.workNodes()>0 && result!=null &&
                 (job.finished() || job.paused()),"not a numeric decision "+diagnostic);
         check(counters.contains("numericAI=true") && counters.contains(" samples=0 ") &&
-                counters.contains(" attempts="+(victory?1:0)+" "),"unexpected replay counters "+diagnostic);
+                (verified>0)==victory && counters.contains(" attempts="+verified+" rejected=0 ") &&
+                counters.endsWith(" published="+verified),"unexpected replay counters "+diagnostic);
         if(!victory) {
             check(!result.win && !result.planVerified && result.plan.isEmpty() && job.verifiedWinner()==null &&
                     !"mismatch".equals(job.numericStatus()) && !"unsupported".equals(job.numericStatus()),
@@ -999,7 +1008,7 @@ public final class ItemRouteCheck {
                     "should collect the larger stolen pile and one room reward");
         });
         for(String species:new String[]{"exordium.Looter","city.Mugger"})
-            for(boolean goldFirst:new boolean[]{false,true}) trial("Gold."+species+"."+goldFirst,()->{
+            for(boolean protect:new boolean[]{false,true}) trial("Gold."+species+"."+protect,()->{
                 AbstractPlayer p=room(79901,1,0,species);
                 p.gold=60;
                 enemy(0).currentHealth=10;
@@ -1007,12 +1016,16 @@ public final class ItemRouteCheck {
                 enemy(0).createIntent();
                 check(Reflect.set(enemy(0).getClass(),"stolenGold",enemy(0),40),"missing stolenGold");
                 cards(p.hand,"Hemokinesis"); cards(p.drawPile); cards(p.discardPile);
-                CombatObjective.setGoldFirst(goldFirst);
+                sts1solver.fast.vanilla.GrowthPolicy saved=CombatObjective.growth();
+                CombatObjective.setGrowth(saved.with("growth.THIEVES",protect?-2:-1));
                 try {
-                    Solver.Result r=solve(goldFirst?46:48,0,0);
-                    check(goldFirst?r.goldDelta>=50 && r.goldDelta<=60:r.goldDelta==0,"gold "+r.goldDelta);
+                    Solver.Result r=solve(protect?46:48,0,0);
+                    check(protect?r.goldDelta>=50 && r.goldDelta<=60:r.goldDelta==0,"gold "+r.goldDelta);
                     check(p.gold==60,"replay leaked gold");
-                } finally { CombatObjective.setGoldFirst(false); }
+                    Solver.Result compat=QuickSession.solve(World.captureLive(),1500,QuickSession.Mode.COMPAT);
+                    check(compat!=null && compat.win && compat.planVerified && compat.endHp()==r.endHp() &&
+                            compat.growthHp==r.growthHp && p.gold==60,"compat thief budget "+compat);
+                } finally { CombatObjective.setGrowth(saved); }
             });
     }
 

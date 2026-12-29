@@ -20,9 +20,17 @@ public final class State {
     public int required,used;
     public GrowthPolicy growth=GrowthPolicy.DEFAULT;
     public int growthHp,brewed,brewedPlus;
+    int[] gainCounts;
+
+    // Only Writhing Mass adds a permanent curse. The receipt excludes Omamori
+    // and the opening count excludes Parasites already in the player's deck.
+    int addedCurses(State root) {
+        return vars.get("master.Parasite")-root.vars.get("master.Parasite");
+    }
 
     void award(GrowthPolicy.Source source,boolean plus) {
         growthHp+=growth.hp(source,plus);
+        if(gainCounts!=null) gainCounts[2*source.ordinal()+(plus && source.card()?1:0)]++;
     }
 
     public String stance="Neutral";
@@ -151,6 +159,7 @@ public final class State {
         discarded=o.discarded; playedCombat=o.playedCombat;
         consumed=o.consumed; potionPrice=o.potionPrice; required=o.required; used=o.used;
         growth=o.growth; growthHp=o.growthHp; brewed=o.brewed; brewedPlus=o.brewedPlus;
+        gainCounts=null;
         playerTurn=o.playerTurn; ended=o.ended; escaped=o.escaped; fastConfirm=o.fastConfirm;
         discoveryRerolls=o.discoveryRerolls;
         player.copyFrom(o.player);

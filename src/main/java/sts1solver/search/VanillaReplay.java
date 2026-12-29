@@ -27,9 +27,10 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
     private final List<List<Choices.Window>> choices=new ArrayList<>();
     private String reason="";
     private boolean attempted;
-    private int upgrades,dagger,genetic;
+    private int upgrades,dagger,genetic,curses;
     private void deckDelta(int sign) {
         for(AbstractCard card:AbstractDungeon.player.masterDeck.group) {
+            if(card.type==AbstractCard.CardType.CURSE) curses+=sign;
             upgrades+=sign*card.timesUpgraded;
             if("RitualDagger".equals(card.cardID)) dagger+=sign*card.misc;
             if("Genetic Algorithm".equals(card.cardID)) genetic+=sign*card.misc;
@@ -189,7 +190,7 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
     @Override public boolean getAsBoolean() {
         State end=states.get(states.size()-1);
         deckDelta(1);
-        if(upgrades!=end.vars.get("master.upgrades") || dagger!=end.vars.get("master.dagger")
+        if(curses!=route.curses || upgrades!=end.vars.get("master.upgrades") || dagger!=end.vars.get("master.dagger")
                 || genetic!=end.vars.get("master.genetic")) {
             refuse(route.moves.size()-1,"永久牌组成长不一致");
             return false;
@@ -263,7 +264,9 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         }
         result.startHp=states.get(0).player.hp;
         result.goldDelta=route.goldDelta;
+        result.curses=route.curses;
         result.growthHp=route.growthHp;
+        result.gains=route.gains;
         result.order=route.order;
         result.netHpLoss=Math.max(0,route.victoryLoss);
         result.netHpValue=route.loss;

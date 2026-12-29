@@ -98,14 +98,20 @@ public final class ObjectiveTest {
         check(smart.improvesWin(10,0,0,0, 10,9,1,0), "Save a bottle at equal settlement HP");
         check(!VictoryOrder.GOLD_FIRST.improvesWin(0,0,0,0, 10,0,0,1), "Keep the selected gold priority");
         Solver.Result opening=line(true,false,10,2,false);
-        check(!Solver.improvesPublished(smart,14,9,1,0,0,false,opening),
+        check(!Solver.improvesPublished(smart,14,9,1,0,0,0,false,opening),
                 "Ordinary SMART threshold still applies");
-        check(Solver.improvesPublished(smart,14,9,1,0,0,true,opening),
+        check(Solver.improvesPublished(smart,14,9,1,0,0,0,true,opening),
                 "A provisional 10 HP opening cannot suppress the guide's protected 16 HP win");
-        check(!Solver.improvesPublished(smart,20,9,1,0,0,true,opening),
+        check(!Solver.improvesPublished(smart,20,9,1,0,0,0,true,opening),
                 "Price conflict alone never justifies spending a bottle");
-        check(!Solver.improvesPublished(VictoryOrder.GOLD_FIRST,14,9,1,-1,0,true,opening),
+        check(!Solver.improvesPublished(VictoryOrder.GOLD_FIRST,14,9,1,-1,0,0,true,opening),
                 "Publication honours gold priority");
+        opening.curses=1;
+        opening.growthHp=-5;
+        check(Solver.improvesPublished(smart,25,0,0,0,0,0,false,opening),
+                "Exactly five HP can prevent a curse");
+        check(!Solver.improvesPublished(smart,26,0,0,0,0,0,false,opening),
+                "Six HP exceeds the curse budget");
         check(heal.endHp() == 31 && heal.hpLoss == 0 && heal.potionsUsed == 1,
                 "Replay metrics must preserve healing");
         check(Solver.betterForTest(line(true, false, 31, 6, false), heal), "Potion tiebreak");

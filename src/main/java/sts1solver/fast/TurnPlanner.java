@@ -3,6 +3,8 @@ package sts1solver.fast;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicReference;
@@ -148,8 +150,9 @@ public final class TurnPlanner {
 
     /** Display-only win seen between slices. Does not expose the mutable move buffer. */
     public static final class Estimate {
-        public final int loss, potions, round, goldDelta, growthHp, price;
+        public final int loss, potions, round, goldDelta, growthHp, price, curses;
         public final int maxHp, repair;
+        public final List<String> gains;
         public final VictoryOrder order;
         public Estimate(int loss,int potions,int round) {
             this(loss,potions,round,0,VictoryOrder.HP_FIRST);
@@ -162,8 +165,18 @@ public final class TurnPlanner {
         }
         public Estimate(int loss,int potions,int round,int goldDelta,VictoryOrder order,int maxHp,int repair,
                         int growthHp,int price) {
+            this(loss,potions,round,goldDelta,order,maxHp,repair,growthHp,price,0);
+        }
+        public Estimate(int loss,int potions,int round,int goldDelta,VictoryOrder order,int maxHp,int repair,
+                        int growthHp,int price,int curses) {
+            this(loss,potions,round,goldDelta,order,maxHp,repair,growthHp,price,curses,Collections.<String>emptyList());
+        }
+        public Estimate(int loss,int potions,int round,int goldDelta,VictoryOrder order,int maxHp,int repair,
+                        int growthHp,int price,int curses,List<String> gains) {
+            this.curses=curses;
             this.growthHp=growthHp; this.price=price;
             this.maxHp=maxHp; this.repair=repair;
+            this.gains=gains==null || gains.isEmpty()?Collections.<String>emptyList():gains;
             this.loss=loss; this.potions=potions; this.round=round;
             this.goldDelta=goldDelta; this.order=order;
         }

@@ -27,8 +27,12 @@ final class BattleView {
     static class State {
         GrowthPolicy growth=GrowthPolicy.DEFAULT;
         int owned;
+        void enemy(String id) {
+            if("Mugger".equals(id)) id=Source.THIEVES.id;
+            for(Source source:SOURCES) if(source.encounter() && source.id.equals(id)) owned|=1<<source.ordinal();
+        }
         void own(String id) {
-            for(Source source:SOURCES) if(source.id.equals(id)) owned|=1<<source.ordinal();
+            for(Source source:SOURCES) if(!source.encounter() && source.id.equals(id)) owned|=1<<source.ordinal();
         }
         boolean owns(Source source) { return (owned & (1<<source.ordinal()))!=0; }
         int width=820, height=440, scroll, sideScroll, current, memory, limit, opacity=96;
@@ -39,12 +43,11 @@ final class BattleView {
         float starGlow=-1f;
         int mode;
         int seconds, pace, menuScroll=-1;
-        boolean potionsAllowed=true, showAvatar=true;
+        boolean hasPotion, showAvatar=true;
         boolean noWin;
         RouteMetrics summary;
         List<Bottle> bottles = new ArrayList<>();
         List<Turn> turns = new ArrayList<>();
-        boolean goldFirst;
         String hint() { return notice.isEmpty()?details:notice; }
         void closeMenu() { dropdown=menuBottle=""; menuScroll=-1; }
     }
@@ -126,7 +129,7 @@ final class BattleView {
         if (!s.side.isEmpty()) {
             origin=w+GAP;
             g.translate(origin,0);
-            int settingsHeight=s.dropdown.equals("seconds")?336:s.dropdown.equals("pace")?328:302;
+            int settingsHeight=s.dropdown.equals("seconds")?384:s.dropdown.equals("pace")?376:350;
             sidebar(SIDE-GAP,s.side.equals("settings")?Math.min(h,settingsHeight):h);
             if(menu!=null) dropdown(h);
         }
@@ -286,7 +289,7 @@ final class BattleView {
         return cell.isEmpty()?0:18+width(cell.substring(cell.indexOf(' ')+1),fm);
     }
     private void button(String id,String name,int x,int y,int w,boolean enabled) {
-        boolean selected=id.equals(s.side) || id.equals(s.goldFirst?"goldFirst":"hpFirst");
+        boolean selected=id.equals(s.side);
         boolean hover=enabled && id.equals(s.hover);
         box(x,y,w,34,6,!enabled?SURFACE:hover?HOVER:selected?0x233949:RAISED,
             !enabled?LINE:hover||selected?BLUE:BORDER);
@@ -314,7 +317,7 @@ final class BattleView {
             tool("fold","展开",right-54,54,0);
             right-=62;
         }
-        tool("potion","药水",right-202,64,s.potionsAllowed?POTION:0);
+        tool("potion","药水",right-202,64,s.hasPotion?POTION:0);
         tool("growth","成长",right-130,64,s.owned!=0?GREEN:0);
         tool("settings","设置",right-58,58,0);
     }
@@ -349,8 +352,7 @@ final class BattleView {
         if(m!=null) {
             chips.add(new Chip(m.turns+" 回合",0xffffff,0xdce2ec,fm));
             chips.add(new Chip(m.lossText(),m.loss>0?RED:GREEN,m.loss>0?RED:0x99dfb0,fm));
-            int gold=m.goldDelta();
-            if(gold!=0) chips.add(new Chip("金币 "+(gold>0?"+":"")+gold,GOLD,0xf0c277,fm));
+            if(m.curses>0) chips.add(new Chip("诅咒 +"+m.curses,RED,RED,fm));
             if(m.potions>0) {
                 String names=m.potionNames;
                 String count=m.potions+(m.hasPassiveUse()?" 次":" 瓶");
@@ -360,17 +362,24 @@ final class BattleView {
                 chips.add(potion);
             }
             if(m.endHp>=0) chips.add(new Chip("剩余 "+m.endHp+" HP",GREEN,0xbaf0c5,fm));
+            int gold=m.goldDelta();
+            if(gold<0 || (gold>0 && !m.hasGoldCardGain()))
+                chips.add(new Chip("金币 "+(gold>0?"+":"")+gold,gold>0?GOLD:RED,gold>0?0xf0c277:RED,fm));
+            for(String gain:m.gains()) chips.add(new Chip(gain,GOLD,0xf0c277,fm));
         }
         int total=-7;
         for(Chip chip:chips) total+=chip.w+7;
-        // Keep HP on the first line when a long list of bottles needs its own row.
+        // Keep core combat metrics on line 1 when long potion lists or multiple meta-gains wrap.
         List<Chip> second=new ArrayList<>();
-        while(total>room && !chips.isEmpty()) {
-            Chip moved=potion!=null?potion:chips.get(chips.size()-1);
-            chips.remove(moved);
-            second.add(moved);
+        if(total>room && potion!=null && potion.w>110) {
+            chips.remove(potion);
+            second.add(potion);
+            total-=potion.w+7;
+        }
+        while(total>room && chips.size()>1) {
+            Chip moved=chips.remove(chips.size()-1);
+            second.add(0,moved);
             total-=moved.w+7;
-            potion=null;
         }
         boolean wrap=!second.isEmpty();
         int cy=wrap?77:83;
@@ -378,8 +387,8 @@ final class BattleView {
         text("路线摘要",23,cy,65,13,0x8e99ab,0);
         if(m==null) text(s.outcome,92,cy,room,size+1,s.noWin?RED:s.won?GREEN:s.search?SOFT:GOLD,2);
         int edge=right;
-        for(int i=second.size()-1;i>=0;i--) edge=second.get(i).draw(edge,cy+24,edge-23);
-        for(int i=chips.size()-1;i>=0;i--) right=chips.get(i).draw(right,cy,room);
+        for(int i=second.size()-1;i>=0;i--) edge=second.get(i).draw(edge,cy+24,Math.max(24,edge-23));
+        for(int i=chips.size()-1;i>=0;i--) right=chips.get(i).draw(right,cy,Math.max(24,right-92));
         return wrap?124:110;
     }
     private void body(int w,int h) {
@@ -697,8 +706,7 @@ final class BattleView {
         }
     }
     private static final int[] SECONDS=Budget.secondsOptions();
-    private static final int[] ALLOWED={1,0}, MODES={0,1,2}, HP=new int[100];
-    static { for(int i=0;i<HP.length;i++) HP[i]=i; }
+    private static final int[] MODES={0,1,2};
     private String menu;
     private int[] choices;
     private int selected, anchorX, anchorY, menuWidth;
@@ -710,18 +718,33 @@ final class BattleView {
     }
     static boolean selector(String id) {
         return id.equals("mode") || id.equals("seconds") || id.equals("pace")
-                || id.startsWith("growth.") || bottleSelector(id);
+                || id.startsWith("slot") && bottleSelector(id);
     }
     static String choiceLabel(String id,int value) {
-        if(id.startsWith("growth.")) {
-            for(Source source:SOURCES) if(!source.card() && source.key(false).equals(id)) return "遗物   "+value+" HP";
-        }
         if(id.equals("mode")) return sts1solver.search.QuickSession.Mode.values()[value].label;
         if(id.equals("seconds")) return value==0?"不限":value+" 秒";
         if(id.equals("pace")) return value==AutoPace.IMMEDIATE?"立即":value+" ms";
-        if(id.equals("slot0")) return value==1?"允许":"禁用";
         if(id.startsWith("slot")) return PotionPolicy.label(PotionPolicy.Mode.values()[value]);
         return value+" HP";
+    }
+    private void budget(String id,int value,int x,int y,int w,boolean enabled,boolean negative) {
+        int side=Math.min(32,(w-24)/2);
+        box(x,y,w,34,6,enabled?RAISED:SURFACE,enabled?BORDER:LINE);
+        text(Integer.toString(value),x+side,y+17,w-2*side,14,enabled?WHITE:MUTED,1);
+        for(int delta:new int[]{-1,1}) {
+            int next=value+delta;
+            boolean active=enabled && (negative ? next>=-99 && next<=0 : next>=0 && next<=99);
+            int left=delta<0?x:x+w-side;
+            String key="step:"+id+":"+next;
+            if(active) {
+                hit(key,left,y,side,34);
+                if(key.equals(s.hover)) box(left,y,side,34,6,HOVER,BLUE);
+            }
+            int cx=left+side/2;
+            g.setColor(color(active?BLUE:LINE));
+            g.fillRect(cx-5,y+16,10,2);
+            if(delta>0) g.fillRect(cx-1,y+12,2,10);
+        }
     }
     private void select(String id,int value,int[] options,int x,int y,int w,boolean enabled) {
         boolean active=enabled && id.equals(s.dropdown);
@@ -742,7 +765,7 @@ final class BattleView {
     }
     // Draw last so the option list owns all covered hits, including the padding.
     private void dropdown(int h) {
-        int n=Math.min(8,choices.length), stride=28;
+        int n=Math.min(8,choices.length), stride=h<384?24:28;
         int height=n*stride+8, top=anchorY+36;
         if(top+height>h-8) top=anchorY-height-2;
         if(top<8) {
@@ -750,7 +773,6 @@ final class BattleView {
             top=Math.max(8,Math.min(h-height-8,anchorY-height/2));
             if(anchorX>=menuWidth+16) anchorX-=menuWidth+5;
             else if(anchorX+2*menuWidth+5<=SIDE-GAP-8) anchorX+=menuWidth+5;
-            // A wide relic menu can overlap its selector, but must stay inside the sidebar.
         }
         int index=0;
         for(int i=0;i<choices.length;i++) if(choices[i]==selected) index=i;
@@ -774,17 +796,19 @@ final class BattleView {
     }
     private void settings(int w,int h) {
         int x=w-126;
-        text("搜索时限",16,77,w-148,14,WHITE,0);
-        select("seconds",s.seconds,SECONDS,x,60,110,true);
-        text("出牌间隔",16,125,w-148,14,WHITE,0);
-        select("pace",s.pace,AutoPace.PROFILE_MS,x,108,110,true);
-        toggle("avatar","显示头像",156,s.showAvatar,true,w-54);
-        text("诊断日志",16,221,w-148,14,WHITE,0);
-        button("export",s.export,x,204,110,!s.export.equals("导出中…"));
+        text("求解模式",16,77,w-148,14,WHITE,0);
+        select("mode",s.mode,MODES,x,60,110,!s.play && !s.settling);
+        text("搜索时限",16,125,w-148,14,WHITE,0);
+        select("seconds",s.seconds,SECONDS,x,108,110,true);
+        text("出牌间隔",16,173,w-148,14,WHITE,0);
+        select("pace",s.pace,AutoPace.PROFILE_MS,x,156,110,true);
+        toggle("avatar","显示头像",204,s.showAvatar,true,w-54);
+        text("诊断日志",16,269,w-148,14,WHITE,0);
+        button("export",s.export,x,252,110,!s.export.equals("导出中…"));
         // The time menus would leave the bottom control clipped behind them.
         if("seconds".equals(menu) || "pace".equals(menu)) return;
         g.setColor(alpha(0xffffff,18));
-        g.fillRect(14,248,w-28,1);
+        g.fillRect(14,296,w-28,1);
         starButton(w);
     }
     private static int mix(int a,int b,float t) {
@@ -800,7 +824,7 @@ final class BattleView {
         boolean hover="repository".equals(s.hover) && s.dropdown.isEmpty();
         float raw=s.starGlow>=0f?Math.max(0f,Math.min(1f,s.starGlow)):(hover?1f:0f);
         float p=1f-(1f-raw)*(1f-raw)*(1f-raw);
-        int bx=14, by=256, bw=w-28, bh=34, cy=by+bh/2;
+        int bx=14, by=304, bw=w-28, bh=34, cy=by+bh/2;
         Color fill=p<=0.01f?alpha(0xffffff,6):blend(0x1f242d,0x3a3019,p,Math.round(140+50*p));
         Color stroke=p<=0.01f?alpha(0xffffff,22):blend(0x3b4350,0xffd568,p,Math.round(90+110*p));
         box(bx,by,bw,bh,8,fill,stroke);
@@ -859,76 +883,62 @@ final class BattleView {
     }
     private void potions(int w,int h) {
         boolean editable=!s.play && !s.settling;
-        text("全部药水",16,80,114,14,WHITE,0);
-        select("slot0",s.potionsAllowed?1:0,ALLOWED,w-126,63,110,editable);
-        int rows=Math.max(1,(h-153)/65);
+        int rows=Math.max(1,(h-90)/65);
         maxSide=Math.max(0,s.bottles.size()-rows);
         int start=Math.min(s.sideScroll,maxSide);
         for(int i=start;i<Math.min(s.bottles.size(),start+rows);i++) {
-            int y=104+(i-start)*65;
+            int y=58+(i-start)*65;
             Bottle bottle=s.bottles.get(i);
             box(12,y,w-24,61,6,SURFACE,LINE);
             text("槽 "+(i+1)+"   "+(bottle==null?"空":bottle.name),20,y+(bottle==null?30:13),
                     w-40,14,bottle==null?MUTED:WHITE,0);
             if(bottle==null) continue;
-            boolean active=editable && s.potionsAllowed;
             boolean smart=bottle.mode==PotionPolicy.Mode.SMART;
-            select("slot"+(i+1),bottle.mode.ordinal(),MODES,18,y+23,80,active);
+            select("slot"+(i+1),bottle.mode.ordinal(),MODES,18,y+23,80,editable);
             text("预期省血",104,y+40,60,13,smart?SOFT:MUTED,0);
-            select("hp"+(i+1),bottle.hp,HP,168,y+23,86,active && smart);
+            budget("hp"+(i+1),bottle.hp,168,y+23,86,editable && smart,false);
         }
-        if(s.dropdown.startsWith("hp"))
-            text("滚轮选择 0 至 99 HP",14,h-15,w-28,13,MUTED,0);
-        else if(maxSide>0)
+        if(maxSide>0)
             text("滚轮查看更多药水    "+(start+1)+" / "+s.bottles.size(),14,h-15,w-28,13,MUTED,0);
     }
     private void growth(int w,int h) {
         boolean editable=!s.play && !s.settling;
         int count=Integer.bitCount(s.owned);
-        text("已持有 "+count+" / "+SOURCES.length,96,29,103,13,count>0?GREEN:MUTED,1);
-        text("盗贼战优先级",16,74,w-32,14,WHITE,0);
-        button("hpFirst","血量优先",16,92,115,editable);
-        button("goldFirst","金币优先",w-131,92,115,editable);
-        text("成长来源",16,148,90,13,SOFT,0);
-        text("普通",105,148,72,13,SOFT,1);
-        text("升级 +",183,148,72,13,SOFT,1);
-        int rows=Math.max(1,(h-206)/46);
+        text("本场相关 "+count+" / "+SOURCES.length,92,29,110,13,count>0?GREEN:MUTED,1);
+        text("收益来源",16,69,86,13,SOFT,0);
+        text("普通",101,69,76,13,SOFT,1);
+        text("升级 +",183,69,76,13,SOFT,1);
+        int rows=Math.max(1,(h-126)/46);
         maxSide=Math.max(0,SOURCES.length-rows);
         int start=Math.min(s.sideScroll,maxSide),index=0;
-        // Keep owned cards and relics visible first, without binding settings to row indices.
+        // Active encounters, cards and relics share one scrollable list.
         for(int group=0;group<2;group++) for(Source source:SOURCES) {
             boolean owned=s.owns(source);
             if(owned!=(group==0)) continue;
             int row=index++-start;
             if(row<0 || row>=rows) continue;
-            int y=162+row*46;
+            int y=82+row*46;
             box(10,y,w-22,43,6,owned?0x192f2a:SURFACE,owned?0x38634e:LINE);
             if(owned) box(11,y+6,3,31,1,GREEN,GREEN);
             text(source.label,19,y+13,84,14,owned?0x91e0ad:SOFT,0);
             text(source.effect,19,y+31,84,11,owned?0x9bbfac:MUTED,0);
-            if(source.card()) {
-                select(source.key(false),s.growth.hp(source,false),HP,105,y+5,72,editable);
-                select(source.key(true),s.growth.hp(source,true),HP,183,y+5,72,editable);
-            } else {
-                select(source.key(false),s.growth.hp(source,false),HP,105,y+5,150,editable);
-            }
+            budget(source.key(false),s.growth.hp(source,false),101,y+5,source.card()?74:154,editable,source.encounter());
+            if(source.card()) budget(source.key(true),s.growth.hp(source,true),181,y+5,74,editable,false);
         }
         if(maxSide>0) {
             int track=rows*46-3,thumb=track*rows/SOURCES.length;
-            box(w-7,162,3,track,1,LINE,LINE);
-            box(w-7,162+(track-thumb)*start/maxSide,3,thumb,1,MUTED,MUTED);
+            box(w-7,82,3,track,1,LINE,LINE);
+            box(w-7,82+(track-thumb)*start/maxSide,3,thumb,1,MUTED,MUTED);
         }
-        text("每次成长都累加预算，包括重复触发。",14,h-31,w-28,12,SOFT,0);
-        text(!s.dropdown.isEmpty()?"滚轮选择 0 至 99 HP":maxSide>0?
-                "绿色为已持有   ·   滚轮查看更多":"绿色为已持有",14,h-13,w-28,12,MUTED,0);
+        text("−5 表示愿多付 5 HP 避免该损失",14,h-31,w-28,12,SOFT,0);
+        text(maxSide>0?"绿色为本场相关   ·   滚轮查看更多":"绿色为本场相关",14,h-13,w-28,12,MUTED,0);
     }
     private void sidebar(int w,int h) {
         panel(w,h);
         hit("sidebar",0,0,w,h);
         boolean pot=s.side.equals("potion");
         boolean config=s.side.equals("settings");
-        text(config?"求解模式":pot?"药水策略":"局外成长",14,29,172,16,WHITE,0);
-        if(config) select("mode",s.mode,MODES,92,12,104,!s.play && !s.settling);
+        text(config?"设置":pot?"药水策略":"局外收益",14,29,172,16,WHITE,0);
         tool("close","关闭",w-66,54,0);
         if(config) settings(w,h);
         else if(pot) potions(w,h);

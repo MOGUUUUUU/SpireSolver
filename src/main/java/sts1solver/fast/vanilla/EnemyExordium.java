@@ -237,7 +237,14 @@ final class EnemyExordium {
 
     static void thief(Combat c,Unit m,boolean mugger) {
         int v=m.nextMove;
-        if(v==3) { intent(m,3,"ESCAPE"); m.escaped=true; return; }
+        if(v==3) {
+            intent(m,3,"ESCAPE");
+            m.escaped=true;
+            // Charge once for each escaped stash, never for a recoverable hit.
+            if(m.vars.get("stolenGold")>0 && !c.s.relic("Ectoplasm"))
+                c.s.award(GrowthPolicy.Source.THIEVES,false);
+            return;
+        }
         if(v==2) {
             c.gainBlock(m,value(m,"escapeDef")+(mugger && c.s.ascension>=17?6:0));
             intent(m,3,"ESCAPE"); return;

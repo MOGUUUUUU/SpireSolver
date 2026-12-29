@@ -216,11 +216,10 @@ public final class Gameplay {
 
     private static String rootBelt;
     private static sts1solver.fast.vanilla.GrowthPolicy rootGrowth;
-    private static sts1solver.fast.VictoryOrder rootOrder;
     private static AbstractPlayer rootPlayer;
     private static boolean sameSearchPolicy() {
         return rootMode==mode && rootPlayer==AbstractDungeon.player && rootGrowth==CombatObjective.growth()
-                && rootOrder==CombatObjective.thiefOrder() && PotionPolicy.cacheTag().equals(rootBelt);
+                && PotionPolicy.cacheTag().equals(rootBelt);
     }
 
     private static void rememberRoot(String digest) {
@@ -231,7 +230,6 @@ public final class Gameplay {
         rootPlayer=AbstractDungeon.player;
         rootBelt=PotionPolicy.cacheTag();
         rootGrowth=CombatObjective.growth();
-        rootOrder=CombatObjective.thiefOrder();
         automation.observed(routeRoot);
     }
 
@@ -247,7 +245,7 @@ public final class Gameplay {
 
     private static String position(String digest) {
         StringBuilder key = new StringBuilder(Digest.stable(digest));
-        key.append('|').append(mode).append('|').append(CombatObjective.thiefOrder()).append('|').append(AbstractDungeon.player.gold);
+        key.append('|').append(mode).append('|').append(CombatObjective.growth().cacheTag()).append('|').append(AbstractDungeon.player.gold);
         for (AbstractMonster m : AbstractDungeon.getMonsters().monsters) {
             if ("Looter".equals(m.id) || "Mugger".equals(m.id))
                 key.append('|').append(Reflect.get(m.getClass(), "stolenGold", m));
@@ -1623,40 +1621,8 @@ public final class Gameplay {
 
     // ---- m00448 (user m00448 #2): the per-slot potion menu -----------------------------------
 
-    /**
-     * Rows the potion popup shows: the whole-belt row plus one row per belt slot.
-     *
-     * <p>Kept here, not in the panel, because the panel must not read the live potion list while it
-     * is drawing -- and because the same numbers decide the hit test and the click.
-     */
     public static int potionMenuRows() {
-        try {
-            return 1 + (AbstractDungeon.player == null ? 0 : AbstractDungeon.player.potions.size());
-        } catch (Throwable t) {
-            return 1;
-        }
-    }
-
-    /** Text of one popup row; row 0 is the whole belt, row N is slot N-1. */
-    public static String potionRowText(int row) {
-        try {
-            if (row <= 0) {
-                return "\u5168\u90e8\u836f\u6c34: "
-                        + (sts1solver.search.Limits.potionsOffered() ? "\u5141\u8bb8" : "\u7981\u7528");
-            }
-            int slot = row - 1;
-            if (AbstractDungeon.player == null || slot >= AbstractDungeon.player.potions.size()) {
-                return "\u69fd" + (slot + 1) + " \u7a7a";
-            }
-            com.megacrit.cardcrawl.potions.AbstractPotion p = AbstractDungeon.player.potions.get(slot);
-            if (p == null || p instanceof com.megacrit.cardcrawl.potions.PotionSlot) {
-                return "\u69fd" + (slot + 1) + " \u7a7a";
-            }
-            return "\u69fd" + (slot + 1) + " " + p.name + ": "
-                    + PotionPolicy.label(PotionPolicy.modeFor(slot, p.ID));
-        } catch (Throwable t) {
-            return "\u836f\u6c34";
-        }
+        return AbstractDungeon.player==null ? 0 : AbstractDungeon.player.potions.size();
     }
 
     public static boolean selectGrowth(String key,int value) {
@@ -1665,14 +1631,6 @@ public final class Gameplay {
         if (policy==CombatObjective.growth()) return false;
         CombatObjective.setGrowth(policy);
         afterPolicyChange("成长预算");
-        return true;
-    }
-
-    public static boolean selectGoldFirst(boolean enabled) {
-        if (pending != null || executing() || deep != null ||
-                enabled == (CombatObjective.thiefOrder() == sts1solver.fast.VictoryOrder.GOLD_FIRST)) return false;
-        CombatObjective.setGoldFirst(enabled);
-        afterPolicyChange("盗贼战优先级");
         return true;
     }
 
@@ -1720,7 +1678,7 @@ public final class Gameplay {
     }
 
     public static Bottle bottle(int slot) {
-        if (slot < 0 || slot >= potionMenuRows() - 1) return null;
+        if (slot < 0 || slot >= potionMenuRows()) return null;
         AbstractPotion p = AbstractDungeon.player.potions.get(slot);
         if (p == null || p instanceof com.megacrit.cardcrawl.potions.PotionSlot || p.ID == null) return null;
         return new Bottle(p.name, p.ID, PotionPolicy.modeFor(slot, p.ID), PotionPolicy.expectedHp(slot, p.ID));
@@ -1728,55 +1686,20 @@ public final class Gameplay {
 
     public static boolean selectPotion(int row, String id, boolean estimate, int value) {
         if (pending != null || executing() || deep != null) return false;
-        if (row == 0) {
-            if (estimate || (value != 0 && value != 1) || Limits.potionsOffered() == (value == 1)) return false;
-            Limits.setPotionsBanned(value == 0);
+        int slot = row - 1;
+        Bottle current = bottle(slot);
+        if (current == null || !current.id.equals(id) || !Limits.potionsOffered()) return false;
+        if (estimate) {
+            if (current.mode != PotionPolicy.Mode.SMART || value == current.hp || value < 0 || value > 99)
+                return false;
+            PotionPolicy.setExpectedHp(slot, current.id, value);
         } else {
-            int slot = row - 1;
-            Bottle current = bottle(slot);
-            if (current == null || !current.id.equals(id) || !Limits.potionsOffered()) return false;
-            if (estimate) {
-                if (current.mode != PotionPolicy.Mode.SMART || value == current.hp || value < 0 || value > 99)
-                    return false;
-                PotionPolicy.setExpectedHp(slot, current.id, value);
-            } else {
-                PotionPolicy.Mode[] modes = PotionPolicy.Mode.values();
-                if (value < 0 || value >= modes.length || modes[value] == current.mode) return false;
-                PotionPolicy.setMode(slot, current.id, modes[value]);
-            }
+            PotionPolicy.Mode[] modes = PotionPolicy.Mode.values();
+            if (value < 0 || value >= modes.length || modes[value] == current.mode) return false;
+            PotionPolicy.setMode(slot, current.id, modes[value]);
         }
         afterPolicyChange("药水策略");
         return true;
-    }
-
-    /** One press on a popup row: row 0 flips the whole belt, row N cycles slot N-1. */
-    public static void potionRowClick(int row) {
-        if (pending != null || executing() || deep != null) return;
-        try {
-            if (row <= 0) {
-                sts1solver.search.Limits.setPotionsBanned(sts1solver.search.Limits.potionsOffered());
-                // B222 (user m01003): the parked tree was searched under the old policy.
-                Gameplay.afterPolicyChange("药水策略");
-                Log.info("potion policy (m00448): whole belt -> "
-                        + (sts1solver.search.Limits.potionsOffered() ? "allowed" : "banned"));
-                return;
-            }
-            int slot = row - 1;
-            if (AbstractDungeon.player == null || slot >= AbstractDungeon.player.potions.size()) {
-                return;
-            }
-            com.megacrit.cardcrawl.potions.AbstractPotion p = AbstractDungeon.player.potions.get(slot);
-            if (p == null || p instanceof com.megacrit.cardcrawl.potions.PotionSlot) {
-                return;
-            }
-            PotionPolicy.cycle(slot, p.ID);
-            // B222 (user m01003): a paused tree must not be resumed under a policy it never saw.
-            Gameplay.afterPolicyChange("药水策略");
-            // The label and the search both read this; make the next frame show the new state.
-            Hud.set(Gameplay.lines());
-        } catch (Throwable t) {
-            Log.warnEvery("potion-row-" + row, 30000L, "cannot change the potion policy: " + t);
-        }
     }
 
     /**
@@ -3338,7 +3261,6 @@ public final class Gameplay {
     public static void reset() {
         rootPlayer=null;
         rootGrowth=null;
-        rootOrder=null;
         rootBelt=null;
         refinable=null;
         refinementKey=null;

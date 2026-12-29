@@ -518,7 +518,10 @@ public final class LocalGuards {
             case "lesson": case "wish":
                 if(r.growthHp!=3) throw new AssertionError(id+" upgraded growth budget "+r.growthHp);
                 break;
-            case "self-repair": case "thieves":
+            case "thieves":
+                if(r.growthHp!=-5) throw new AssertionError(id+" expected one lost stash");
+                break;
+            case "self-repair":
                 if(r.growthHp!=0) throw new AssertionError(id+" unexpected growth");
                 break;
         }

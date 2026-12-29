@@ -9,12 +9,6 @@ public final class CombatObjective {
     private static GrowthPolicy growth=GrowthPolicy.DEFAULT;
     public static GrowthPolicy growth() { return growth; }
     public static void setGrowth(GrowthPolicy policy) { growth=policy; }
-    private static VictoryOrder thiefOrder = VictoryOrder.HP_FIRST;
-    public static VictoryOrder thiefOrder() { return thiefOrder; }
-    public static void setGoldFirst(boolean enabled) {
-        thiefOrder = enabled ? VictoryOrder.GOLD_FIRST : VictoryOrder.HP_FIRST;
-    }
-
     /**
      * Negative means the first route is preferable. Loss is signed opening HP minus
      * final HP, so healing above the opening HP still improves the result.

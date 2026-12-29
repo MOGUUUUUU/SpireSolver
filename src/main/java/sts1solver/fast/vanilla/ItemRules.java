@@ -133,12 +133,10 @@ public final class ItemRules {
         for(int i=0;i<c.s.relics.n;i++) switch(ItemIndex.relic(c.s.relics.keys[i])) {
             case DARKSTONE_PERIAPT:
                 c.maxHp(6);
-                c.s.award(GrowthPolicy.Source.PERIAPT,false);
                 break;
-            case CERAMIC_FISH: c.gainGold(9,GrowthPolicy.Source.FISH,false); break;
+            case CERAMIC_FISH: c.gainGold(9); break;
             case DU_VU_DOLL:
                 c.s.counter(DU_VU_DOLL.id,c.s.vars.add(ItemFlags.CURSES,1));
-                c.s.award(GrowthPolicy.Source.DOLL,false);
                 break;
             default: break;
         }

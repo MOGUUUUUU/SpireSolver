@@ -7,6 +7,8 @@ import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import com.megacrit.cardcrawl.powers.AbstractPower;
 import java.util.*;
 import sts1solver.mirror.Digest;
+import sts1solver.fast.vanilla.GrowthPolicy;
+import sts1solver.reflect.Reflect;
 import sts1solver.search.Solver.Choice;
 import sts1solver.search.Solver.Node;
 
@@ -27,7 +29,29 @@ final class EngineBeam {
     private int heal=-1;
     private int ceiling=Integer.MAX_VALUE;
 
+    private final GrowthPolicy growth=CombatObjective.growth();
+    int startCurses, startStashes;
+
+    static int lostStashes() {
+        int count=0;
+        for(AbstractMonster m:AbstractDungeon.getMonsters().monsters) {
+            if(!(m.isEscaping || m.escaped) || !("Looter".equals(m.id) || "Mugger".equals(m.id))) continue;
+            Object gold=Reflect.get(m.getClass(),"stolenGold",m);
+            if(gold instanceof Integer && (Integer)gold>0 && !AbstractDungeon.player.hasRelic("Ectoplasm")) count++;
+        }
+        return count;
+    }
+
+    static int masterCurses() {
+        int count=0;
+        for(AbstractCard card:AbstractDungeon.player.masterDeck.group)
+            if(card.type==AbstractCard.CardType.CURSE) count++;
+        return count;
+    }
+
     boolean captureBound() {
+        startCurses=masterCurses();
+        startStashes=lostStashes();
         // The closure check rejects modded/unknown effects. No card or
         // enemy is predicted here, and an unverified line can never prune.
         ContinuationBound rules=ContinuationBound.installed();
@@ -36,7 +60,7 @@ final class EngineBeam {
     }
 
     void verified(Node n,int forced) {
-        if(heal>=0 && n.potionsUsed==forced && n.deathSaves==0)
+        if(n.engineRank.growth==0 && n.engineRank.curses==0 && heal>=0 && n.potionsUsed==forced && n.deathSaves==0)
             ceiling=n.hpLoss-n.postHeal+heal;
     }
 
@@ -47,7 +71,7 @@ final class EngineBeam {
     EngineBeam(int width) { this.width=width; }
 
     static final class Rank {
-        int attack, balance, protect, group;
+        int attack, balance, protect, group, curses, stashes, growth;
     }
 
     // Read inside the child's installed world. A non-attack intent can still
@@ -88,14 +112,21 @@ final class EngineBeam {
         int open=Math.max(0,incoming-c.block);
         int progress=-100*c.mhp-1100*c.alive+100*setup-100*pressure;
         Rank r=c.engineRank=new Rank();
+        r.curses=masterCurses();
+        r.stashes=lostStashes();
         r.attack=progress+100*burst+105*fuel-20*open;
         r.balance=progress+65*burst+190*fuel-95*open;
         r.protect=progress+40*burst+220*fuel-165*open;
         r.group=31*(31*(31*(31*group+stance.hashCode())+c.hp)+c.energy)+c.block;
     }
 
-    static int rank(Choice c,int cost) {
+    int rank(Choice c,int cost) {
         Rank r=c.engineRank;
+        r.curses=Math.max(0,r.curses-startCurses);
+        r.stashes=Math.max(0,r.stashes-startStashes);
+        r.growth=r.curses*growth.hp(GrowthPolicy.Source.MASS,false)
+                +r.stashes*growth.hp(GrowthPolicy.Source.THIEVES,false);
+        cost-=r.growth;
         r.attack-=55*cost;
         r.balance-=160*cost;
         r.protect-=330*cost;
