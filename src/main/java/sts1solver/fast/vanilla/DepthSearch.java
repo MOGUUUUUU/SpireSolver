@@ -16,6 +16,7 @@ import sts1solver.fast.vanilla.SearchMemory.Snapshot;
 final class DepthSearch {
     private static final int WARM_WORK=BattlePlanner.REUSE_CANDIDATES, BLOCK=2048;
     private final BattlePlanner guide;
+    private final BattlePlanner.Revisit revisit;
     private BattlePlanner opening;
     private final State root;
     private final VictoryOrder order;
@@ -88,6 +89,7 @@ final class DepthSearch {
 
     DepthSearch(BattlePlanner guide,State root,VictoryOrder order,SearchMemory memory,boolean guided) {
         this.guide=guide;
+        revisit=guided?guide.new Revisit():null;
         this.root=root;
         this.order=order;
         this.memory=memory;
@@ -115,7 +117,9 @@ final class DepthSearch {
                 " snapshotNew="+memory.created+" snapshotReuse="+memory.reused+
                 " hotHits="+hotHits+" prefixHits="+prefixHits+
                 " archiveBytes="+memory.bytes+" archivePeak="+memory.highWater+" archiveLimit="+memory.budget+
-                " ceiling="+ceiling+" exhausted="+exhausted+" priceConflict="+priceConflict+" dfsRounds="+rounds;
+                " ceiling="+ceiling+" exhausted="+exhausted+" priceConflict="+priceConflict+" dfsRounds="+rounds+
+                (revisit==null?"":" reviews="+revisit.reviews+" revisitPasses="+revisit.passes+" revisitSkipped="+revisit.skipped+
+                        " revisitWork="+revisit.work+" revisitWins="+revisit.improvements);
     }
 
     private void push(State s,int hash,Path path,int left) {
@@ -439,6 +443,11 @@ final class DepthSearch {
                     }
                     continue;
                 }
+                if(guideDone && revisit!=null && revisit.pending(winner)) {
+                    Result next=revisit.advance(winner);
+                    if(next!=winner) accept(next,bucket(next.price));
+                    continue;
+                }
                 if(guiding) {
                     guideStep();
                     if(guideDone) { guiding=false; blockLeft=BLOCK; break; }
@@ -465,6 +474,7 @@ final class DepthSearch {
             Arrays.fill(cachedPaths,null);
             replay=null;
             opening=null;
+            if(revisit!=null) revisit.clear();
             memory.clear();
         }
         return done || winner!=null && grant!=Long.MAX_VALUE && System.nanoTime()>=grant;

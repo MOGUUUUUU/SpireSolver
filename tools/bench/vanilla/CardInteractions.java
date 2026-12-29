@@ -193,6 +193,14 @@ public final class CardInteractions {
             if (!sibling.same(prediction)) throw new AssertionError("duplicate numerical edge disagreed");
             String diff=VanillaCompare.mismatch(prediction,physical);
             if (diff!=null) throw new AssertionError(diff);
+            if (label.equals("flurry-shield") && i==1) {
+                Face shield=cold.card(cold.hand.a[0]);
+                if (shield.kind!=SPIRIT_SHIELD || shield.block!=6 ||
+                        !resumed.beforeFlurry(cold,shield,3) || resumed.beforeFlurry(cold,shield,0) ||
+                        resumed.beforeFlurry(cold,shield,9) ||
+                        physical.beforeFlurry(prediction,prediction.card(prediction.hand.a[0]),3))
+                    throw new AssertionError("Spirit Shield display outside the return window");
+            }
             if (label.equals("reboot-stack")) {
                 if (i==0) {
                     int stale=0;
@@ -450,6 +458,8 @@ public final class CardInteractions {
     }
 
     private static void purple() {
+        line("flurry-shield",hand(SPIRIT_SHIELD,FLURRY_OF_BLOWS,INDIGNATION,DEFEND_P),
+                FLURRY_OF_BLOWS,INDIGNATION,SPIRIT_SHIELD,END);
         line("stances",hand(MENTAL_FORTRESS,RUSHDOWN,FLURRY_OF_BLOWS,VIGILANCE,ERUPTION,EMPTY_FIST),
                 MENTAL_FORTRESS,RUSHDOWN,FLURRY_OF_BLOWS,VIGILANCE,FLURRY_OF_BLOWS,ERUPTION,EMPTY_FIST,END);
         line("marks",hand(PRESSURE_POINTS,-PRESSURE_POINTS),PRESSURE_POINTS,PRESSURE_POINTS,END);

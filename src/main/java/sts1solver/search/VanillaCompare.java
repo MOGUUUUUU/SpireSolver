@@ -34,6 +34,30 @@ public final class VanillaCompare {
     static final class Physical {
         final Map<Integer,AbstractCard> actual=new HashMap<>();
         final IdentityHashMap<AbstractCard,Integer> serials=new IdentityHashMap<>();
+        private final Pile hand=new Pile(),discard=new Pile();
+        private String stance;
+        private int turn,played;
+        void remember(State s) {
+            hand.copyFrom(s.hand);
+            discard.copyFrom(s.discard);
+            stance=s.stance;
+            turn=s.turn;
+            played=s.played;
+        }
+        // DiscardToHandAction refreshes Flurry itself. Spirit Shield can
+        // still show the hand size immediately before the return. Require
+        // exactly one stance-changing play and the same physical cards.
+        boolean beforeFlurry(State s,Face shield,int block) {
+            if(stance==null || turn!=s.turn || stance.equals(s.stance) || s.played!=played+1 || hand.n!=s.hand.n ||
+                    !hand.contains(shield.serial) || shield.block!=(hand.n-1)*shield.magic ||
+                    block!=(hand.n-2)*shield.magic) return false;
+            int returned=s.hand.top(),used=s.playedThisTurn.top();
+            if(s.card(returned).kind!=CardIndex.FLURRY_OF_BLOWS || !discard.contains(returned)) return false;
+            int slot=hand.indexOf(used);
+            if(slot<0) return false;
+            for(int i=0;i<hand.n-1;i++) if(s.hand.a[i]!=hand.a[i<slot?i:i+1]) return false;
+            return true;
+        }
         boolean compatible(int serial,AbstractCard card) {
             AbstractCard expected=actual.get(serial);
             Integer previous=serials.get(card);
@@ -128,7 +152,9 @@ public final class VanillaCompare {
             // card after retaining. Only its two recorded caches are valid.
             boolean retained=away && f.kind==CardIndex.SPIRIT_SHIELD && f.priorRetainBlock>0 &&
                     a.baseBlock==f.priorRetainBlock;
-            if(!reboot && !retained) check(at+".block",f.block,a.baseBlock);
+            boolean returned=pile==s.hand && f.kind==CardIndex.SPIRIT_SHIELD && a.baseBlock!=f.block &&
+                    physical!=null && physical.beforeFlurry(s,f,a.baseBlock);
+            if(!reboot && !retained && !returned) check(at+".block",f.block,a.baseBlock);
             check(at+".magic",f.magic,a.baseMagicNumber);
             check(at+".misc",f.misc,a.misc);
             check(at+".retain",f.retain,a.retain);
@@ -231,7 +257,9 @@ public final class VanillaCompare {
             for(AbstractMonster m:room) if(!m.isDeadOrEscaped() && !m.isDying)
                 check("living enemy",null,m.id);
         }
-        return diff.length()==0?null:diff.toString();
+        if(diff.length()!=0) return diff.toString();
+        if(physical!=null) physical.remember(s);
+        return null;
     }
     public static String mismatch(State expected) { return new VanillaCompare(null).compare(expected); }
     static String mismatch(State expected,Physical physical) { return new VanillaCompare(physical).compare(expected); }

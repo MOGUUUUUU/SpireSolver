@@ -409,14 +409,16 @@ public final class BattlePlanner {
     Result guideWin() { return best; }
     // Long fights get two short, independent rankings. Their counters and
     // incumbent cannot change the suspended guide's widening schedule.
+    private static final Mode[] OPENING_MODES={Mode.NEXT_HAND,Mode.FLEXIBLE};
+    private static final int OPENING_LIMIT=61440;
     private int openingPass;
     private Beam opening;
     boolean openingStep() {
-        if(opening==null) opening=new Beam(openingPass==0?Mode.NEXT_HAND:Mode.FLEXIBLE,3,128);
+        if(opening==null) opening=new Beam(OPENING_MODES[openingPass],3,128);
         opening.advanceOne();
-        if(!opening.passDone && generated-opening.start<61440) return false;
+        if(!opening.passDone && generated-opening.start<OPENING_LIMIT) return false;
         opening=null;
-        return ++openingPass==2;
+        return ++openingPass==OPENING_MODES.length;
     }
     boolean longFight() { return longFight; }
     long priority(Combat combat,State before,Move move) {
@@ -474,6 +476,9 @@ public final class BattlePlanner {
         final DrawOrder drawOrder;
         final int pass,width,start=generated;
         final Result incumbent=best;
+        // The DFS follow-up compares against the live winner, without
+        // replacing the ordinary beam's independent SMART price reference.
+        Result localBest;
         boolean early;
         final ArrayList<Move> moves=new ArrayList<>();
         Frontier layer,next,ends;
@@ -716,24 +721,29 @@ public final class BattlePlanner {
                     if(this==regular && !rescue) primaryWin=true;
                     int gold=goldDelta(scratch);
                     int loss=root.player.hp-ItemRules.victoryHp(scratch);
-                    boolean refine=extension instanceof Refinement || extension instanceof FollowUp;
+                    Result current=localBest!=null?localBest:best;
+                    boolean refine=localBest!=null || extension instanceof Refinement || extension instanceof FollowUp;
                     int credit=GrowthPolicy.credit(root,scratch);
-                    boolean better=best==null || (refine && credit==best.growthHp
+                    boolean better=current==null || (refine && credit==current.growthHp
                             ? order.improvesWin(loss,scratch.potionPrice,scratch.consumed,gold,
-                                    best.victoryLoss,best.price,best.used,best.goldDelta)
+                                    current.victoryLoss,current.price,current.used,current.goldDelta)
                             : order.compare(loss,scratch.potionPrice,scratch.consumed,gold,scratch.turn,credit,
-                                    best.victoryLoss,best.price,best.used,best.goldDelta,best.turn,best.growthHp)<0);
+                                    current.victoryLoss,current.price,current.used,current.goldDelta,current.turn,current.growthHp)<0);
                     if(trace!=null) {
-                        boolean saved=!better && (loss<best.victoryLoss ||
-                                loss==best.victoryLoss && scratch.consumed<best.used);
-                        boolean priced=saved && scratch.potionPrice>best.price &&
-                                (order!=VictoryOrder.GOLD_FIRST || gold==best.goldDelta);
+                        boolean saved=!better && (loss<current.victoryLoss ||
+                                loss==current.victoryLoss && scratch.consumed<current.used);
+                        boolean priced=saved && scratch.potionPrice>current.price &&
+                                (order!=VictoryOrder.GOLD_FIRST || gold==current.goldDelta);
                         trace.candidate(beamId,parent.state,base,ranks,scratch,
                                 better?Admission.WIN:priced?Admission.PRICE:Admission.INCUMBENT);
                     }
                     if(better) {
-                        best=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
-                        if(avoidableLoss()>0) enableReuse();
+                        Result win=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
+                        if(localBest!=null) localBest=win;
+                        else {
+                            best=win;
+                            if(avoidableLoss()>0) enableReuse();
+                        }
                     }
                 } else if(!scratch.ended && !scratch.lost()) {
                     boolean boundary=scratch.turn!=parent.state.turn;
@@ -784,10 +794,12 @@ public final class BattlePlanner {
         return avoidableLoss()<=Math.min(6,root.player.hp/12) && best.price==0 &&
                 best.used==Integer.bitCount(root.required);
     }
-    private long resourceLoss() { return (long)avoidableLoss()+best.price; }
+    private long resourceLoss(Result line) { return (long)line.victoryLoss+openingHeal+line.price; }
+    private long resourceLoss() { return resourceLoss(best); }
     private boolean costly() { return resourceLoss()>=Math.max(10,root.player.hp/5); }
-    private boolean highResourceLoss() {
-        long loss=resourceLoss();
+    private boolean highResourceLoss() { return highResourceLoss(best); }
+    private boolean highResourceLoss(Result line) {
+        long loss=resourceLoss(line);
         return loss>=10 && 2*loss>=root.player.hp;
     }
     private boolean critical() {
@@ -984,17 +996,61 @@ public final class BattlePlanner {
         abstract boolean advance();
     }
 
-    // Replay the incumbent once to locate the most costly non-opening
-    // turn and the turn before it. Preserve the corresponding prefixes,
-    // including selection ranks, for every ranking used at those turns.
-    // Each replay step and each new candidate respects the slice budget.
-    private final class Refinement extends Extension {
-        final Result original=best;
+    // Rebuild exact decision points from the selected line, including
+    // picker ranks and RNG. Each call consumes one candidate and can yield.
+    private final class TurnReview {
+        final Result original;
         final Combat replay=new Combat(root.copy());
-        private TurnStart prior,now=new TurnStart(root,null),lossTurn,previous;
+        private final int horizon;
+        TurnStart lossTurn,previous,earlier,second;
+        private TurnStart prior,prior2,now=new TurnStart(root,null);
         private Path path;
-        private int offset,phase,localStart=-1,limit;
-        private long maxTurnCost;
+        private int offset;
+        private long maxTurnCost,secondCost;
+
+        TurnReview(Result line,int horizon) { original=line; this.horizon=horizon; }
+        boolean complete() { return offset==original.moves.size(); }
+        boolean step() {
+            Move m=original.moves.get(offset++);
+            generated++;
+            try { replay.step(m); }
+            catch(Combat.Invalid | CombatRng.Unavailable ex) {
+                if(invalid++==0) firstFailure=ex.getMessage();
+                record("REPLAY_FAILED",null,-1);
+                return false;
+            } finally { steps+=replay.kernelSteps; }
+            path=new Path(path,m);
+            State s=replay.s;
+            if(s.turn!=now.state.turn || s.ended || s.won()) {
+                long cost=(long)now.state.player.hp-s.player.hp+s.potionPrice-now.state.potionPrice;
+                if(cost>secondCost && now.prefix!=null && now.state.turn-root.turn<horizon) {
+                    if(cost>maxTurnCost) {
+                        second=lossTurn;
+                        secondCost=maxTurnCost;
+                        lossTurn=now;
+                        previous=prior;
+                        earlier=prior2;
+                        maxTurnCost=cost;
+                    } else {
+                        second=now;
+                        secondCost=cost;
+                    }
+                }
+                prior2=prior;
+                prior=now;
+                if(!s.ended && !s.won()) now=new TurnStart(s,path);
+            }
+            if(complete() && (!s.won() || s.player.hp!=original.hp || s.turn!=original.turn ||
+                    s.consumed!=original.used || s.potionPrice!=original.price ||
+                    root.player.hp-ItemRules.victoryHp(s)!=original.victoryLoss ||
+                    goldDelta(s)!=original.goldDelta || GrowthPolicy.credit(root,s)!=original.growthHp))
+                throw new IllegalStateException("Replayed prefix does not match winner");
+            return true;
+        }
+    }
+    private final class Refinement extends Extension {
+        final TurnReview review=new TurnReview(best,TURNS[2]);
+        private int phase,localStart=-1,limit;
         private int remaining() {
             // Prefix replay precedes the local budget. Interleaved recovery
             // has an independent counter and does not use this allowance.
@@ -1006,39 +1062,17 @@ public final class BattlePlanner {
             return true;
         }
         @Override boolean advance() {
-            if(offset<original.moves.size()) {
-                Move m=original.moves.get(offset++);
-                generated++;
-                try { replay.step(m); }
-                catch(Combat.Invalid | CombatRng.Unavailable ex) {
-                    if(invalid++==0) firstFailure=ex.getMessage();
-                    record("REPLAY_FAILED",null,-1);
-                    return true;
-                } finally {steps+=replay.kernelSteps;}
-                path=new Path(path,m);
-                State s=replay.s;
-                if(s.turn!=now.state.turn || s.ended || s.won()) {
-                    long cost=(long)now.state.player.hp-s.player.hp+s.potionPrice-now.state.potionPrice;
-                    if(cost>maxTurnCost && now.prefix!=null && now.state.turn-root.turn<TURNS[2]) {
-                        lossTurn=now;
-                        previous=prior;
-                        maxTurnCost=cost;
-                    }
-                    prior=now;
-                    if(!s.ended && !s.won()) now=new TurnStart(s,path);
-                }
-                if(offset==original.moves.size()) {
-                    if(!s.won() || s.player.hp!=original.hp || s.turn!=original.turn ||
-                            s.consumed!=original.used || s.potionPrice!=original.price)
-                        throw new IllegalStateException("Replayed prefix does not match winner");
+            if(!review.complete()) {
+                if(!review.step()) return true;
+                if(review.complete()) {
                     localStart=generated;
-                    record(lossTurn==null?"NO_LOCAL_ANCHOR":"LOCAL_START",null,remaining());
+                    record(review.lossTurn==null?"NO_LOCAL_ANCHOR":"LOCAL_START",null,remaining());
                 }
                 return false;
             }
             while(branch==null) {
                 if(resourceLoss()<=0) return stop("NO_LOSS");
-                if(lossTurn==null || phase==REFINE_MODES.length) {
+                if(review.lossTurn==null || phase==REFINE_MODES.length) {
                     // A fixed prefix can already have spent the item. Use only
                     // leftover local work for one wider attempt from the root.
                     if(extension!=this) return stop("FOLLOW_UP");
@@ -1061,7 +1095,7 @@ public final class BattlePlanner {
                     if(!highResourceLoss()) return stop("BELOW_THRESHOLD");
                 }
                 int slot=phase++;
-                TurnStart anchor=slot==1 || slot>=4?previous:lossTurn;
+                TurnStart anchor=slot==1 || slot>=4?review.previous:review.lossTurn;
                 if(anchor==null || anchor.prefix==null) continue;
                 limit=slot<2?LOCAL_LIMIT:LOCAL_LIMIT/2;
                 branch=new Beam(REFINE_MODES[slot],2,WIDTH[2],anchor);
@@ -1121,6 +1155,124 @@ public final class BattlePlanner {
     // is counted separately in generated, as before.
     private static final int LOCAL_BUDGET=2*LOCAL_LIMIT+(REFINE_MODES.length-2)*(LOCAL_LIMIT/2);
     private static final int FOLLOW_BLOCK=4096;
+
+    // Try the most expensive turn and progressively earlier decisions.
+    // If that loss proves hard to avoid, try the next largest one as well.
+    private enum Anchor { LOSS, PREVIOUS, EARLIER, OPENING, SECOND }
+    private static final class Retry {
+        final Anchor anchor;
+        final Mode mode;
+        final int width;
+        Retry(Anchor anchor,Mode mode,int width) {
+            this.anchor=anchor;
+            this.mode=mode;
+            this.width=width;
+        }
+    }
+    private static final Retry[] RETRIES={
+        new Retry(Anchor.LOSS,Mode.NEXT_HAND,96),
+        new Retry(Anchor.PREVIOUS,Mode.FLEXIBLE,96),
+        new Retry(Anchor.EARLIER,Mode.PROTECT,96),
+        new Retry(Anchor.OPENING,Mode.SAVE,96),
+        new Retry(Anchor.LOSS,Mode.FLEXIBLE,96),
+        new Retry(Anchor.PREVIOUS,Mode.NEXT_HAND,96),
+        new Retry(Anchor.EARLIER,Mode.BURST,96),
+        new Retry(Anchor.OPENING,Mode.SYNERGY,96),
+        new Retry(Anchor.LOSS,Mode.ENCOUNTER,32),
+        new Retry(Anchor.PREVIOUS,Mode.FOCUS_FIRE,32),
+        new Retry(Anchor.EARLIER,Mode.NEXT_HAND,32),
+        new Retry(Anchor.OPENING,Mode.FLEXIBLE,32),
+        new Retry(Anchor.LOSS,Mode.NORMAL,32),
+        new Retry(Anchor.PREVIOUS,Mode.GROWTH,32),
+        new Retry(Anchor.EARLIER,Mode.FLEXIBLE,32),
+        new Retry(Anchor.OPENING,Mode.NEXT_HAND,32),
+        new Retry(Anchor.OPENING,Mode.NEXT_HAND,192),
+        new Retry(Anchor.OPENING,Mode.FLEXIBLE,192),
+        new Retry(Anchor.SECOND,Mode.NEXT_HAND,128),
+        new Retry(Anchor.LOSS,Mode.GROWTH,192)
+    };
+
+    // The guide has stopped. Review the combined winner (including DFS)
+    // at beam boundaries. Replays and retries all spend the same fixed cap.
+    final class Revisit {
+        private final State[] tried=new State[RETRIES.length];
+        private TurnReview review;
+        private Result completed;
+        private Beam branch;
+        private int phase,limit;
+        int work,reviews,passes,skipped,improvements;
+
+        boolean pending(Result line) {
+            return line!=null && line!=completed && work<LOCAL_BUDGET;
+        }
+        private void finish(Result line) {
+            completed=line;
+            review=null;
+            branch=null;
+            if(work==LOCAL_BUDGET || line==null) Arrays.fill(tried,null);
+        }
+        void clear() {
+            finish(null);
+        }
+        private TurnStart anchor(Anchor point) {
+            switch(point) {
+                case LOSS: return review.lossTurn;
+                case PREVIOUS: return review.previous;
+                case EARLIER: return review.earlier;
+                case SECOND: return review.second;
+                default: return null; // Opening, no prefix.
+            }
+        }
+        private boolean nextBeam() {
+            while(phase<RETRIES.length) {
+                int slot=phase++;
+                Retry retry=RETRIES[slot];
+                if(!longFight && retry.width>WIDTH[2] && retry.anchor==Anchor.OPENING) continue;
+                TurnStart start=anchor(retry.anchor);
+                if(start==null && retry.anchor!=Anchor.OPENING) continue;
+                State state=start==null?root:start.state;
+                if(state.same(tried[slot])) { skipped++; continue; }
+                tried[slot]=state;
+                branch=new Beam(retry.mode,2,retry.width,start);
+                limit=Math.min(OPENING_LIMIT,retry.width*600);
+                // A late loss may still require several turns to recover.
+                branch.round=0;
+                passes++;
+                return true;
+            }
+            return false;
+        }
+        Result advance(Result line) {
+            if(branch==null && (review==null || review.original!=line)) {
+                if(line.turns==0 || resourceLoss(line)<=0 || reviews==0 && !highResourceLoss(line)) {
+                    finish(line);
+                    return line;
+                }
+                review=new TurnReview(line,Integer.MAX_VALUE);
+                reviews++;
+                phase=0;
+            }
+            if(!review.complete()) {
+                work++;
+                if(!review.step() || work==LOCAL_BUDGET) finish(line);
+                return line;
+            }
+            if(branch==null && !nextBeam()) {
+                finish(line);
+                return line;
+            }
+            // Return an improvement immediately, even from a partial beam.
+            branch.localBest=line;
+            int before=generated;
+            branch.advanceOne();
+            work+=generated-before;
+            Result next=branch.localBest;
+            if(next!=line) improvements++;
+            if(branch.passDone || generated-branch.start>=limit) branch=null;
+            if(work==LOCAL_BUDGET) finish(next);
+            return next;
+        }
+    }
 
     // After a recovery win, preserve its winning prefix in one search
     // while continuing the remaining rankings from the root in the other.
