@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Steam 创意工坊 · 尖塔求解 · 本地预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse 1050px 600px at 47% 0,#29495e,transparent),#1b2838;color:#c6d4df;font:14px/1.55 Arial,"Microsoft YaHei",sans-serif;min-height:100vh}
+header{background:#171d25;color:#dcdedf}
+main,.top{width:min(960px,96%);margin:auto}
+.top,.game,nav,.tabs,.title,.actions,.download,.row,.toolbar{display:flex;align-items:center}
+.top{height:72px;gap:20px;font-size:16px}
+.logo{display:flex;align-items:center;gap:9px;font:700 24px Arial;letter-spacing:1.5px;margin-right:18px}
+.logo svg{width:40px;height:40px}
+.selected{color:#1a9fff;border-bottom:3px solid}
+.local{margin-left:auto;font-size:13px;color:#a6bacb;display:flex;align-items:center;gap:8px}
+.local:before{content:"";width:7px;height:7px;border-radius:50%;background:#7abadd}
+.game{justify-content:space-between;margin:17px 0 6px;font-size:26px;color:white}
+.btn,.actions span,.game small{font-size:13px;background:#67c1f526;color:#67c1f5;padding:5px 13px;border-radius:2px}
+nav{gap:3px;box-shadow:0 1px 1px #0006;background:linear-gradient(90deg,#2b4c65bb,#13213244);overflow:hidden;white-space:nowrap}
+nav span{padding:8px 15px;color:#e4e7ea}nav b{background:linear-gradient(#6fbfe5,#4284a8);color:white;font-weight:400;padding:8px 16px}
+a{color:#67c1f5;text-decoration:none}a:hover{color:white}
+.title{justify-content:space-between;gap:15px;padding:20px 0 13px}
+#name{font-size:24px;line-height:1.3;color:#fff}
+.rating{font-size:12px;color:#8f98a0;text-align:right;white-space:nowrap}
+.rating div{font-size:17px;letter-spacing:2px;color:#667989;line-height:1.1}
+.tabs{background:#101b28;padding:5px 8px 0;gap:2px;border-bottom:1px solid #384d5c}
+.tabs>*{padding:6px 18px;font-size:13px;color:#93aabb}
+.tabs a:first-child{color:white;background:#304657}
+.tabs a:hover{background:#45627a;color:white}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px}
+.feature{background:linear-gradient(120deg,#0d1926,#101c28bb);padding:12px}
+button{cursor:pointer;padding:0;font:inherit;color:inherit;background:none;border:0}
+img{display:block;width:100%}
+#cover,#stage{cursor:zoom-in;display:block;width:100%;position:relative}
+#stage{aspect-ratio:16/9;background:#050a10}
+#stage img{height:100%;position:absolute;inset:0;object-fit:contain}
+#stage:after{content:"⛶";position:absolute;bottom:8px;right:12px;color:#c6d4df;font-size:20px}
+#thumbs{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:8px}
+#thumbs button{border:2px solid transparent;opacity:.64;background:#060d15}
+#thumbs img{aspect-ratio:16/9;object-fit:contain}
+#thumbs button:hover,#thumbs [aria-pressed=true]{opacity:1;border-color:#e1edf4;position:relative}
+#thumbs [aria-pressed=true]:before{content:"";border:6px solid transparent;border-bottom-color:#e1edf4;position:absolute;top:-14px;left:calc(50% - 6px)}
+.toolbar{margin-top:5px;color:#9caebb;gap:6px;font-size:12px}
+.toolbar button{background:#2b4357;color:#e0e9ee;width:25px;font:20px/22px Arial}
+.toolbar button:hover{background:#548bb2}
+#cap{flex:1;text-align:center}
+.info{font-size:13px;color:#8f98a0}
+#tag{display:inline-block;color:#67c1f5;margin:11px 0 6px}
+.row{justify-content:space-between;margin:3px 0}
+.row span{color:#c6d4df}
+.info details{border-top:1px solid #33404b;margin-top:10px;padding-top:8px;color:#b6c7d3}
+summary{cursor:pointer;color:#67c1f5}
+.actions{padding:8px 10px;gap:5px;background:#0b141f90;box-shadow:0 1px 3px #0004;margin:8px 0 18px}
+.actions span{padding:4px 12px}.actions span:last-child{margin-left:auto}
+.download{background:linear-gradient(90deg,#3a546c,#263b50);padding:13px 16px;gap:14px;justify-content:space-between;font-size:13px}
+.download strong{display:block;font-size:21px;letter-spacing:1px;font-weight:normal;color:white}
+.download button{white-space:nowrap;color:#e4f5b6;background:linear-gradient(110deg,#8db50d,#588a1b);padding:6px 17px;font-size:16px;border-radius:2px;box-shadow:0 0 0 2px #182433;cursor:default}
+.box{background:#101a2599;padding:12px 16px;margin-bottom:12px;color:#8f98a0;font-size:13px}
+.box h3,.desc{font-weight:400;font-size:17px;color:white;margin:0 0 6px}
+.box a{display:block;background:#203143;margin-top:7px;padding:7px 9px;color:#c6d4df}
+.box a:hover{background:#3b607c;color:white}
+.box a:after{content:"↗";float:right;color:#67c1f5}
+.desc{margin:20px 0 0;border-bottom:1px solid #3c5061;padding-bottom:6px}
+article{font-size:15px;line-height:1.65;overflow-wrap:anywhere}
+article h1,article h2{font-weight:400;color:#67c1f5;margin:20px 0 6px;font-size:20px}
+article h1{font-size:24px;margin-top:12px}article strong{color:#ebf0f5}
+p{margin:8px 0}ul{padding-left:24px;margin:8px 0}li{margin:6px 0}
+hr{border:0;border-top:1px solid #415363;margin:24px 0}
+blockquote{margin:10px 0;border:1px solid #425362;background:#111d2899;padding:5px 15px}
+footer{font-size:12px;color:#8596a5;padding:24px 0;border-top:1px solid #334658;margin-top:30px}
+dialog{border:0;background:#101924;color:#dce9f3;padding:10px;max-width:96vw;max-height:96vh}
+dialog::backdrop{background:#000d}
+dialog img{object-fit:contain;max-width:92vw;width:auto;max-height:82vh;margin:auto;cursor:zoom-in}
+dialog.zoom img{max-width:none;max-height:none;cursor:zoom-out}
+dialog .toolbar{position:sticky;top:-10px;background:#101924;padding:4px;left:0;max-width:92vw;margin:0 0 5px}
+#lightName{flex:1;text-align:center}
+@media(max-width:850px){.grid{grid-template-columns:minmax(0,1fr) 235px;gap:12px}.top>span:not(.local){display:none}.top{height:55px}.rating{display:none}.actions{overflow:hidden;white-space:nowrap}.info{font-size:12px}.logo{font-size:19px}.logo svg{width:30px}.title{padding:15px 3px}#name{font-size:20px}nav span{padding:7px 9px}}
+@media(max-width:680px){.grid{display:block}.feature{padding:8px}.info{display:grid;grid-template-columns:108px 1fr;gap:12px;margin-top:10px}#tag{margin-top:0}.actions{margin:6px 0 10px}.actions span{padding:4px 7px}.actions span:nth-child(n+5){display:none}.tabs>*{padding:6px 10px}.download{padding:10px}.download button{padding:6px 10px}.game{font-size:22px;margin-top:10px}.logo{margin:0}.local{font-size:12px}.box{margin-top:14px}article{padding:0 5px}.toolbar{font-size:11px}nav span:nth-child(n+7){display:none}nav{font-size:13px}.top{gap:0}.info details{margin-top:5px;padding-top:4px}}
+</style>
+<header><div class="top"><div class="logo"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21.5" fill="#dcdedf"/><g fill="#171d25"><path d="M0 19L15 25L21 21L24 14L31 21L24 24L18 32L0 25Z"/><circle cx="29" cy="15" r="9"/><circle cx="15" cy="29" r="6"/></g><g stroke="#dcdedf" fill="none"><circle cx="29" cy="15" r="5.4" stroke-width="1.8"/><circle cx="15" cy="29" r="4.2"/></g></svg>STEAM</div><span>商店</span><span class="selected">社区</span><span>关于</span><span>客服</span><span class="local">本地预览　·　未上传</span></div></header>
+<main>
+<div class="game">Slay the Spire<small>商店页面</small></div>
+<nav><span>全部</span><span>讨论</span><span>截图</span><span>艺术作品</span><span>视频</span><b>创意工坊</b><span>新闻</span><span>指南</span><span>评测</span></nav>
+<div class="title"><div id="name"></div><div class="rating"><div>★★★★★</div>评价数不足</div></div>
+<div class="tabs"><a href="#description">描述</a><span>讨论</span><span>留言</span><a href="#notes" id="changes">改动说明</a></div>
+<div class="grid feature">
+<section>
+<button id="stage" aria-label="放大当前图片"><img id="hero" alt=""></button>
+<div id="thumbs"></div>
+<div class="toolbar"><button id="prev" aria-label="上一张">‹</button><span id="cap" aria-live="polite"></span><button id="next" aria-label="下一张">›</button></div>
+</section>
+<div class="info"><button id="cover"><img src="cover.jpg" alt="尖塔求解 · SpireSolver 封面"></button><div>
+<span id="tag"></span>
+<div class="row">文件大小<span>—</span></div>
+<div class="row">发表于<span>—</span></div>
+<details id="notes"><summary>改动说明</summary><p id="note"></p></details>
+</div></div>
+</div>
+<div class="actions" title="仅供预览"><span>赞</span><span>踩</span><span>★　收藏</span><span>＋　添加到合集</span><span>分享</span><span>举报</span></div>
+<div class="grid">
+<section>
+<div class="download"><div><strong>订阅即可下载</strong><span id="sub"></span></div><button disabled title="仅供本地预览">＋　订阅</button></div>
+<div id="description" class="desc">描述</div><article></article>
+</section>
+<aside>
+<div class="box"><h3>必需物品</h3>这件物品需要以下所有其它物品
+<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445">ModTheSpire</a>
+<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019">BaseMod</a></div>
+<div class="box"><div class="row">不重复访客数<span>—</span></div><div class="row">当前订阅者<span>—</span></div><div class="row">当前收藏人数<span>—</span></div></div>
+</aside></div>
+<footer>Steam 创意工坊本地排版预览　·　订阅与社区操作仅作展示，实际页面以 Steam 为准。</footer>
+</main>
+<dialog><div class="toolbar"><button id="back" aria-label="上一张">‹</button><span id="lightName"></span><button id="forward" aria-label="下一张">›</button><button id="close" aria-label="关闭">×</button></div><img id="large" alt="" title="点击切换原始尺寸"></dialog>
+<script>
+const listing={"name": "尖塔求解 · SpireSolver | 高速 SL 战斗求解器 & 自动出牌", "note": "支持原版四职业的高速战斗求解与可选自动出牌。每条路线经原版引擎重放复核，可逐瓶设置省血门槛与局外成长预算，内置双引擎默认自动选择。", "body": "<h1>特性<\/h1>\n<ul>\n<li><strong>SL 求解<\/strong>　从当前回合推演到战斗结束，列出出牌顺序、目标和战后剩余生命。<\/li>\n<li><strong>局外成长<\/strong>　极速模式下，可为每种成长单独设置血量预算。<\/li>\n<li><strong>智能用药<\/strong>　逐瓶设置省血门槛，也可强制使用或禁用。<\/li>\n<li><strong>高速求解<\/strong>　首条胜局通过复核后即可执行，也可继续搜索更省血的打法。<\/li>\n<li><strong>本地战斗模拟<\/strong>　用原版引擎重放验证，可自动执行本回合或整场战斗。<\/li>\n<li><strong>卡牌 MOD 支持（测试中）<\/strong>　检测到受支持的新增卡牌包时，自动切换到兼容模式。<\/li>\n<\/ul>\n<hr>\n<h2>安装与使用<\/h2>\n<p><strong>1. 订阅<\/strong>　<a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445\">ModTheSpire<\/a>、<a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019\">BaseMod<\/a> 和本 MOD。<\/p>\n<p><strong>2. 启动<\/strong>　移走 mods 中手动安装的 STS1-Solver.jar 或 SpireSolver.jar。带 Mod 启动，启用 BaseMod 和尖塔求解，关闭其他战斗求解器。<\/p>\n<p><strong>3. 求解<\/strong>　开启「自动搜索」，起手抽牌后查看路线。手动出牌请关闭「自动执行」，待动画结束后可点「重新搜索」。<\/p>\n<h2>使用须知<\/h2>\n<p><strong>运行范围<\/strong>　仅模拟单场战斗，读取隐藏牌序和随机状态。本地运行，无需 API 密钥。<\/p>\n<p><strong>求解结果<\/strong>　未找到胜局不代表必败，已找到的路线不保证最优。<\/p>\n<p><strong>MOD 限制<\/strong>　仅测试过自制卡牌包。修改战斗规则或无法安全隔离的 MOD 不受支持。<\/p>\n<p><strong>问题反馈<\/strong>　在「设置」中导出日志，提交到 <a href=\"https://github.com/MOGUUUUUU/SpireSolver/issues\">GitHub Issues<\/a>。<\/p>\n<h2>致谢与开源<\/h2>\n<p>战斗重放基于 zck070718/sts1-engine-solver，面板参考 rank-Yu/sts2-solver，灵感来自 Torch&#x27;s Combat Solver。<\/p>\n<p><a href=\"https://github.com/MOGUUUUUU/SpireSolver/blob/main/docs/guide.zh-CN.md\">玩家指南<\/a>　·　<a href=\"https://github.com/MOGUUUUUU/SpireSolver\">源代码<\/a>　·　<a href=\"https://github.com/MOGUUUUUU/SpireSolver/blob/main/THIRD-PARTY-NOTICES.zh-CN.md\">致谢与许可<\/a><\/p>\n<hr>\n<h2>English | SpireSolver<\/h2>\n<p>Combat solver for all four original Slay the Spire characters. Chinese UI.<\/p>\n<ul>\n<li><strong>Combat planning<\/strong>　Plan from any turn. See card order, targets and projected HP after combat.<\/li>\n<li><strong>Permanent gains<\/strong>　In Fast mode, set an HP budget for each type of gain.<\/li>\n<li><strong>Potions<\/strong>　Set how much HP each potion should save, require its use or disable it.<\/li>\n<li><strong>Fast search<\/strong>　Use the first verified win or keep searching to save more HP.<\/li>\n<li><strong>Local simulation<\/strong>　The game engine verifies each route. Auto-play one turn or the whole fight.<\/li>\n<li><strong>Card mods (experimental)<\/strong>　Auto mode selects Compatibility mode for supported packs.<\/li>\n<\/ul>\n<p><strong>Setup<\/strong>　Subscribe to ModTheSpire, BaseMod and SpireSolver. Remove manual copies of STS1-Solver.jar or SpireSolver.jar. Launch with mods, enable BaseMod and SpireSolver, and disable other solvers.<\/p>\n<p><strong>Controls<\/strong>　Enable 自动搜索 for automatic search. For manual play, turn off 自动执行. Click 重新搜索 after animations finish to recalculate.<\/p>\n<p><strong>Limits<\/strong>　Uses hidden draw order and RNG state. No API key needed. Search may miss a win or a better route.<\/p>\n<p><strong>Mod support<\/strong>　Tested only on sample card packs. Mods that change combat rules or fail isolation checks are unsupported.<\/p>\n<p><strong>Bug reports<\/strong>　Export logs from 设置 and attach them to a <a href=\"https://github.com/MOGUUUUUU/SpireSolver/issues\">GitHub issue<\/a>.<\/p>\n<p><a href=\"https://github.com/MOGUUUUUU/SpireSolver/blob/main/docs/guide.md\">Player guide<\/a>　·　<a href=\"https://github.com/MOGUUUUUU/SpireSolver\">Source code<\/a>　·　<a href=\"https://github.com/MOGUUUUUU/SpireSolver/blob/main/THIRD-PARTY-NOTICES.md\">Credits and licenses<\/a><\/p>", "tag": "Utility"}, pictures=[{"src": "modes.png", "name": "战斗面板 · 自动、极速与兼容"}, {"src": "potions.png", "name": "逐瓶设置用药策略和省血门槛"}, {"src": "growth.png", "name": "极速模式 · 调整局外成长预算"}, {"src": "choices.png", "name": "原版战例 · 留药、保血与额外金币"}, {"src": "workshop.png", "name": "同起点横评 · 48 场原版战斗"}], $=s=>document.querySelector(s), dialog=$("dialog");
+for(const key of ["name","tag","note"]) $("#"+key).textContent=listing[key];
+$("#sub").textContent=listing.name;
+$("article").innerHTML=listing.body;
+for(const a of document.querySelectorAll('a[href^="https"]')){a.target="_blank";a.rel="noopener noreferrer"}
+$("#changes").onclick=()=>$("#notes").open=true;
+let index=0;
+pictures.forEach(({src,name},i)=>{
+  const b=document.createElement("button"),image=new Image();
+  image.src=src;image.alt=name;b.append(image);b.title=name;b.onclick=()=>select(i);$("#thumbs").append(b);
+});
+function select(n){
+  index=(n+pictures.length)%pictures.length;
+  const {src,name}=pictures[index];
+  $("#hero").src=src;$("#hero").alt=name;
+  $("#cap").textContent=(index+1)+" / "+pictures.length+"　"+name;
+  [...$("#thumbs").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
+  if(dialog.open)display($("#hero"));
+}
+function display(img){
+  dialog.classList.remove("zoom");dialog.scrollTo(0,0);
+  $("#large").src=img.src;$("#large").alt=img.alt;$("#lightName").textContent=img.alt;
+  $("#back").hidden=$("#forward").hidden=img!==$("#hero");
+  if(!dialog.open)dialog.showModal();
+}
+$("#stage").onclick=()=>display($("#hero"));$("#cover").onclick=()=>display($("#cover img"));
+$("#large").onclick=()=>dialog.classList.toggle("zoom");
+$("#close").onclick=()=>dialog.close();
+dialog.onclick=e=>{if(e.target===dialog)dialog.close()};
+$("#back").onclick=$("#prev").onclick=()=>select(index-1);
+$("#forward").onclick=$("#next").onclick=()=>select(index+1);
+document.onkeydown=e=>{
+ if(dialog.open && ($("#back").hidden||dialog.classList.contains("zoom")))return;
+ if(e.key==="ArrowLeft")select(index-1);
+ if(e.key==="ArrowRight")select(index+1);
+};
+select(0);
+</script></html>

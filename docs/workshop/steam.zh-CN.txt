@@ -1,54 +1,46 @@
-[h1]尖塔求解 · SpireSolver 1.0[/h1]
-
-这回合少打一张防御，下回合能不能斩杀？这瓶药现在喝，还是留给精英？「贪婪之手」能不能再收一只怪？
-
-尖塔求解会从你现在的回合开始，推演到战斗结束。先看打完剩多少血、要喝几瓶药，再决定要不要跟着打。选路、抓牌、商店和事件都留给你。
-
-[h2]自己打，或让它打[/h2]
+[h1]特性[/h1]
 [list]
-[*]原版四职业可用。起手稳定后自动搜索，按回合列出牌位、目标、选牌和用药时机。
-[*]第一条胜局通过原版重放就能用。你可以只看建议、执行本回合或打完整场。还没出第一步时，也可以继续优化。
-[*]每瓶药可以单独设为智能、强制或禁用。智能模式下，自己定省血门槛，其他条件相同时，省血超过门槛才会喝。
-[*]想多叠仪式匕首，或者想用狂宴拿生命上限？在「成长」里设置愿意多掉的血量。普通牌和升级牌可以分开调。
+[*][b]SL 求解[/b]　从当前回合推演到战斗结束，列出出牌顺序、目标和战后剩余生命。
+[*][b]局外成长[/b]　极速模式下，可为每种成长单独设置血量预算。
+[*][b]智能用药[/b]　逐瓶设置省血门槛，也可强制使用或禁用。
+[*][b]高速求解[/b]　首条胜局通过复核后即可执行，也可继续搜索更省血的打法。
+[*][b]本地战斗模拟[/b]　用原版引擎重放验证，可自动执行本回合或整场战斗。
+[*][b]卡牌 MOD 支持（测试中）[/b]　检测到受支持的新增卡牌包时，自动切换到兼容模式。
 [/list]
 
-[h2]该选哪种求解模式？[/h2]
-默认保留「自动」。原版走极速数值搜索，遇到可以安全隔离的新增卡牌包，会在一开始选择兼容模式。面板上会显示这场实际使用的模式。想自己指定时，打开「设置」选择「极速」或「兼容」。两条路径都在同一个 MOD 里。
+[hr][/hr]
 
-「兼容」用游戏动作逐步推演，适合只新增简单卡牌的内容包。局外成长预算和盗贼金币优先目前仅适用于极速。复杂战斗补丁、第三方战斗钩子和无法隔离的共享状态可能被拒绝。超时或没找到胜局时不会自动换模式。切换模式会清除旧路线和续算进度。
+[h2]安装与使用[/h2]
+[b]1. 订阅[/b]　[url=https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445]ModTheSpire[/url]、[url=https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019]BaseMod[/url] 和本 MOD。
+[b]2. 启动[/b]　移走 mods 中手动安装的 STS1-Solver.jar 或 SpireSolver.jar。带 Mod 启动，启用 BaseMod 和尖塔求解，关闭其他战斗求解器。
+[b]3. 求解[/b]　开启「自动搜索」，起手抽牌后查看路线。手动出牌请关闭「自动执行」，待动画结束后可点「重新搜索」。
 
-[h2]两场原版数值实测，看看值不值[/h2]
-[b]A20 猎手对乐加维林[/b]　49 血开打。两瓶药都留着，战后剩 36 血。让求解器自己决定，喝一瓶，战后还剩 49 血。
+[h2]使用须知[/h2]
+[b]运行范围[/b]　仅模拟单场战斗，读取隐藏牌序和随机状态。本地运行，无需 API 密钥。
+[b]求解结果[/b]　未找到胜局不代表必败，已找到的路线不保证最优。
+[b]MOD 限制[/b]　仅测试过自制卡牌包。修改战斗规则或无法安全隔离的 MOD 不受支持。
+[b]问题反馈[/b]　在「设置」中导出日志，提交到 [url=https://github.com/MOGUUUUUU/SpireSolver/issues]GitHub Issues[/url]。
 
-[b]猎手对两只真菌兽[/b]　把成长预算设成 0，战后剩 75 血，赚 25 金。用默认设置，「贪婪之手+」收掉两只，剩 74 血，赚 50 金。多掉 1 血换 25 金，这个选择权在你手里。
+[h2]致谢与开源[/h2]
+战斗重放基于 zck070718/sts1-engine-solver，面板参考 rank-Yu/sts2-solver，灵感来自 Torch's Combat Solver。
+[url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/docs/guide.zh-CN.md]玩家指南[/url]　·　[url=https://github.com/MOGUUUUUU/SpireSolver]源代码[/url]　·　[url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/THIRD-PARTY-NOTICES.zh-CN.md]致谢与许可[/url]
 
-[h2]原版战斗中，两种模式差多少？[/h2]
-同一台 Ryzen 7 9700X，48 个相同的第一幕起点，每组独立搜索。只计入整场原版重放通过的胜局。
+[hr][/hr]
 
+[h2]English | SpireSolver[/h2]
+Combat solver for all four original Slay the Spire characters. Chinese UI.
 [list]
-[*]1 秒预算。自动 45 场，兼容 45 场，旧版 1.0.0 为 45 场。Engine Solver 1.0.27 和 2.0.0 分别为 37、36 场。
-[*]5 秒预算。自动 45 场，兼容 45 场，旧版 1.0.0 为 45 场。两款工坊对照依次为 42、45 场。
+[*][b]Combat planning[/b]　Plan from any turn. See card order, targets and projected HP after combat.
+[*][b]Permanent gains[/b]　In Fast mode, set an HP budget for each type of gain.
+[*][b]Potions[/b]　Set how much HP each potion should save, require its use or disable it.
+[*][b]Fast search[/b]　Use the first verified win or keep searching to save more HP.
+[*][b]Local simulation[/b]　The game engine verifies each route. Auto-play one turn or the whole fight.
+[*][b]Card mods (experimental)[/b]　Auto mode selects Compatibility mode for supported packs.
 [/list]
 
-1 秒档下，自动和兼容的会话耗时中位数分别为 8.2 ms 和 242.8 ms，包括没找到胜局和继续优化的时间。第一条建议可能更早。这是同一开发版的两次独立测试，自动全部走极速，兼容全部走游戏引擎。单会话横测未启用对方的四核调度。
-
-兼容模式在第一条胜局通过复核后，还会尝试用剩余时间少掉血、少喝药。上次漏掉的 4 场，优化后给 1 秒就全部找回。对两档都赢下的 45 场，5 秒比 1 秒合计多保住 28 血。
-
-这些都是原版构造战斗。另用我们自己编写的测试卡牌验证了自动切换、重放和现场恢复，尚未实测工坊内容包。有限样本无法预测整局通关率。
-
-[url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/docs/workshop/comparison.zh-CN.md]查看工坊对比、测试条件和逐场记录[/url]
-
-[h2]安装和使用[/h2]
-订阅 ModTheSpire、BaseMod 和本 MOD。从 Steam 选择带 Mod 启动，勾选 BaseMod 和「尖塔求解 · SpireSolver」。请移走重复的手动安装包，关闭旧版 STS1 Engine Solver 和其他战斗求解器。无需配置 API Key。
-
-第一次用建议保留「自动搜索」，先关掉「自动执行」。想自己试几步，等动画结束后点「重新搜索」即可。
-
-[h2]先了解这些限制[/h2]
-适用于《杀戮尖塔》一代单机战斗。推演会读取隐藏牌序与随机状态。想保留未知抽牌的惊喜时，建议关闭求解器。有限时间内可能漏掉更好的打法，没找到胜局也不表示必败。修改战斗规则的 MOD 可能引起偏差。遇到问题可以在「设置」中导出日志，分享前请先检查内容。
-
-[h2]开源与反馈[/h2]
-[url=https://github.com/MOGUUUUUU/SpireSolver]GitHub 开源仓库[/url]　·　[url=https://github.com/MOGUUUUUU/SpireSolver/issues]报告问题[/url]
-
-如果尖塔求解帮你救回了一场难打的战斗，欢迎去 GitHub 点个 Star！游戏内「设置」里也能打开仓库。
-
-感谢 zck070718/sts1-engine-solver 的原版重放基础，以及 rank-Yu/sts2-solver 的界面设计参考。完整署名见仓库的第三方声明。
+[b]Setup[/b]　Subscribe to ModTheSpire, BaseMod and SpireSolver. Remove manual copies of STS1-Solver.jar or SpireSolver.jar. Launch with mods, enable BaseMod and SpireSolver, and disable other solvers.
+[b]Controls[/b]　Enable 自动搜索 for automatic search. For manual play, turn off 自动执行. Click 重新搜索 after animations finish to recalculate.
+[b]Limits[/b]　Uses hidden draw order and RNG state. No API key needed. Search may miss a win or a better route.
+[b]Mod support[/b]　Tested only on sample card packs. Mods that change combat rules or fail isolation checks are unsupported.
+[b]Bug reports[/b]　Export logs from 设置 and attach them to a [url=https://github.com/MOGUUUUUU/SpireSolver/issues]GitHub issue[/url].
+[url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/docs/guide.md]Player guide[/url]　·　[url=https://github.com/MOGUUUUUU/SpireSolver]Source code[/url]　·　[url=https://github.com/MOGUUUUUU/SpireSolver/blob/main/THIRD-PARTY-NOTICES.md]Credits and licenses[/url]
