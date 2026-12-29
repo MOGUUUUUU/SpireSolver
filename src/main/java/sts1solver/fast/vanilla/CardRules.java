@@ -11,7 +11,7 @@ public final class CardRules {
     private static final int TINGSHA=Integer.MIN_VALUE+2, JUGGERNAUT_HIT=Integer.MIN_VALUE+3;
     private static final int KITE=Integer.MIN_VALUE+4, DRAW_BATCH=Integer.MIN_VALUE+5;
     private static final int BEAT=Integer.MIN_VALUE+6, DEATH=Integer.MIN_VALUE+7;
-    private static final int RETURN_CARD=Integer.MIN_VALUE+8;
+    private static final int RETURN_CARD=Integer.MIN_VALUE+8, CREATE_CARD=Integer.MIN_VALUE+9;
 
     public static boolean supports(int kind) { return kind>0 && kind<=COUNT; }
 
@@ -410,6 +410,14 @@ public final class CardRules {
         vars.put("card.return."+vars.get("card.pending"),serial);
     }
 
+    // Dead Branch rolls during each exhaust, but MakeTempCardInHandAction
+    // runs after Burning Pact's draw or Fiend Fire's remaining random picks.
+    static void queueCreation(Combat c,int serial) {
+        later(c,CREATE_CARD);
+        Numbers vars=c.s.vars;
+        vars.put("card.create."+vars.get("card.pending"),serial);
+    }
+
     static void flush(Combat c) {
         Numbers vars=c.s.vars;
         if (!vars.has("card.pending")) return;
@@ -417,11 +425,14 @@ public final class CardRules {
             String key="card.pending."+i;
             int effect=vars.get(key);
             vars.remove(key);
-            if (effect==RETURN_CARD) {
-                key="card.return."+i;
+            if (effect==CREATE_CARD || effect==RETURN_CARD) {
+                key=(effect==CREATE_CARD?"card.create.":"card.return.")+i;
                 int id=vars.get(key);
                 vars.remove(key);
-                if (!c.s.ended && c.s.hand.n<10 && c.s.discard.remove(id)) c.addHand(id);
+                // A full hand sends a new card to discard. A returning
+                // card must stay in its original discard slot instead.
+                if (!c.s.ended && (effect==CREATE_CARD || c.s.hand.n<10 && c.s.discard.remove(id)))
+                    c.addHand(id);
                 continue;
             }
             // clearPostCombatActions retains block and Beat of Death's

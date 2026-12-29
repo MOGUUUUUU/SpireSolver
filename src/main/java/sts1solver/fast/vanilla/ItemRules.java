@@ -258,13 +258,21 @@ public final class ItemRules {
         }
     }
 
+    static void hitAshes(Combat c) {
+        if(c.s.relic(CHARONS_ASHES.id) && c.s.live()!=0) c.hitAll(null,3,Combat.THORNS);
+    }
+
     public static void onExhaust(Combat c,Face f) {
         State s=c.s;
         if(s.live()==0) return;
         // The ash attack goes to the top of the queue; the Branch samples
         // immediately on exhaust but places the generated card at the bottom.
         int made=s.relic(DEAD_BRANCH.id)?c.generate("CLASS"):0;
-        if(s.relic(CHARONS_ASHES.id)) c.hitAll(null,3,Combat.THORNS);
+        if(c.current!=0) {
+            if(made!=0) CardRules.queueCreation(c,made);
+            return;
+        }
+        hitAshes(c);
         if(made!=0 && s.live()!=0) {
             // Each ethereal card's Branch and Dark Embrace actions stay
             // interleaved behind the discard of the remaining hand.

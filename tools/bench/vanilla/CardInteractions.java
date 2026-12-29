@@ -59,6 +59,7 @@ public final class CardInteractions {
             p.currentBlock=24;
         }
         if (label.startsWith("puzzle-")) p.relics.add(new com.megacrit.cardcrawl.relics.CentennialPuzzle());
+        if (label.startsWith("branch-")) p.relics.add(new com.megacrit.cardcrawl.relics.DeadBranch());
         if (label.startsWith("tongs-")) p.relics.add(new com.megacrit.cardcrawl.relics.WarpedTongs());
         if (label.startsWith("tongs-horn")) {
             m.currentHealth=3;
@@ -260,6 +261,12 @@ public final class CardInteractions {
                 FEEL_NO_PAIN,DARK_EMBRACE,BURNING_PACT,END);
         line("fiend",hand(FEEL_NO_PAIN,DARK_EMBRACE,FIEND_FIRE,SENTINEL,STRIKE_R,DEFEND_R),
                 FEEL_NO_PAIN,DARK_EMBRACE,FIEND_FIRE,END);
+        deck("branch-pact",hand(CORRUPTION,BURNING_PACT,RAGE,OFFERING),hand(-POMMEL_STRIKE,DAZED),
+                CORRUPTION,BURNING_PACT);
+        line("branch-fiend",hand(FIEND_FIRE,BERSERK,STRIKE_R,DEFEND_R,BASH),FIEND_FIRE);
+        line("branch-embrace",hand(DARK_EMBRACE,SECOND_WIND,DEFEND_R,DEFEND_R),DARK_EMBRACE,SECOND_WIND);
+        line("branch-full",hand(-BURNING_PACT,STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,STRIKE_R,
+                STRIKE_R,STRIKE_R,STRIKE_R),BURNING_PACT);
         line("free-exhaust",hand(SEVER_SOUL,DEFEND_R),SEVER_SOUL,END);
         line("free-consume",hand(BURNING_PACT,DEFEND_R),BURNING_PACT,END);
         line("free-neglect",hand(STRIKE_R,DEFEND_R),STRIKE_R,END);

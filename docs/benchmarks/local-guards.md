@@ -1,16 +1,17 @@
 # 本地战斗回归
 
-在仓库根目录运行 `./verify.ps1 -Suite quick`。共检查 193 个固定胜局。`guards.csv` 记录 9 个基础胜局和 1 次安全拒绝，`native.csv` 记录 9 个历史退步起点，`local-guards.csv` 记录 16 个重建起点和 9 个局外收益用例。`encounter-guards.csv` 另含 [150 个独立战斗](encounter-guards.md)。复测已构建的 JAR 时可以只跑本地组，或指定一个名称。
+在仓库根目录运行 `./verify.ps1 -Suite quick`。共检查 194 个固定胜局。`guards.csv` 记录 9 个基础胜局和 1 次安全拒绝，`native.csv` 记录 9 个历史退步起点，`local-guards.csv` 记录 17 个重建起点和 9 个局外收益用例。`encounter-guards.csv` 另含 [150 个独立战斗](encounter-guards.md)。复测已构建的 JAR 时可以只跑本地组，或指定一个名称。
 
 ```powershell
 ./bench.ps1 -Mode local-guards
 ./bench.ps1 -Mode local-guards -Only lagavulin
 ./bench.ps1 -Mode local-guards -Only heart-turn3
 ./bench.ps1 -Mode local-guards -Only slavers-regen
+./bench.ps1 -Mode local-guards -Only collector-branch
 ./bench.ps1 -Mode local-guards -Only ritual
 ```
 
-[用例代码](../../tools/bench/vanilla/LocalGuards.java) 根据 2026 年 12 月 27 至 28 日的报告、跑塔记录和既有复现程序构造战斗。运行时无需原始压缩包或玩家存档。报告未完整记录的遗物计数和随机流使用固定值。因此成绩只在重建起点相同的条件下可比较。起点指纹包含战斗摘要、随机流、药水策略、进阶和数值状态哈希。指纹变化时先核对起点，再决定是否更新记录。
+[用例代码](../../tools/bench/vanilla/LocalGuards.java) 根据 2026 年 12 月 27 至 29 日的报告、跑塔记录和既有复现程序构造战斗。运行时无需原始压缩包或玩家存档。报告未完整记录的遗物计数和随机流使用固定值。因此成绩只在重建起点相同的条件下可比较。起点指纹包含战斗摘要、随机流、药水策略、进阶和数值状态哈希。指纹变化时先核对起点，再决定是否更新记录。
 
 | 报告时间 | 名称 | 起点 | 初始记录（结算前生命 / 消耗数 / 获胜回合） |
 |---|---|---|---|
@@ -27,6 +28,9 @@
 | 00:26:58 | `lagavulin-disabled` | 同一局面，禁用两瓶药 | 19 / 0 / 8 |
 | 01:18:21 | `heart`、`heart-turn3` | A13 观者，腐化之心，第 1、3 回合 | 38 / 1 / 10 |
 | 19:35:48 | `slavers-regen` | A20 猎人，第 25 层三奴隶，各有 5 层再生 | 2 / 1 / 9 |
+| 22:12:44 | `collector-branch` | A20 战士，第 33 层收藏家，枯木树枝与腐化 | 68 / 0 / 5 |
+
+`collector-branch` 从缩放仪回血后的 73/82 血起算，恐惧药水和力量药水均为智能用药。固定战士的完整生成池和火炬头生命随机流。旧版在第 49 步把枯木树枝生成的暴走放到了剑柄打击+和晕眩之前。另有四个逐步重放用例检查燃烧契约、恶魔之焰、黑暗之拥和满手牌时的生成顺序。初次自主胜局由燃烧之血回复 6 点，结算后为 74 血。
 
 `slavers-regen` 从第 1 回合 44/72 血起算，精炼混沌和敏捷药水均为智能用药。自主求解结束后，从相同起点单独重放一条参考路线。第 6 回合用刀刃之舞+和打击集火奴隶头子，第 8 回合剩 21 血获胜，只消耗精炼混沌。该成绩记入 `witnessHp` 和 `witnessTurn`，不参与自主求解评分。
 
@@ -48,7 +52,7 @@
 
 ## 按候选数复核
 
-`quick` 还运行 [30 个追踪起点](../../tests/loss-study.tsv)和 [30 个独立重放起点](../../tests/loss-replays.tsv)。后者包括 27 个历史重放分歧，以及三个更换种子后出现战损退步的起点。均保留原指纹、构筑和候选上限。求解器自行找路，先复核结果再读取参考动作。两组与 193 个计时胜局分开。重放通过仅验证路线合法，[战损对照](loss-reduction.md)单列已知退步与原始成绩。
+`quick` 还运行 [30 个追踪起点](../../tests/loss-study.tsv)和 [30 个独立重放起点](../../tests/loss-replays.tsv)。后者包括 27 个历史重放分歧，以及三个更换种子后出现战损退步的起点。均保留原指纹、构筑和候选上限。求解器自行找路，先复核结果再读取参考动作。两组与 194 个计时胜局分开。重放通过仅验证路线合法，[战损对照](loss-reduction.md)单列已知退步与原始成绩。
 
 ## 如何读成绩
 

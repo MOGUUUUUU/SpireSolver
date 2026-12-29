@@ -11,6 +11,7 @@ import com.megacrit.cardcrawl.potions.*;
 import com.megacrit.cardcrawl.powers.*;
 import com.megacrit.cardcrawl.random.Random;
 import com.megacrit.cardcrawl.ui.panels.EnergyPanel;
+import com.megacrit.cardcrawl.unlock.UnlockTracker;
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -30,6 +31,7 @@ import sts1solver.util.Log;
 public final class LocalGuards {
     private static final long WATCHER=-5785806405763922018L, IRONCLAD=-6514534059209808824L;
     private static final long SILENT=-716456677736894593L;
+    private static final long COLLECTOR=117702033407027858L+33;
     private static final String WATER="PureWater,Boot,Nunchaku,VioletLotus";
     private static final String LATE=WATER+",Vajra,Bag of Preparation,Sundial,Blood Vial,Membership Card,Runic Pyramid,Meat on the Bone,Pen Nib";
     private static final String EYE="Burning Blood,Bag of Preparation,Vajra,Snecko Eye";
@@ -170,6 +172,27 @@ public final class LocalGuards {
                     new BlessingOfTheForge(),new AncientPotion());
             p.gold=55;
             for(int i=0;i<3;i++) enemy(i).currentHealth=enemy(i).maxHealth=i==1?63:49;
+            break;
+        case "collector-branch":
+            p=room("Ironclad",20,COLLECTOR,73,82,"Collector",
+                    "Burning Blood,HornCleat,MawBank,Runic Dome,Whetstone,Torii,Membership Card,Dead Branch,Pantograph,Old Coin",
+                    "AscendersBane,Shrug It Off+,Defend_R,Strike_R+,True Grit",
+                    "Defend_R,Pommel Strike+,Inflame,Bloodletting+,Defend_R,Ghostly Armor+,Demon Form,Impervious,"+
+                    "Defend_R,Headbutt,Corruption+,Warcry+,Seeing Red,Pommel Strike+,Bash+,True Grit+,Strike_R+",
+                    new FearPotion(),new StrengthPotion());
+            p.gold=355;
+            p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=4;
+            p.getRelic("MawBank").counter=-2;
+            // Even the Collector's fixed HP advances the stream for Torch Heads.
+            AbstractDungeon.monsterHpRng=new Random(COLLECTOR);
+            AbstractDungeon.monsterHpRng.random(300,300);
+            // The disposable benchmark profile starts with nine red cards
+            // locked. Dead Branch in this run sampled the full Ironclad pool.
+            ArrayList<String> locked=UnlockTracker.lockedCards;
+            try {
+                UnlockTracker.lockedCards=new ArrayList<>();
+                com.megacrit.cardcrawl.core.CardCrawlGame.dungeon.initializeCardPools();
+            } finally { UnlockTracker.lockedCards=locked; }
             break;
         case "slavers-regen":
             p=room("TheSilent",20,8709788927121030807L+25,44,72,"Slavers",
@@ -601,7 +624,8 @@ public final class LocalGuards {
             suite.check("maw");
             suite.check("heart");
             suite.check("heart-turn3");
-            if(suite.count!=(suite.only.isEmpty()?25:1) || out.checkError())
+            suite.check("collector-branch");
+            if(suite.count!=(suite.only.isEmpty()?26:1) || out.checkError())
                 throw new AssertionError("Incomplete local results for "+suite.only);
             if(suite.only.isEmpty() || suite.only.startsWith("heart")) witnesses();
             if(suite.only.isEmpty() || suite.only.equals("parasite")) checkPublication();

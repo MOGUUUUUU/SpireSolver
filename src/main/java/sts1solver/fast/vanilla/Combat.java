@@ -616,12 +616,11 @@ public final class Combat {
             f=s.edit(serial); f.fadedAt=0; f.turnCost=f.cost;
         }
         s.exhaust.add(serial);
-        // Charon's Ashes hits at the top of the queue. Death actions
-        // it adds to the bottom are behind onExhaust's queued draws.
-        boolean ashes=current!=0 && s.relic("Charon's Ashes");
-        if(ashes) CardRules.onExhaust(this,f);
-        ItemRules.onExhaust(this,s.card(serial));
-        if(!ashes) CardRules.onExhaust(this,s.card(serial));
+        // During play, relic and power callbacks enqueue in that order.
+        // Ashes hits on top, but deaths it queues belong behind both.
+        ItemRules.onExhaust(this,f);
+        CardRules.onExhaust(this,s.card(serial));
+        if(current!=0) ItemRules.hitAshes(this);
     }
     public void scry(int n) {
         if(s.relic("GoldenEye")) n+=2;

@@ -94,7 +94,7 @@ function Invoke-CombatVerification {
         & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases all -Compiled -Jar "$run\solver.jar" |
             Tee-Object -FilePath "$run\card-interactions.txt" | Write-Output
         $cards=Select-String -LiteralPath "$run\card-interactions.txt" -Pattern 'CARD INTERACTIONS roots=(\d+) .* errors=0$'
-        if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 227 -or
+        if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 231 -or
             (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete card interactions or changed solver.' }
         & "$PSScriptRoot\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases Queue -RawDiscovery -Compiled -Jar "$run\solver.jar" |
             Tee-Object -FilePath "$run\end-turn-queue.txt" | Write-Output
