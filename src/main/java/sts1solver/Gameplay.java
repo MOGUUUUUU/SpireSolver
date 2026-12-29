@@ -74,10 +74,33 @@ public final class Gameplay {
     public static boolean canResumeSearch() { return parked != null; }
     public static boolean showBattlePanel() { return inRoomCombat() && !pauseMenuUp(); }
     public static String battleStatus() { return status == null || "idle".equals(status) ? "" : status; }
+    // Failed jobs clear the executable plan. Keep only their display data, never
+    // the failed route or the job's search tree, while that diagnostic is current.
+    public static final class SearchFailure {
+        public final String message, worldlines, elapsed;
+        private SearchFailure(String message, QuickSession job) {
+            this.message=message;
+            double ms=job==null?0:job.measuredMs();
+            worldlines=job==null?"":RouteMetrics.worldlines(job.workNodes(),ms);
+            elapsed=job==null?"":"已用 "+(long)(ms/1000)+" 秒";
+        }
+    }
+    private static SearchFailure lastFailure;
+    private static void searchFailed(String message, QuickSession job) {
+        status=message;
+        lastFailure=new SearchFailure(message,job);
+    }
+    public static SearchFailure searchFailure() {
+        return lastFailure!=null && lastFailure.message==status ? lastFailure : null;
+    }
     public static long searchElapsed() {
         return quick != null ? quick.elapsedMs() : deep != null ? deep.elapsedMs() : 0;
     }
     public static int searchNodes() { return deep != null ? deep.passNodes() : quickNodesForTest(); }
+    public static String searchWorldlines() {
+        if(quick!=null) return RouteMetrics.worldlines(quick.workNodes(),quick.measuredMs());
+        return RouteMetrics.worldlines(deep!=null?deep.workNodes():0,searchElapsed());
+    }
     public static String searchSpeed() {
         return quick != null ? RouteMetrics.speed(quick.workNodes(), quick.measuredMs())
                 : RouteMetrics.speed(Math.max(0,searchNodes()), searchElapsed());
@@ -201,6 +224,7 @@ public final class Gameplay {
     }
 
     private static void rememberRoot(String digest) {
+        lastFailure=null;
         executablePlan = null;
         routeRoot = position(digest);
         rootMode=mode;
@@ -689,7 +713,7 @@ public final class Gameplay {
             World.forceRestore();
             deep = null;
             sts1solver.ui.FrameStats.finishSearch();
-            status = "深度搜索无法启动: " + t;
+            searchFailed("深度搜索无法启动: " + t,null);
             Log.error("deep search start failed", t);
         }
         Hud.set(lines());
@@ -715,7 +739,7 @@ public final class Gameplay {
             deep = null;
             clearPreview();
             sts1solver.ui.FrameStats.finishSearch();
-            status = "深度搜索失败: " + t;
+            searchFailed("深度搜索失败: " + t,null);
             Log.error("deep search failed", t);
             Hud.set(lines());
             return;
@@ -762,7 +786,7 @@ public final class Gameplay {
         sts1solver.ui.FrameStats.finishSearch();
         Gameplay.noteSkeletonDiff("deep", skelBefore);
         if (r == null) {
-            status = "深度搜索没有结果";
+            searchFailed("深度搜索没有结果",job);
             Hud.set(lines());
             return;
         }
@@ -781,14 +805,15 @@ public final class Gameplay {
         if (!r.planVerified || !r.win) {
             plan = executablePlan = null;
             autopilot = autoplayArmed = false;
-            status = numericMessage;
+            if(job.paused()) status=numericMessage;
+            else searchFailed(numericMessage,job);
             Hud.set(lines());
             return;
         }
         // A forced potion must be present in the verified route.
         if (r.forcedUnsatisfied) {
             plan = null;
-            status = "按当前强制药水设置无解：搜到的线没有喝 " + PotionPolicy.mustUse();
+            searchFailed("按当前强制药水设置无解：搜到的线没有喝 " + PotionPolicy.mustUse(),job);
             Hud.set(lines());
             Log.warn("forced potions (m00448): deep search has no line satisfying " + PotionPolicy.mustUse());
             return;
@@ -1957,7 +1982,7 @@ public final class Gameplay {
             quick = null;
             sts1solver.ui.FrameStats.finishSearch();
             autoplayArmed = false;
-            status = "solve failed: " + error;
+            searchFailed("solve failed: " + error,null);
             Hud.set(lines());
             Log.error("solve failed", error);
         }
@@ -2063,7 +2088,7 @@ public final class Gameplay {
             sts1solver.ui.FrameStats.finishSearch();
             Gameplay.clearPreview();
             Gameplay.clearTierViews();
-            status = "计算失败: " + t;
+            searchFailed("计算失败: " + t,null);
             Log.error("quick search failed", t);
             Hud.set(lines());
             return;
@@ -2511,7 +2536,7 @@ public final class Gameplay {
         }
         if (r == null) {
             autoplayArmed = false;
-            status = "计算没有结果";
+            searchFailed("计算没有结果",job);
             Hud.set(lines());
             return;
         }
@@ -2566,7 +2591,8 @@ public final class Gameplay {
             quickIsReplan=false;
             quickReason=null;
             if ("mismatch".equals(job.numericStatus()) && key!=null) PlanCache.remove(key);
-            status=job.diagnostic();
+            if(wasPaused) status=job.diagnostic();
+            else searchFailed(job.diagnostic(),job);
             Log.info("search: "+status+" | "+job.planningSummary());
             Hud.set(lines());
             return;

@@ -1,6 +1,8 @@
 package sts1solver.ui;
 
 import java.awt.*;
+import java.awt.geom.Path2D;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,8 +17,8 @@ import sts1solver.fast.vanilla.GrowthPolicy.Source;
  * See THIRD-PARTY-NOTICES.md for the MIT notices.
  */
 final class BattleView {
-    static final int BG=0x101216, SURFACE=0x191c22, RAISED=0x23272f, HOVER=0x2b3039,
-        BORDER=0x3a404a, LINE=0x2a2f38, BLUE=0x5c9fc7, WHITE=0xeef1f6, SOFT=0xb8c0cc,
+    static final int BG=0x101217, SURFACE=0x191c22, RAISED=0x23272f, HOVER=0x2b3039,
+        BORDER=0x343b47, LINE=0x2a2f38, BLUE=0x5c9fc7, WHITE=0xeef1f6, SOFT=0xb8c0cc,
         MUTED=0x858f9f, GOLD=0xd6a34c, RED=0xe26666, GREEN=0x69b77d,
         ATTACK=0xd96363, SKILL=0x5b91d1, POWER=0xd7a84f, POTION=0x55b9a5, CHOICE=0xff8533;
     static final int GAP=12, SIDE=272+GAP;
@@ -31,18 +33,19 @@ final class BattleView {
         boolean owns(Source source) { return (owned & (1<<source.ordinal()))!=0; }
         int width=820, height=440, scroll, sideScroll, current, memory, limit, opacity=96;
         boolean collapsed, search, play, settling, ready, autoSearch, autoPlay, won, paused, refine, hasPlan, guide;
-        String side="", hover="", outcome="", status="", message="", details="", notice="", speed="";
+        String side="", hover="", outcome="", status="", message="", details="", elapsed="", notice="";
         String export="导出日志", dropdown="", menuBottle="";
         boolean linkFailed;
-        String engine="自动";
+        float starGlow=-1f;
         int mode;
         int seconds, pace, menuScroll=-1;
-        boolean potionsAllowed=true;
+        boolean potionsAllowed=true, showAvatar=true;
         boolean noWin;
         RouteMetrics summary;
         List<Bottle> bottles = new ArrayList<>();
         List<Turn> turns = new ArrayList<>();
         boolean goldFirst;
+        String hint() { return notice.isEmpty()?details:notice; }
         void closeMenu() { dropdown=menuBottle=""; menuScroll=-1; }
     }
     private static final String BROKEN_SHIELD="\uE000";
@@ -67,10 +70,14 @@ final class BattleView {
     private static final class Pill {
         final String text;
         final int color, step;
-        int x,y,w;
+        final boolean end;
+        int x,y,w,h;
+        List<String> lines;
         Pill(String text,int color,int step) {
-            this.text=text;
-            this.color=color;
+            int split=text.startsWith("药水槽 ")?text.indexOf(" · "):-1;
+            this.text=split>4?text.substring(4,split)+"号"+text.substring(split):text;
+            this.color=split>4?POTION:color;
+            this.end=text.equals("结束回合");
             this.step=step;
         }
     }
@@ -102,6 +109,7 @@ final class BattleView {
         }
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS,RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         panel(w,h);
         header(w);
         if (!s.collapsed) body(w,h);
@@ -118,7 +126,8 @@ final class BattleView {
         if (!s.side.isEmpty()) {
             origin=w+GAP;
             g.translate(origin,0);
-            sidebar(SIDE-GAP,s.side.equals("settings")?Math.min(h,322):h);
+            int settingsHeight=s.dropdown.equals("seconds")?336:s.dropdown.equals("pace")?328:302;
+            sidebar(SIDE-GAP,s.side.equals("settings")?Math.min(h,settingsHeight):h);
             if(menu!=null) dropdown(h);
         }
         g.dispose();
@@ -129,163 +138,389 @@ final class BattleView {
     }
     private Color color(int rgb) { return new Color(rgb); }
     private void hit(String name,int x,int y,int w,int h) { areas.add(new Area(name,x+origin,y,w,h)); }
+    private static Color alpha(int rgb,int a) { return new Color((a<<24)|rgb,true); }
     private void panel(int w,int h) {
-        g.setColor(new Color(16,18,22,255*s.opacity/100));
-        g.fillRoundRect(0,0,w,h,16,16);
+        int opacity=255*s.opacity/100;
+        g.setPaint(new GradientPaint(0,0,alpha(0x161920,opacity),0,h,alpha(BG,opacity)));
+        g.fillRoundRect(0,0,w,h,20,20);
+        Shape clip=g.getClip();
+        g.clip(new RoundRectangle2D.Float(1,1,w-2,h-2,18,18));
+        g.setColor(alpha(0xffffff,4));
+        g.fillRect(1,1,w-2,52);
+        g.setPaint(new LinearGradientPaint(0,0,w,0,new float[]{0,.4f,1},
+                new Color[]{alpha(BLUE,140),alpha(0xffffff,41),alpha(0xffffff,8)}));
+        g.fillRect(1,1,w-2,2);
+        g.setColor(alpha(0xffffff,20));
+        g.fillRect(0,53,w,1);
+        g.setClip(clip);
         g.setColor(color(BORDER));
-        g.drawRoundRect(0,0,w-1,h-1,16,16);
+        g.drawRoundRect(0,0,w-1,h-1,20,20);
         hit("panel",0,0,w,h);
     }
     private void box(int x,int y,int w,int h,int radius,int fill,int stroke) {
-        g.setColor(color(fill));
-        g.fillRoundRect(x,y,w,h,radius*2,radius*2);
-        if(stroke!=fill) {
-            g.setColor(color(stroke));
+        box(x,y,w,h,radius,color(fill),stroke==fill?null:color(stroke));
+    }
+    private void box(int x,int y,int w,int h,int radius,Paint fill,Color stroke) {
+        if(fill!=null) {
+            g.setPaint(fill);
+            g.fillRoundRect(x,y,w,h,radius*2,radius*2);
+        }
+        if(stroke!=null) {
+            g.setColor(stroke);
             g.drawRoundRect(x,y,w-1,h-1,radius*2,radius*2);
         }
     }
-    private FontMetrics metrics(int size) {
-        g.setFont(font.deriveFont(size==16?Font.BOLD:Font.PLAIN,(float)size));
-        return g.getFontMetrics();
+    private void surface(int x,int y,int w,int h) {
+        box(x,y,w,h,8,alpha(0xffffff,6),alpha(0xffffff,18));
     }
-    // Reserve one full-width space per icon. Java 8 cannot mix emoji and Chinese
-    // glyphs reliably in a single physical font.
-    private static final Font EMOJI=new Font("Segoe UI Emoji",Font.PLAIN,14);
-    private static final String[] ICONS={"⚔","🛡","🧪","⚡",BROKEN_SHIELD};
-    private static final int[] ICON_COLORS={0xffb76e,0x83bfff,0x60d8b6,GOLD,RED};
-    private static final String[] FALLBACK={"攻","防","药","能","破"};
-    private static String iconSpaces(String value) {
-        for(String icon:ICONS) if(value.contains(icon)) value=value.replace(icon,"　");
-        return value;
-    }
-    private void icons(String value,int left,int cy,FontMetrics fm) {
-        int size=fm.getFont().getSize();
-        Font emoji=EMOJI.deriveFont((float)size);
-        for(int k=0;k<ICONS.length;k++) {
-            String icon=ICONS[k];
-            for(int i=value.indexOf(icon);i>=0;i=value.indexOf(icon,i+icon.length())) {
-                int x=left+fm.stringWidth(iconSpaces(value.substring(0,i)));
-                if(icon.equals(BROKEN_SHIELD)) {
-                    // Two shield fragments with a transparent zigzag crack.
-                    Graphics2D shield=(Graphics2D)g.create();
-                    shield.translate(x,cy-size/2);
-                    shield.scale(size/14.0,size/14.0);
-                    shield.setColor(color(RED));
-                    shield.fillPolygon(new int[]{1,7,5,7,4,2,1},new int[]{2,0,7,7,12,9,6},7);
-                    shield.fillPolygon(new int[]{9,13,13,11,7,6,10,7},new int[]{1,2,6,10,14,13,5,5},8);
-                    shield.dispose();
-                    continue;
-                }
-                boolean available=emoji.canDisplay(icon.codePointAt(0));
-                g.setFont(available?emoji:fm.getFont());
-                g.setColor(color(ICON_COLORS[k]));
-                String glyph=available?icon:FALLBACK[k];
-                Rectangle bounds=g.getFont().createGlyphVector(g.getFontRenderContext(),glyph).getPixelBounds(null,0,0);
-                g.drawString(glyph,x+(size-bounds.width)/2-bounds.x,cy-bounds.height/2-bounds.y);
-            }
+    private static final Font MONO=numberFont();
+    private static Font numberFont() {
+        for(String name:new String[]{"Consolas","Cascadia Mono","JetBrains Mono"}) {
+            Font candidate=new Font(name,Font.PLAIN,14);
+            if(candidate.getFamily().equalsIgnoreCase(name)) return candidate;
         }
-        g.setFont(fm.getFont());
+        return new Font(Font.MONOSPACED,Font.PLAIN,14);
+    }
+    private FontMetrics metrics(int size,boolean bold) {
+        return g.getFontMetrics(font.deriveFont(bold?Font.BOLD:Font.PLAIN,(float)size));
+    }
+    private static boolean digit(char c) { return c>='0' && c<='9'; }
+    private static boolean numeric(String str,int i) {
+        char c=str.charAt(i);
+        return digit(c) || ((c=='.' || c==',' || c=='+' || c=='-') &&
+                i+1<str.length() && digit(str.charAt(i+1)));
+    }
+
+    // Use the same font runs for measuring and painting. Keep Chinese units in YaHei.
+    private int runs(String str,FontMetrics fm,int x,int cy,int tint,int number) {
+        int start=x;
+        for(int i=0;i<str.length();) {
+            boolean numeric=numeric(str,i);
+            int end=i+1;
+            while(end<str.length() && numeric(str,end)==numeric) end++;
+            String run=str.substring(i,end);
+            FontMetrics face=numeric?g.getFontMetrics(MONO.deriveFont(fm.getFont().getStyle(),fm.getFont().getSize2D()+1)):fm;
+            if(tint>=0) {
+                g.setFont(face.getFont());
+                g.setColor(color(numeric?number:tint));
+                g.drawString(run,x,cy+(fm.getAscent()-fm.getDescent())/2);
+            }
+            x+=face.stringWidth(run);
+            i=end;
+        }
+        return x-start;
+    }
+    private int width(String str,FontMetrics fm) {
+        return runs(str,fm,0,0,-1,-1);
     }
     private void text(String str,int x,int cy,int w,int size,int tint,int align) {
-        text(str,x,cy,w,size,tint,align,"");
+        label(str,x,cy,w,metrics(size,size==16),tint,tint,align);
     }
-    private void text(String str,int x,int cy,int w,int size,int tint,int align,String damage) {
+    private int fittingPrefix(String str,int room,FontMetrics fm) {
+        int lo=0, hi=str.codePointCount(0,str.length());
+        while(lo<hi) {
+            int mid=(lo+hi+1)/2;
+            if(width(str.substring(0,str.offsetByCodePoints(0,mid)),fm)<=room) lo=mid;
+            else hi=mid-1;
+        }
+        return str.offsetByCodePoints(0,lo);
+    }
+    private void label(String str,int x,int cy,int w,FontMetrics fm,int tint,int number,int align) {
         if(str.isEmpty() || w<10) return;
-        FontMetrics fm=metrics(size);
-        String original=str;
-        str=iconSpaces(str);
-        boolean hasIcons=!original.equals(str);
-        int visible=str.length();
-        if(fm.stringWidth(str)>w) {
-            int i=0;
-            while(i<str.length() && fm.stringWidth(str.substring(0,i+1)+"…")<=w) i++;
-            visible=i;
-            str=str.substring(0,i)+"…";
+        int length=width(str,fm);
+        if(length>w) {
+            str=str.substring(0,fittingPrefix(str,w-fm.stringWidth("…"),fm))+"…";
+            length=width(str,fm);
         }
-        int left=x+(w-fm.stringWidth(str))*align/2, base=cy+(fm.getAscent()-fm.getDescent())/2;
-        if(hasIcons) {
-            int count=str.codePointCount(0,visible);
-            icons(original.substring(0,original.offsetByCodePoints(0,count)),left,cy,fm);
-        }
-        damage=iconSpaces(damage);
-        int mark=damage.isEmpty()?-1:str.indexOf(damage);
-        g.setColor(color(tint));
-        if(mark<0) {
-            g.drawString(str,left,base);
+        runs(str,fm,x+(w-length)*align/2,cy,tint,number);
+    }
+
+    // Java 8 emoji support varies by installation. Draw the four columns in a 14px grid.
+    private void bottle(int x,int cy,int ink) {
+        g.setColor(color(ink));
+        g.fillRoundRect(x+4,cy-7,6,2,2,2);
+        g.fillRect(x+5,cy-5,4,4);
+        g.fillOval(x+2,cy-3,10,10);
+        g.setColor(color(0x16433e));
+        g.fillArc(x+3,cy-2,8,8,0,180);
+        g.setColor(color(0xb1f3de));
+        g.fillOval(x+4,cy+2,2,2);
+    }
+    private void stat(String cell,int x,int cy,FontMetrics fm) {
+        if(cell.isEmpty()) {
+            g.setColor(alpha(0xffffff,48));
+            g.fillOval(x+10,cy-1,3,3);
             return;
         }
-        String prefix=str.substring(0,mark);
-        g.drawString(prefix,left,base);
-        left+=fm.stringWidth(prefix);
-        g.setColor(color(RED));
-        g.drawString(damage,left,base);
-        g.setColor(color(tint));
-        g.drawString(str.substring(mark+damage.length()),left+fm.stringWidth(damage),base);
+        boolean broken=cell.startsWith(BROKEN_SHIELD);
+        Graphics2D icon=(Graphics2D)g.create();
+        icon.translate(x,cy-7);
+        if(broken) {
+            icon.setColor(color(RED));
+            icon.fillPolygon(new int[]{1,7,5,7,4,2,1},new int[]{2,0,7,7,12,9,6},7);
+            icon.fillPolygon(new int[]{9,13,13,11,7,6,10,7},new int[]{1,2,6,10,14,13,5,5},8);
+        } else if(cell.startsWith("🛡")) {
+            icon.setColor(color(0x83bfff));
+            icon.fillPolygon(new int[]{1,7,13,12,7,2},new int[]{2,0,2,9,14,9},6);
+        } else if(cell.startsWith("⚡")) {
+            icon.setColor(color(GOLD));
+            icon.fillPolygon(new int[]{6,12,8,13,3,6,1},new int[]{0,0,5,5,14,8,8},7);
+        } else if(cell.startsWith("⚔")) {
+            icon.setColor(color(0xffb76e));
+            for(int i=0;i<2;i++) {
+                icon.fillPolygon(new int[]{0,4,11,9,1},new int[]{0,1,9,11,4},5);
+                icon.setStroke(new BasicStroke(1.7f));
+                icon.drawLine(8,12,12,8);
+                icon.drawLine(10,10,13,13);
+                icon.translate(14,0);
+                icon.scale(-1,1);
+            }
+        } else {
+            bottle(x,cy,0x60d8b6);
+        }
+        icon.dispose();
+        int ink=broken?RED:WHITE;
+        runs(cell.substring(cell.indexOf(' ')+1),fm,x+18,cy,ink,ink);
+    }
+    private int statWidth(String cell,FontMetrics fm) {
+        return cell.isEmpty()?0:18+width(cell.substring(cell.indexOf(' ')+1),fm);
     }
     private void button(String id,String name,int x,int y,int w,boolean enabled) {
         boolean selected=id.equals(s.side) || id.equals(s.goldFirst?"goldFirst":"hpFirst");
         boolean hover=enabled && id.equals(s.hover);
-        boolean stop=id.equals("stop") || id.equals("halt");
         box(x,y,w,34,6,!enabled?SURFACE:hover?HOVER:selected?0x233949:RAISED,
-            !enabled?LINE:stop?RED:hover||selected?BLUE:BORDER);
-        text(name,x+4,y+17,w-8,14,!enabled?MUTED:stop?RED:selected?BLUE:WHITE,1);
+            !enabled?LINE:hover||selected?BLUE:BORDER);
+        text(name,x+4,y+17,w-8,14,!enabled?MUTED:selected?BLUE:WHITE,1);
         if(enabled) hit(id,x,y,w,34);
+    }
+    private void tool(String id,String name,int x,int w,int dot) {
+        boolean active=id.equals(s.side), hover=id.equals(s.hover);
+        box(x,13,w,30,7,active?alpha(BLUE,hover?70:48):alpha(0xffffff,hover?22:8),
+                active?color(BLUE):alpha(0xffffff,hover?52:26));
+        if(dot!=0) {
+            g.setColor(color(dot));
+            g.fillOval(x+11,25,6,6);
+        }
+        text(name,x+(dot==0?0:11),28,w-(dot==0?0:11),13,active?0xb3e2ff:0xc7d0dd,1);
+        hit(id,x,13,w,30);
     }
     private void header(int w) {
         hit("drag",0,0,w,54);
-        text("尖塔求解",14,29,90,16,WHITE,0);
-        text(s.engine,94,29,40,14,BLUE,0);
-        text(s.speed,134,29,w-408,13,SOFT,0);
-        button("potion","药水",w-262,12,54,true);
-        button("growth","成长",w-200,12,54,true);
-        button("settings","设置",w-138,12,54,true);
-        button("fold",s.collapsed?"展开":"收起",w-76,12,64,true);
-        box(12,55,w-24,1,0,BORDER,BORDER);
+        box(16,20,4,16,2,BLUE,BLUE);
+        text("尖塔求解",30,28,90,16,0xf4f6fa,0);
+        int right=w-14;
+        if(s.collapsed) {
+            text(s.status,112,28,106,13,s.noWin?RED:s.won?GREEN:BLUE,0);
+            tool("fold","展开",right-54,54,0);
+            right-=62;
+        }
+        tool("potion","药水",right-202,64,s.potionsAllowed?POTION:0);
+        tool("growth","成长",right-130,64,s.owned!=0?GREEN:0);
+        tool("settings","设置",right-58,58,0);
+    }
+
+    private final class Chip {
+        final String caption;
+        final int accent, ink, w;
+        final FontMetrics fm;
+        Chip(String caption,int accent,int ink,FontMetrics fm) {
+            this.caption=caption;
+            this.accent=accent;
+            this.ink=ink;
+            this.fm=fm;
+            w=width(caption,fm)+(accent==POTION?34:18);
+        }
+        int draw(int right,int cy,int available) {
+            int span=Math.min(available,w), x=right-span;
+            box(x,cy-11,span,22,6,alpha(accent,accent==0xffffff?13:accent==GREEN?33:31),
+                    accent==0xffffff?null:alpha(accent,76));
+            if(accent==POTION) bottle(x+8,cy,POTION);
+            int offset=accent==POTION?25:9;
+            label(caption,x+offset,cy,span-offset-8,fm,ink,accent==0xffffff?0xffffff:ink,0);
+            return x-7;
+        }
+    }
+    private int summary(int w) {
+        RouteMetrics m=s.summary;
+        int size=w<620?12:13, right=w-23, room=right-92;
+        FontMetrics fm=metrics(size,true);
+        List<Chip> chips=new ArrayList<>();
+        Chip potion=null;
+        if(m!=null) {
+            chips.add(new Chip(m.turns+" 回合",0xffffff,0xdce2ec,fm));
+            chips.add(new Chip(m.lossText(),m.loss>0?RED:GREEN,m.loss>0?RED:0x99dfb0,fm));
+            int gold=m.goldDelta();
+            if(gold!=0) chips.add(new Chip("金币 "+(gold>0?"+":"")+gold,GOLD,0xf0c277,fm));
+            if(m.potions>0) {
+                String names=m.potionNames;
+                String count=m.potions+(m.hasPassiveUse()?" 次":" 瓶");
+                String caption=names.isEmpty()?"用药 "+count:
+                        m.potions==1?names+" ×1":count+" · "+names;
+                potion=new Chip(caption,POTION,0x86e2cf,fm);
+                chips.add(potion);
+            }
+            if(m.endHp>=0) chips.add(new Chip("剩余 "+m.endHp+" HP",GREEN,0xbaf0c5,fm));
+        }
+        int total=-7;
+        for(Chip chip:chips) total+=chip.w+7;
+        // Keep HP on the first line when a long list of bottles needs its own row.
+        List<Chip> second=new ArrayList<>();
+        while(total>room && !chips.isEmpty()) {
+            Chip moved=potion!=null?potion:chips.get(chips.size()-1);
+            chips.remove(moved);
+            second.add(moved);
+            total-=moved.w+7;
+            potion=null;
+        }
+        boolean wrap=!second.isEmpty();
+        int cy=wrap?77:83;
+        surface(12,wrap?60:65,w-24,wrap?58:36);
+        text("路线摘要",23,cy,65,13,0x8e99ab,0);
+        if(m==null) text(s.outcome,92,cy,room,size+1,s.noWin?RED:s.won?GREEN:s.search?SOFT:GOLD,2);
+        int edge=right;
+        for(int i=second.size()-1;i>=0;i--) edge=second.get(i).draw(edge,cy+24,edge-23);
+        for(int i=chips.size()-1;i>=0;i--) right=chips.get(i).draw(right,cy,room);
+        return wrap?124:110;
     }
     private void body(int w,int h) {
-        int size=w<620?13:14;
-        boolean wrap=s.summary!=null && !s.summary.potionNames.isEmpty() &&
-                metrics(size).stringWidth(s.outcome)>w-150;
-        int extra=wrap?14:0;
-        box(12,65,w-24,36+extra,6,SURFACE,LINE);
-        text("当前路线摘要",22,83+extra/2,105,14,WHITE,0);
-        String damage=s.summary!=null && s.summary.loss>0?s.summary.lossText():"";
-        text(wrap?s.summary.budget(false):s.outcome,128,wrap?79:83,w-150,size,
-                s.noWin?RED:s.won?GREEN:s.search?SOFT:GOLD,2,damage);
-        if(wrap) text(s.summary.potionNames,128,100,w-150,13,POTION,2);
-        Turn active=routes(w,h-292-extra,110+extra);
+        int top=summary(w);
+        Turn active=routes(w,h-182-top,top);
         int y=h-174;
-        box(12,y,w-24,51,6,SURFACE,LINE);
-        box(22,y+7,82,23,4,RAISED,LINE);
-        text(s.status,22,y+18,82,13,s.noWin?RED:s.search?BLUE:s.won?GREEN:GOLD,1);
+        surface(12,y,w-24,51);
+        int ink="求解失败".equals(s.status)?RED:"已最优".equals(s.status)?GREEN:
+                "可执行".equals(s.status)?0xffd568:BLUE;
+        String hint=s.hint();
+        int mid=y+(hint.isEmpty()?25:16);
+        int badge=width(s.status,metrics(14,false))+38;
+        g.setColor(new Color(ink | 0x18000000,true));
+        g.fillRoundRect(22,mid-13,badge,26,24,24);
+        g.setColor(new Color(ink | 0x50000000,true));
+        g.drawRoundRect(22,mid-13,badge-1,25,24,24);
+        g.setColor(color(ink));
+        g.fillOval(33,mid-4,8,8);
+        text(s.status,48,mid,badge-38,14,ink,0);
         int edge=w-24;
         if(s.play && !s.search && !s.settling && active!=null)
             edge=executionStats(active,w,y);
-        text(s.message,116,y+18,edge-118,15,s.noWin && s.message.contains("未找到胜局")?RED:WHITE,0);
-        text(s.notice.isEmpty()?s.details:s.notice,24,y+38,edge-24,13,s.notice.isEmpty()?SOFT:GOLD,0);
-        box(12,h-115,w-24,1,0,BORDER,BORDER);
+        int x=22+badge+(w<660?14:20);
+        int split=s.message.indexOf(" · ");
+        boolean stats=s.message.startsWith("已遍历 ") && split>0;
+        String first=stats?s.message.substring(0,split):s.message;
+        String rate=stats?s.message.substring(split+3):"";
+        int gap=w<660?10:19;
+        FontMetrics fm=metrics(15,false);
+        for(int size=15;size>12;size--) {
+            int needed=width(first,fm)+(stats?2*gap+width(rate,fm):0)
+                    +(s.elapsed.isEmpty()?0:gap+width(s.elapsed,fm));
+            if(needed<=edge-x) break;
+            fm=metrics(size-1,false);
+        }
+        int right=edge;
+        if(!s.elapsed.isEmpty()) {
+            int time=width(s.elapsed,fm);
+            label(s.elapsed,edge-time,mid,time,fm,0x98a3b5,0xd2dae6,2);
+            right-=time+gap;
+        }
+        if(stats) {
+            int rateWidth=width(rate,fm);
+            int divider=Math.min(x+width(first,fm)+gap,right-rateWidth-gap);
+            label(first,x,mid,divider-gap-x,fm,SOFT,WHITE,0);
+            box(divider,mid-7,1,14,0,BORDER,BORDER);
+            label(rate,divider+gap,mid,rateWidth,fm,SOFT,WHITE,0);
+        } else {
+            int messageInk=s.noWin && s.message.contains("未找到胜局")?RED:WHITE;
+            label(first,x,mid,right-x,fm,messageInk,messageInk,0);
+        }
+        int hintSize=width(hint,metrics(13,false))>edge-24?12:13;
+        text(hint,24,y+39,edge-24,hintSize,s.notice.isEmpty()?SOFT:GOLD,0);
+        g.setColor(alpha(0xffffff,20));
+        g.fillRect(12,h-115,w-24,1);
     }
     // Keep the executing turn visible even when the route is scrolled elsewhere.
     private int executionStats(Turn turn,int w,int y) {
         int size=w<660?14:17, gap=w<660?10:20;
         int x=w-28;
-        FontMetrics fm=metrics(size);
+        FontMetrics fm=metrics(size,true);
         for(int j=turn.columns.length-1;j>=0;j--) {
             String cell=turn.columns[j];
             if(cell.isEmpty()) continue;
-            int width=fm.stringWidth(iconSpaces(cell));
-            x-=width;
-            text(cell,x,y+26,width,size,cell.startsWith(BROKEN_SHIELD)?RED:WHITE,0);
+            x-=statWidth(cell,fm);
+            stat(cell,x,y+26,fm);
             x-=gap;
         }
-        int titleWidth=metrics(14).stringWidth(turn.title);
+        int titleWidth=width(turn.title,metrics(14,false));
         if(x-titleWidth>=340) {
             x-=titleWidth;
-            text(turn.title,x,y+26,titleWidth,14,BLUE,0);
+            text(turn.title,x,y+26,titleWidth,14,0x7ac0eb,0);
             x-=gap;
         }
         box(x,y+10,1,31,0,BORDER,BORDER);
         return x-10;
+    }
+    private static final BasicStroke DASHED=new BasicStroke(1,BasicStroke.CAP_ROUND,
+            BasicStroke.JOIN_ROUND,1,new float[]{4,4},0);
+    private void measureAction(Pill p,int size,int room) {
+        boolean next=p.step==s.current;
+        int pad=p.end?31:p.color==POTION?(next?41:32):26;
+        FontMetrics fm=metrics(size,next);
+        p.w=width(p.text,fm)+pad;
+        p.h=28;
+        p.lines=null;
+        if(p.w<=room) return;
+        // A single unusually long card and target can exceed the entire actions column.
+        p.w=room;
+        p.lines=new ArrayList<>();
+        String rest=p.text;
+        while(!rest.isEmpty()) {
+            int end=fittingPrefix(rest,room-pad,fm);
+            if(end==0) break;
+            int target=rest.indexOf(" → ");
+            if(end<rest.length() && target>0 && target+2<=end) end=target+2;
+            p.lines.add(rest.substring(0,end));
+            rest=rest.substring(end).trim();
+        }
+        p.h+=Math.max(0,p.lines.size()-1)*18;
+    }
+    private void action(Pill p,int y,int size,boolean next) {
+        boolean past=p.step>=0 && p.step<s.current;
+        int x=p.x, top=y+p.y, cy=top+p.h/2;
+        int accent=p.end?0xaecce1:p.color;
+        int ink=next?0xffffff:past?MUTED:p.end?0x9ca6b6:p.color==POTION?0xd7f5ee:WHITE;
+        if(next) {
+            box(x-2,top-2,p.w+4,p.h+4,8,alpha(accent,18),null);
+            box(x,top,p.w,p.h,6,alpha(accent,56),color(accent));
+        } else if(p.end) {
+            Stroke before=g.getStroke();
+            g.setStroke(DASHED);
+            box(x,cy-13,p.w,26,6,null,alpha(MUTED,100));
+            g.setStroke(before);
+        } else if(p.color==POTION) {
+            box(x,top,p.w,p.h,6,alpha(POTION,23),alpha(POTION,76));
+        } else {
+            box(x,top,p.w,p.h,6,alpha(0xffffff,11),alpha(0xffffff,24));
+        }
+        int offset=16;
+        if(next) {
+            g.setColor(color(accent));
+            g.fillPolygon(new int[]{x+7,x+13,x+7},new int[]{cy-5,cy,cy+5},3);
+            offset=18;
+        } else if(p.end) {
+            // Return arrow without relying on a font-specific glyph.
+            g.setColor(color(ink));
+            g.drawPolyline(new int[]{x+18,x+18,x+8,x+11,x+8,x+11},
+                    new int[]{cy-4,cy+1,cy+1,cy-2,cy+1,cy+4},6);
+            offset=23;
+        } else if(p.color!=POTION) {
+            int bar=past?MUTED:p.color;
+            box(x+7,cy-7,3,14,2,bar,bar);
+        }
+        if(p.color==POTION) {
+            bottle(x+(next?16:7),cy,POTION);
+            offset=next?33:24;
+        }
+        FontMetrics fm=metrics(size,next);
+        if(p.lines==null) runs(p.text,fm,x+offset,cy,ink,ink);
+        else for(int i=0;i<p.lines.size();i++) runs(p.lines.get(i),fm,x+offset,top+14+18*i,ink,ink);
     }
     private Turn routes(int w,int view,int top) {
         int y=0;
@@ -298,35 +533,44 @@ final class BattleView {
         int n=s.turns.size(), active=-1;
         int[] heights=new int[n];
         // Measure the full route so scrolling and empty potion cells never shift icons.
-        int left=104, gap=w<700?8:14;
+        int size=w<700?13:14, flow=w<700?10:16;
+        int left=104, gap=w<700?8:15;
         int[] widths=new int[4];
-        FontMetrics statsFont=metrics(13);
+        FontMetrics statsFont=metrics(14,true), titleFont=metrics(size,true);
         for(Turn t:s.turns) {
+            left=Math.max(left,40+width(t.title,titleFont));
             for(int j=0;j<widths.length;j++)
-                widths[j]=Math.max(widths[j],statsFont.stringWidth(iconSpaces(t.columns[j])));
+                widths[j]=Math.max(widths[j],statWidth(t.columns[j],statsFont));
         }
-        int end=w-32;
-        for(int width:widths) if(width>0) end-=width+gap;
-        int focus=0;
-        FontMetrics fm=metrics(14);
+        int statsRight=w-30, statsLeft=statsRight;
+        for(int width:widths) if(width>0) statsLeft-=width+gap;
+        boolean hasStats=statsLeft!=statsRight;
+        if(hasStats) statsLeft-=6;
+        int end=statsLeft-(hasStats?10:0);
+        int focus=0, focusHeight=28;
         for(int i=0;i<n;i++) {
             Turn row=s.turns.get(i);
-            int x=left, py=8;
-            int line=34;
+            int x=left, py=8, lineHeight=28;
             for(Pill p:row.pills) {
-                p.w=Math.min(end-left,fm.stringWidth(p.text)+26);
-                if(x+p.w>end) {x=left;py+=line;}
-                p.x=x; p.y=py; x+=p.w+6;
+                measureAction(p,size,end-left);
+                if(x+p.w>end) {
+                    x=left;
+                    py+=lineHeight+6;
+                }
+                lineHeight=p.h;
+                p.x=x; p.y=py; x+=p.w+flow;
                 if(p.step>=0 && p.step<=s.current) {
                     active=i;
                     focus=y+py;
+                    focusHeight=p.h;
                 }
             }
-            heights[i]=py+line+2;
+            heights[i]=py+lineHeight+8;
             y+=heights[i]+8;
         }
         maxScroll=Math.max(0,y-8-view);
-        int scroll=Math.max(0,Math.min(maxScroll,s.scroll<0?focus-16:s.scroll));
+        int margin=Math.max(0,Math.min(16,(view-focusHeight)/2));
+        int scroll=Math.max(0,Math.min(maxScroll,s.scroll<0?focus-margin:s.scroll));
         actualScroll=scroll;
         Shape clip=g.getClip();
         g.clipRect(12,top,w-24,view);
@@ -337,26 +581,34 @@ final class BattleView {
                 boolean current=i==active;
                 Turn t=s.turns.get(i);
                 if(i<active) g.setComposite(AlphaComposite.SrcOver.derive(.55f));
-                box(12,y,w-32,rh,6,current?RAISED:SURFACE,current?0x395363:LINE);
-                if(current) box(20,y+8,3,rh-16,1,BLUE,BLUE);
-                int mid=y+rh/2;
-                text(t.title,32,mid,left-40,14,current?BLUE:WHITE,0);
-                int x=end;
-                for(int j=0;j<widths.length;j++) {
-                    if(widths[j]==0) continue;
-                    x+=gap;
-                    String cell=t.columns[j];
-                    text(cell,x,mid,widths[j],13,cell.startsWith(BROKEN_SHIELD)?RED:WHITE,0);
-                    x+=widths[j];
+                if(current) {
+                    box(12,y,w-32,rh,8,new GradientPaint(12,y,alpha(BLUE,36),w-20,y,color(0x1b1f27)),
+                            color(0x3a566b));
+                    box(20,y+9,3,rh-18,2,BLUE,BLUE);
+                } else surface(12,y,w-32,rh);
+                // A wrapped turn may be taller than the viewport. Keep its label
+                // and statistics alongside the visible actions as the user scrolls.
+                int visibleTop=Math.max(y,top), visibleBottom=Math.min(y+rh,top+view);
+                int mid=visibleBottom-visibleTop>=36?(visibleTop+visibleBottom)/2:y+rh/2;
+                int titleInk=current?0x7ac0eb:0xc4ccd8;
+                label(t.title,32,mid,left-40,metrics(size,current),titleInk,titleInk,0);
+                if(hasStats) {
+                    box(statsLeft,mid-14,statsRight-statsLeft,28,6,alpha(0,51),alpha(0xffffff,13));
+                    int x=statsLeft+gap/2+3;
+                    for(int j=0;j<widths.length;j++) {
+                        if(widths[j]==0) continue;
+                        stat(t.columns[j],x,mid,statsFont);
+                        x+=widths[j]+gap;
+                    }
                 }
                 for(Pill p:t.pills) {
-                    boolean next=p.step==s.current && current;
-                    boolean past=p.step>=0 && p.step<s.current;
-                    int py=y+p.y;
-                    int ph=28;
-                    box(p.x,py,p.w,ph,4,next?BG:RAISED,next?p.color:current?BORDER:LINE);
-                    box(p.x+8,py+7,3,ph-14,0,past?MUTED:p.color,past?MUTED:p.color);
-                    text(p.text,p.x+16,py+14,p.w-21,14,next?p.color:past?MUTED:WHITE,0);
+                    if(y+p.y+p.h<=top+4 || y+p.y>=top+view-4) continue;
+                    if(p.x>left) {
+                        int cx=p.x-flow/2, cy=y+p.y+14;
+                        g.setColor(color(0x556070));
+                        g.drawPolyline(new int[]{cx-2,cx+1,cx-2},new int[]{cy-3,cy,cy+3},3);
+                    }
+                    action(p,y,size,p.step==s.current && current);
                 }
                 g.setComposite(AlphaComposite.SrcOver);
             }
@@ -371,34 +623,78 @@ final class BattleView {
         return active<0?null:s.turns.get(active);
     }
     private void toggle(String id,String label,int y,boolean on,boolean enabled) {
+        toggle(id,label,y,on,enabled,80);
+    }
+    private void toggle(String id,String label,int y,boolean on,boolean enabled,int x) {
         text(label,14,y+17,64,14,enabled?WHITE:MUTED,0);
-        box(80,y+7,38,20,10,on?BLUE:BORDER,enabled && s.hover.equals(id)?WHITE:BORDER);
-        box(on?101:83,y+10,14,14,7,enabled?WHITE:MUTED,enabled?WHITE:MUTED);
-        if(enabled) hit(id,12,y,110,34);
+        box(x,y+7,38,20,10,on?BLUE:BORDER,enabled && s.hover.equals(id)?WHITE:BORDER);
+        box(x+(on?21:3),y+10,14,14,7,enabled?WHITE:MUTED,enabled?WHITE:MUTED);
+        if(enabled) hit(id,12,y,x+30,34);
+    }
+    private void command(String id,String name,int x,int cy,int w,boolean enabled) {
+        boolean turn=id.equals("turn"), battle=id.equals("battle");
+        boolean warning=id.equals("halt") || id.equals("stop");
+        boolean primary=turn || battle || id.equals("halt");
+        boolean hover=enabled && id.equals(s.hover);
+        int h=primary?40:32;
+        int ink=warning?0xff9898:turn?0xc9f7e8:battle?0xd0ecff:0xd8dee8;
+        int fill=warning?RED:turn?0x48a88c:battle?BLUE:0xffffff;
+        int opacity=warning?39:turn?46:battle?41:13;
+        Color border=warning?alpha(RED,165):turn?alpha(0x60ccaa,133):
+                battle?alpha(0x6eb3de,122):alpha(0xffffff,28);
+        box(x,cy-h/2,w,h,8,enabled?alpha(fill,opacity+(hover?23:0)):color(SURFACE),
+                enabled?border:color(LINE));
+        if(!enabled) ink=MUTED;
+        label(name,x+4,cy,w-8,metrics(14,primary && enabled),ink,ink,1);
+        if(enabled) hit(id,x,cy-h/2,w,h);
     }
     private void footer(int w,int h) {
-        int y=s.collapsed?65:h-105;
-        toggle("autoSearch","自动搜索",y,s.autoSearch,true);
-        toggle("autoPlay","自动执行",y+42,s.autoPlay,s.autoSearch && !s.settling);
-        if(s.search) button("stop","停止搜索",136,y,112,true);
+        int cy=s.collapsed?103:h-69;
+        // Reserve the sprite's full footprint even while it is hidden.
+        int right=s.collapsed?w-14:BattleAvatar.left(w)-12;
+        int pad=Math.min(32,12+Math.max(0,right-464)/12);
+        int aux=118+2*pad;
+        int searchWidth=Math.min(132,88+Math.max(0,right-464)/5);
+        int execute=aux+searchWidth+2*pad;
+        int span=Math.min(352,right-execute);
+        g.setColor(alpha(0xffffff,20));
+        g.fillRect(118+pad,cy-31,1,62);
+        g.fillRect(execute-pad,cy-31,1,62);
+        toggle("autoSearch","自动搜索",cy-37,s.autoSearch,true);
+        toggle("autoPlay","自动执行",cy+3,s.autoPlay,s.autoSearch && !s.settling);
+        boolean refine=s.hasPlan && s.refine && !s.paused && s.ready && !s.play && !s.settling;
+        boolean editable=!s.play && !s.settling;
+        if(s.search) command("stop","停止搜索",aux,cy,searchWidth,true);
         else {
-            if(!s.hasPlan || s.paused) button("search",s.paused?"继续搜索":"开始搜索",136,y,112,!s.play && !s.settling);
-            if(s.hasPlan) button("restart","重新搜索",s.paused?256:136,y,112,!s.play && !s.settling);
-            if(s.refine && !s.paused && s.ready && !s.play && !s.settling) button("refine","继续优化",256,y,132,true);
+            boolean two=s.hasPlan && (s.paused || refine);
+            int first=two?cy-20:cy;
+            if(!s.hasPlan || s.paused)
+                command("search",s.paused?"继续搜索":"开始搜索",aux,first,searchWidth,editable);
+            if(s.hasPlan) command("restart","重新搜索",aux,s.paused?cy+20:first,searchWidth,editable);
+            if(refine) command("refine","继续优化",aux,cy+20,searchWidth,true);
         }
-        if(s.play) button("halt","停止执行",136,y+42,112,true);
+        if(s.play) command("halt","停止执行",execute,cy,span,true);
         else {
-            button("turn","执行本回合",136,y+42,112,s.ready && !s.settling);
-            button("battle","执行本场战斗",256,y+42,132,s.ready && !s.settling);
+            int turnWidth=(span-10)/2-7;
+            command("turn","执行本回合",execute,cy,turnWidth,s.ready && !s.settling);
+            command("battle","执行本场战斗",execute+turnWidth+10,cy,span-turnWidth-10,s.ready && !s.settling);
         }
-        if(s.collapsed) {
-            text(s.status,396,y+16,w-412,13,s.noWin?RED:s.won?GREEN:BLUE,2);
-            return;
+        if(s.collapsed) return;
+        String heap="堆内存  "+s.memory+" / "+s.limit+" MB";
+        FontMetrics fm=metrics(13,false);
+        int start=26+runs(heap,fm,14,h-17,0x8e99ab,0xb5c2d2);
+        int track=Math.min(300,right-start);
+        double ratio=Math.min(1.0,(double)s.memory/Math.max(1,s.limit));
+        int used=(int)Math.round(track*ratio);
+        int fill=ratio>=.9?RED:ratio>=.75?GOLD:0x597b96;
+        box(start,h-19,track,4,2,alpha(0xffffff,23),null);
+        if(used>0) box(start,h-19,used,4,2,fill,fill);
+        if(s.showAvatar) {
+            int x=BattleAvatar.left(w)+BattleAvatar.SIZE/2, y=BattleAvatar.top(h)+44;
+            g.setPaint(new RadialGradientPaint(x,y,46,new float[]{0,1},
+                    new Color[]{alpha(BLUE,41),alpha(BLUE,0)}));
+            g.fillRect(x-46,y-46,92,92);
         }
-        int used=Math.min(w-254,(int)((long)(w-254)*s.memory/Math.max(1,s.limit)));
-        text("游戏堆内存   "+s.memory+" / "+s.limit+" MB",14,h-16,216,13,SOFT,0);
-        box(230,h-20,w-254,8,4,RAISED,RAISED);
-        if(used>0) box(230,h-20,used,8,4,BLUE,BLUE);
     }
     private static final int[] SECONDS=Budget.secondsOptions();
     private static final int[] ALLOWED={1,0}, MODES={0,1,2}, HP=new int[100];
@@ -482,14 +778,84 @@ final class BattleView {
         select("seconds",s.seconds,SECONDS,x,60,110,true);
         text("出牌间隔",16,125,w-148,14,WHITE,0);
         select("pace",s.pace,AutoPace.PROFILE_MS,x,108,110,true);
-        text("诊断日志",16,173,w-148,14,WHITE,0);
-        button("export",s.export,x,156,110,!s.export.equals("导出中…"));
-        box(14,201,w-28,1,0,LINE,LINE);
-        text(s.linkFailed?"请手动访问下方地址":"喜欢的话，点个 Star 吧",14,226,w-125,13,s.linkFailed?GOLD:WHITE,0);
-        button("repository","打开 GitHub",w-110,209,94,true);
-        text(REPOSITORY,14,257,w-28,12,BLUE,0);
-        text("时限下次搜索生效，首领战翻倍。",14,h-40,w-28,13,SOFT,0);
-        text("「立即」加速结算，0 ms 仅取消间隔。",14,h-18,w-28,13,SOFT,0);
+        toggle("avatar","显示头像",156,s.showAvatar,true,w-54);
+        text("诊断日志",16,221,w-148,14,WHITE,0);
+        button("export",s.export,x,204,110,!s.export.equals("导出中…"));
+        // The time menus would leave the bottom control clipped behind them.
+        if("seconds".equals(menu) || "pace".equals(menu)) return;
+        g.setColor(alpha(0xffffff,18));
+        g.fillRect(14,248,w-28,1);
+        starButton(w);
+    }
+    private static int mix(int a,int b,float t) {
+        return Math.round(a+(b-a)*t);
+    }
+    private static Color blend(int from,int to,float t,int alphaValue) {
+        int r=mix((from>>16)&0xff,(to>>16)&0xff,t);
+        int gr=mix((from>>8)&0xff,(to>>8)&0xff,t);
+        int b=mix(from&0xff,to&0xff,t);
+        return new Color(r,gr,b,Math.max(0,Math.min(255,alphaValue)));
+    }
+    private void starButton(int w) {
+        boolean hover="repository".equals(s.hover) && s.dropdown.isEmpty();
+        float raw=s.starGlow>=0f?Math.max(0f,Math.min(1f,s.starGlow)):(hover?1f:0f);
+        float p=1f-(1f-raw)*(1f-raw)*(1f-raw);
+        int bx=14, by=256, bw=w-28, bh=34, cy=by+bh/2;
+        Color fill=p<=0.01f?alpha(0xffffff,6):blend(0x1f242d,0x3a3019,p,Math.round(140+50*p));
+        Color stroke=p<=0.01f?alpha(0xffffff,22):blend(0x3b4350,0xffd568,p,Math.round(90+110*p));
+        box(bx,by,bw,bh,8,fill,stroke);
+        hit("repository",bx,by,bw,bh);
+        String prompt=s.linkFailed?"无法打开浏览器":"喜欢的话，点个 Star 吧";
+        FontMetrics fm=metrics(13,false);
+        int textW=fm.stringWidth(prompt);
+        float centerX=bx+bw/2f;
+        float targetStarX=bx+(bw-(22+textW))/2f+8f;
+        float shift=s.linkFailed?1f:p;
+        float starX=centerX+(targetStarX-centerX)*shift;
+        float outer=8.2f+1.5f*p, inner=outer*0.44f;
+        if(p>0.01f) {
+            float halo=15f+11f*p;
+            g.setPaint(new RadialGradientPaint(starX,cy,halo,new float[]{0f,0.55f,1f},
+                    new Color[]{alpha(0xffdf78,Math.round(96*p)),alpha(0xd6a34c,Math.round(32*p)),alpha(0xd6a34c,0)}));
+            g.fillOval(Math.round(starX-halo),Math.round(cy-halo),Math.round(halo*2),Math.round(halo*2));
+        }
+        Path2D.Double star=new Path2D.Double();
+        for(int i=0;i<10;i++) {
+            double rad=Math.toRadians(-90+i*36);
+            double r=(i&1)==0?outer:inner;
+            double px=starX+Math.cos(rad)*r, py=cy+Math.sin(rad)*r;
+            if(i==0) star.moveTo(px,py); else star.lineTo(px,py);
+        }
+        star.closePath();
+        if(p>0.01f) {
+            int fillA=Math.round(255*p);
+            g.setPaint(new GradientPaint(starX,cy-outer,alpha(0xfff2ad,fillA),starX,cy+outer,alpha(0xe0a236,fillA)));
+            g.fill(star);
+        }
+        Stroke prev=g.getStroke();
+        g.setStroke(new BasicStroke(1.45f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+        g.setColor(blend(0x8e99ab,0xffe484,p,255));
+        g.draw(star);
+        if(p>0.12f) {
+            float sp=(p-0.12f)/0.88f;
+            g.setStroke(new BasicStroke(1.2f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+            g.setColor(alpha(0xffe894,Math.round(210*sp)));
+            for(int i=0;i<4;i++) {
+                double rad=Math.toRadians(45+i*90);
+                double r0=outer+2.2+1.2*sp, r1=r0+2.8*sp;
+                g.drawLine((int)Math.round(starX+Math.cos(rad)*r0),(int)Math.round(cy+Math.sin(rad)*r0),
+                        (int)Math.round(starX+Math.cos(rad)*r1),(int)Math.round(cy+Math.sin(rad)*r1));
+            }
+        }
+        g.setStroke(prev);
+        float textAlpha=s.linkFailed?1f:Math.max(0f,(p-0.15f)/0.85f);
+        if(textAlpha>0.02f) {
+            int tx=Math.round(starX+outer+7f);
+            int base=cy+(fm.getAscent()-fm.getDescent())/2;
+            g.setFont(fm.getFont());
+            g.setColor(alpha(s.linkFailed?GOLD:0xffe599,Math.round(245*textAlpha)));
+            g.drawString(prompt,tx,base);
+        }
     }
     private void potions(int w,int h) {
         boolean editable=!s.play && !s.settling;
@@ -511,9 +877,10 @@ final class BattleView {
             text("预期省血",104,y+40,60,13,smart?SOFT:MUTED,0);
             select("hp"+(i+1),bottle.hp,HP,168,y+23,86,active && smart);
         }
-        text(s.goldFirst?"盗贼战可能用药追回金币，胜利优先。":"智能仅在省血超过预期时用药，胜利优先。",14,h-33,w-28,12,SOFT,0);
-        text(s.dropdown.startsWith("hp")?"滚轮选择 0 至 99 HP":maxSide>0?
-                "滚轮查看更多药水    "+(start+1)+" / "+s.bottles.size():"修改后请重新搜索。",14,h-15,w-28,13,MUTED,0);
+        if(s.dropdown.startsWith("hp"))
+            text("滚轮选择 0 至 99 HP",14,h-15,w-28,13,MUTED,0);
+        else if(maxSide>0)
+            text("滚轮查看更多药水    "+(start+1)+" / "+s.bottles.size(),14,h-15,w-28,13,MUTED,0);
     }
     private void growth(int w,int h) {
         boolean editable=!s.play && !s.settling;
@@ -562,8 +929,7 @@ final class BattleView {
         boolean config=s.side.equals("settings");
         text(config?"求解模式":pot?"药水策略":"局外成长",14,29,172,16,WHITE,0);
         if(config) select("mode",s.mode,MODES,92,12,104,!s.play && !s.settling);
-        button("close","关闭",w-66,12,54,true);
-        box(12,55,w-24,1,0,BORDER,BORDER);
+        tool("close","关闭",w-66,54,0);
         if(config) settings(w,h);
         else if(pot) potions(w,h);
         else growth(w,h);
