@@ -4,10 +4,9 @@ package sts1solver.fast.vanilla;
  * combat state crosses this boundary, never a game action queue. */
 final class Round {
     private Round() {}
-    private static void endEffects(Combat c) {
+    private static void endTurnActions(Combat c) {
         State s=c.s;
         Unit p=s.player;
-        int beforeBlock=p.block;
         EnemyRules.flush(c);
         if(s.ended) return;
         // The game queues the current hand's end-turn cards before
@@ -15,29 +14,72 @@ final class Round {
         // damage can clear that queue or draw unrelated new cards.
         int queue=c.queueGeneration;
         int[] hand=s.hand.array();
-        ItemRules.endTurn(c);
-        if(s.ended) return;
-        // These powers use atEndOfTurnPreEndTurnCards, before Burn
-        // and the end-of-turn orb action are resolved.
-        c.gainBlock(p,p.power("Metallicize"));
-        c.gainBlock(p,p.power("Plated Armor"));
-        c.endTurnOrbs();
-        if(s.ended) {
-            // Constricted's DamageAction survives a last lightning kill.
-            EnemyRules.endPlayerTurn(c);
-            return;
+        // Pre-end-turn relics, powers and orbs queue their block reactions
+        // (Juggernaut, Wave of the Hand) behind already-queued ordinary
+        // actions (Nilry's Codex, orbs), but still ahead of cardQueue (Burn).
+        c.deferring=true;
+        try {
+            ItemRules.endTurn(c);
+            // These powers use atEndOfTurnPreEndTurnCards, before Burn
+            // and the end-of-turn orb action are resolved. Their
+            // GainBlockActions survive clearPostCombatActions even when
+            // Stone Calendar already ended the fight.
+            for(int i=0;i<p.powers.n;i++) {
+                String key=p.powers.keys[i];
+                if("Metallicize".equals(key) || "Plated Armor".equals(key))
+                    c.gainBlock(p,p.powers.values[i]);
+                else if("LikeWaterPower".equals(key) && "Calm".equals(s.stance))
+                    c.gainBlock(p,p.powers.values[i]);
+            }
+            // TriggerEndOfTurnOrbsAction was queued ahead of any block
+            // reactions (Juggernaut, Wave of the Hand), so it enqueues orb
+            // passives behind those reactions and ahead of anything those
+            // reactions enqueue (Gremlin Horn). Frost's GainBlockAction
+            // survives clearPostCombatActions if Juggernaut ends combat.
+            if(!s.ended && s.orbCount>0) {
+                for(int i=0;i<s.orbCount;i++) if(!"Plasma".equals(s.orbs[i].id))
+                    CardRules.enqueueOrbPassive(c,i);
+                if(s.relic("Cables") && !"Plasma".equals(s.orbs[0].id))
+                    CardRules.enqueueOrbPassive(c,0);
+            }
+        } finally {
+            c.deferring=false;
         }
+        CardRules.flush(c);
+        c.flushDeaths();
+        EnemyRules.flush(c);
+        if(s.ended) return;
+        // End-of-turn hand cards (Burn, Regret, Decay, Doubt, Shame, Pride)
+        // run during GameActionManager.callEndOfTurnActions(), BEFORE
+        // AbstractRoom.endTurn(). If they end combat (e.g. Burn -> Runic Cube
+        // -> Fire Breathing), room.endTurn() never runs so Constricted never queues.
+        CardTurns.endCards(c,hand,queue);
+        CardRules.flush(c);
+        c.flushDeaths();
+        EnemyRules.flush(c);
+        // Settle any delayed victory (e.g. Burn -> Runic Cube -> Fire Breathing
+        // killing Reptomancer) before AbstractRoom.endTurn() queues room powers
+        // such as Combust or Regen, while preserving multi-Burn losses inside endCards.
+        if(!c.liveOrReviving()) c.finishQueue();
+    }
+    private static void roomEndTurn(Combat c,int beforeBlock) {
+        State s=c.s;
+        Unit p=s.player;
         // AbstractRoom.endTurn puts DiscardAtEndOfTurnAction behind
         // the power actions, but ahead of new actions those enqueue.
         // E.g. an Orb killed by Combust returns its Stasis card only
         // after retained cards are back and discard has finished.
         c.turnBatch=true;
-        CardTurns.end(c,hand,queue);
-        if(s.ended) return;
+        CardTurns.endPowers(c);
+        if(s.ended) {
+            c.turnBatch=false;
+            EnemyRules.endPlayerTurn(c);
+            return;
+        }
         EnemyRules.endPlayerTurn(c);
-        if(s.ended) return;
+        if(s.ended) { c.turnBatch=false; return; }
         endPlayerPowers(c);
-        if(s.ended) return;
+        if(s.ended) { c.turnBatch=false; return; }
         // Removing an unused copy power refreshes the hand before
         // discarding. Otherwise the first discard only updates cards
         // still in hand, so Body Slam can retain its previous display.
@@ -48,10 +90,13 @@ final class Round {
     static void end(Combat c) {
         State s=c.s;
         Unit p=s.player;
-        endEffects(c);
+        int beforeBlock=p.block;
+        endTurnActions(c);
+        // A win in callEndOfTurnActions (e.g. Stone Calendar) skips
+        // AbstractRoom.endTurn, so even half-dead Darklings never act.
+        if(s.ended) return;
+        roomEndTurn(c,beforeBlock);
         if(s.ended) {
-            // An end-of-turn Lightning kill still reaches queueMonsters.
-            // An ordinary card kill never enters Round.end in the first place.
             EnemyRules.remainingRevives(c,s.enemies,0);
             return;
         }
@@ -60,7 +105,6 @@ final class Round {
         p.remove("Burst");
         p.remove("Amplify");
         p.remove("Double Tap");
-        p.reduce("Double Damage",1);
         // Corruption hands were reset before discard. Dark Embrace
         // draws from end-of-turn exhausts occur after that reset.
         if(!p.has("Corruption")) resetCost(s,s.hand);
@@ -68,7 +112,8 @@ final class Round {
         resetCost(s,s.draw);
         resetCost(s,s.exhaust);
         int draw=s.handSize+p.power("Draw")-(p.has("Draw Reduction")?1:0);
-        if(s.vars.has("card.skipEnemies")) s.vars.remove("card.skipEnemies");
+        boolean skip=s.vars.has("card.skipEnemies");
+        if(skip) s.vars.remove("card.skipEnemies");
         else {
             enemyRound(c);
             if(s.ended) return;
@@ -78,9 +123,8 @@ final class Round {
             roundTicks(s.player);
             p.reduce("DuplicationPower",1);
             s.player.remove("WaveOfTheHandPower");
-            s.player.remove("Flame Barrier");
         }
-        start(c,draw);
+        start(c,draw,!skip);
     }
     private static void endPlayerPowers(Combat c) {
         Unit p=c.player();
@@ -88,10 +132,6 @@ final class Round {
         // Dark Embrace can draw when Ethereal cards exhaust there.
         p.remove("No Draw");
         if(p.has("Ritual")) c.apply(p,"Strength",p.power("Ritual"));
-        if(p.has("Regeneration")) {
-            c.heal(p.power("Regeneration"));
-            p.reduce("Regeneration",1);
-        }
         temporary(c,p,"Flex","Strength",-1);
         temporary(c,p,"DexLoss","Dexterity",-1);
         temporary(c,p,"Shackled","Strength",1);
@@ -100,7 +140,7 @@ final class Round {
         if(!p.has(pending)) return;
         int amount=p.power(pending);
         p.remove(pending);
-        c.apply(p,power,amount*sign);
+        c.apply(p,p,power,amount*sign);
     }
     private static void resetCost(State s,Pile zone) {
         for(int i=0;i<zone.n;i++) {
@@ -119,6 +159,14 @@ final class Round {
         boolean refresh=p.has("Corruption");
         if(refresh) resetCost(s,s.hand);
         boolean keep=s.relic("Runic Pyramid") || p.has("Equilibrium");
+        if(p.has("Equilibrium")) {
+            // EquilibriumPower.atEndOfTurn marks every non-Ethereal card
+            // in hand retained so Establishment discounts them.
+            for(int i=0;i<s.hand.n;i++) {
+                Face f=s.card(s.hand.a[i]);
+                if(!f.ethereal && !f.retain) s.edit(f.serial).retain=true;
+            }
+        }
         if(!keep && p.power("Retain Cards")>0 && s.hand.n>0) {
             int[] picks=c.choose("HAND",s.hand.array(),0,Math.min(s.hand.n,p.power("Retain Cards")));
             // RetainCardsAction appends the chosen cards in click order,
@@ -169,14 +217,14 @@ final class Round {
             c.addHand(serial);
         }
         c.endingDiscard=false;
-        c.finishTurnBatch();
-        if(s.vars.has("card.exhaustQueue")) {
-            // The block and draw from Ethereal exhausts precede
-            // MonsterStartTurnAction. Their own triggers (Juggernaut,
-            // Fire Breathing, etc.) are appended behind that action.
-            c.turnDraw=!s.vars.has("card.skipEnemies");
-            CardRules.afterDiscard(c);
-            c.turnDraw=false;
+        c.turnBatch=false;
+        // AbstractRoom.endTurn's trailing action appends MonsterStartTurnAction
+        // behind everything already queued (Evolve, Fire Breathing, Ethereal
+        // exhaust triggers, death payloads), so only pre-boundary items run now.
+        if(s.vars.has("card.skipEnemies")) {
+            c.settleQueue();
+        } else {
+            c.flushDeferred(c.deferredCount());
         }
     }
     private static void tick(Unit u,String id) {
@@ -187,6 +235,7 @@ final class Round {
         tick(u,"Weakened"); tick(u,"Vulnerable"); tick(u,"Frail");
         tick(u,"NoBlockPower"); tick(u,"Draw Reduction");
         tick(u,"IntangiblePlayer"); tick(u,"Lockon");
+        tick(u,"Double Damage");
         u.reduce("Equilibrium",1);
     }
     private static void enemyRound(Combat c) {
@@ -194,18 +243,22 @@ final class Round {
         // Save the occupants. New monsters may be inserted before dead
         // enemies and are not in the original turn queue.
         Unit[] actors=s.enemies;
-        for(Unit m:actors) if(m.alive()) {
+        for(int i=0;i<actors.length;i++) {
+            Unit m=actors[i];
+            if(!m.alive()) continue;
             if(!m.has("Barricade")) m.block=0;
             if(m.has("Invincible")) m.set("Invincible",m.vars.get("Invincible.max",m.power("Invincible")));
             m.remove("Choked");
             EnemyRules.startTurn(c,m);
+            int poison=m.power("Poison");
+            if(poison>0) c.defer(CardRules.DEFER_POISON,i,poison);
         }
-        // MonsterStartTurnAction has removed old block and queued poison.
-        // The effects already waiting behind it resolve before poison.
+        // MonsterStartTurnAction has removed old block and queued poison
+        // behind everything already waiting in the queue. Transfers or other
+        // death triggers caused by earlier hits or poison land behind it.
         CardRules.afterDrawAction(c);
-        if(s.ended) { EnemyRules.remainingRevives(c,actors,0); return; }
-        c.poison(actors);
         EnemyRules.flush(c);
+        c.finishQueue();
         if(s.ended) { EnemyRules.remainingRevives(c,actors,0); return; }
         for(int i=0;i<actors.length;i++) {
             Unit m=actors[i];
@@ -237,7 +290,7 @@ final class Round {
         }
         c.checkEnd();
     }
-    private static void start(Combat c,int draw) {
+    private static void start(Combat c,int draw,boolean endOfRound) {
         State s=c.s;
         Unit p=s.player;
         s.playerTurn=true;
@@ -249,15 +302,15 @@ final class Round {
         s.vars.remove("echo.used");
         s.vars.remove("damageReceivedThisTurn");
         if(!p.has("Barricade") && !p.has("Blur")) p.block=s.relic("Calipers")?Math.max(0,p.block-15):0;
-        p.reduce("Blur",1);
-        // The queued stance change resolves after losing last turn's
-        // block. Mental Fortress grants block for this new turn.
+        if(endOfRound) p.reduce("Blur",1);
+        p.remove("Flame Barrier");
+        // DivinityStance.atStartOfTurn queues ChangeStanceAction before
+        // opening draw; Mental Fortress appends its GainBlockAction behind
+        // opening draw and post-draw relics, like Next Turn Block's triggers.
+        c.turnDraw=true;
         if("Divinity".equals(s.stance)) c.stance("Neutral");
         s.energy=(s.relic("Ice Cream")?s.energy:0)+s.recharge+p.power("Energized")+p.power("EnergizedBlue");
         p.remove("Energized"); p.remove("EnergizedBlue");
-        // Block from Next Turn Block and Horn Cleat queues Juggernaut
-        // behind the opening draw, including any split draw and shuffle.
-        c.turnDraw=true;
         if(p.has("Next Turn Block")) {
             c.gainBlock(p,p.power("Next Turn Block")); p.remove("Next Turn Block");
         }
@@ -266,23 +319,44 @@ final class Round {
         // The draw and post-draw relics are already queued when a
         // start-of-turn hit adds death rewards to the back of the queue.
         c.turnBatch=true;
+        // ForesightPower.atStartOfTurn checks drawPile.isEmpty() during the
+        // start-of-turn callback pass, before bottom-queued relic or power
+        // actions (Mercury Hourglass, Blasphemy -> Puzzle/Cube) resolve, and
+        // pushes EmptyDeckShuffleAction to the top of the action queue.
+        boolean foresightShuffle=p.has("WireheadingPower") && s.draw.n==0;
+        if(foresightShuffle) c.shuffle(true);
         ItemRules.startTurn(c);
-        if(s.ended) return;
-        CardRules.startTurn(c);
-        if(s.ended) return;
-        // Post-draw relic actions are already in the queue. A status
-        // drawn now appends Evolve and Fire Breathing behind them.
+        if(s.ended) {
+            // Hourglass can clear the normal draw and ScryAction, but
+            // Blasphemy already queued a DAMAGE action during callbacks.
+            if(foresightShuffle) ItemRules.onShuffle(c,true);
+            if(p.alive() && p.has("EndTurnDeath")) CardTurns.blasphemy(c);
+            c.turnDraw=false;
+            return;
+        }
+        CardRules.startTurn(c,foresightShuffle);
+        if(s.ended) { c.turnDraw=false; return; }
+        // Post-draw relics (Warped Tongs) run before post-draw powers
+        // (DrawCardNextTurnPower / Predator, Brutality, Tools Of The Trade).
+        // Bottom-queued reactions (Rushdown, Mayhem, opening Evolve) run after.
         c.draw(draw);
+        if(s.ended) { c.turnDraw=false; return; }
+        ItemRules.afterDraw(c);
+        if(s.ended) { c.turnDraw=false; return; }
         if(p.has("Draw Card")) {
             int amount=p.power("Draw Card"); p.remove("Draw Card");
             c.draw(amount);
         }
-        ItemRules.afterDraw(c);
-        c.finishTurnBatch();
+        if(s.ended) { c.turnDraw=false; return; }
+        CardRules.afterDraw(c);
+        if(s.ended) { c.turnDraw=false; return; }
         c.turnDraw=false;
+        c.finishTurnBatch();
         CardRules.afterDrawAction(c);
         if(s.ended) return;
-        CardRules.afterDraw(c);
         c.resolveImpulse();
+        if(!s.ended) c.playQueuedCards();
+        if(s.vars.has("card.weave") || s.vars.has("card.flurry"))
+            s.vars.put("card.returnReady",1);
     }
 }

@@ -7,11 +7,18 @@ import static sts1solver.fast.vanilla.CardOps.*;
  * A hook always operates on the active branch. No gameplay object is retained. */
 public final class CardRules {
     private CardRules() {}
-    private static final int RETURN_WEAVE=Integer.MIN_VALUE, RETURN_FLURRY=Integer.MIN_VALUE+1;
-    private static final int TINGSHA=Integer.MIN_VALUE+2, JUGGERNAUT_HIT=Integer.MIN_VALUE+3;
-    private static final int KITE=Integer.MIN_VALUE+4, DRAW_BATCH=Integer.MIN_VALUE+5;
-    private static final int BEAT=Integer.MIN_VALUE+6, DEATH=Integer.MIN_VALUE+7;
-    private static final int RETURN_CARD=Integer.MIN_VALUE+8, CREATE_CARD=Integer.MIN_VALUE+9;
+    private static final int DEFER_DRAW=1, DEFER_BLOCK=2, DEFER_FIRE_BREATHING=3;
+    private static final int DEFER_MELANGE=4, DEFER_JUGGERNAUT=5, DEFER_WEAK=6;
+    private static final int DEFER_TINGSHA=7, DEFER_KITE=8, DEFER_BEAT=9;
+    static final int DEFER_DEATH=10;
+    private static final int DEFER_RETURN_WEAVE=11, DEFER_RETURN_FLURRY=12;
+    private static final int DEFER_RETURN_CARD=13, DEFER_CREATE_CARD=14;
+    private static final int DEFER_NECRONOMICURSE=15, DEFER_SADISTIC=16;
+    private static final int DEFER_VOID=17, DEFER_HAND_DRILL=18;
+    private static final int DEFER_PAINFUL_STABS=19, DEFER_MAYHEM=21, DEFER_ORB_PASSIVE=22;
+    private static final int DEFER_DISPOSE_AUTO=23;
+    static final int DEFER_POISON=24;
+    private static final int DEFER_SPECIMEN=25, DEFER_ESCAPE=26;
 
     public static boolean supports(int kind) { return kind>0 && kind<=COUNT; }
 
@@ -125,7 +132,13 @@ public final class CardRules {
         if (f.type==Face.POWER) adjustCosts(s,FORCE_FIELD);
         int pain=0;
         for (int i=0;i<s.hand.n;i++) if (s.card(s.hand.a[i]).kind==PAIN) pain++;
-        for (int i=0;i<pain && !s.ended;i++) c.loseHp(1);
+        if (pain>0) {
+            // AbstractPlayer.useCard calculates damage and calls card.use()
+            // before Pain pushes LoseHPAction(1) to the top. Rupture/Red Skull
+            // Strength gained from Pain must not boost this card's DamageInfo.
+            c.snapshotStrength();
+            for (int i=0;i<pain && !s.ended;i++) c.loseHp(1);
+        }
     }
 
     public static void use(Combat c,Face f,Unit m) {
@@ -135,30 +148,31 @@ public final class CardRules {
         int image=p.power("After Image"),rage=f.type==Face.ATTACK?p.power("Rage"):0;
         int heat=f.type==Face.POWER?p.power("Heatsink"):0;
         int storm=f.type==Face.POWER?p.power("Storm"):0;
-        int cuts=p.power("Thousand Cuts"),panache=0;
+        int panache=0;
         if (p.has("Panache") && p.add("Panache",-1)==0) {
             p.set("Panache",5);
             panache=c.s.vars.get("card.panache");
         }
-        int choke=m==null?0:m.power("Choked");
-        if (f.kind<=WILD_STRIKE) CardIronclad.use(c,f,m);
-        else if (f.kind<=WRAITH_FORM) CardSilent.use(c,f,m);
-        else if (f.kind<=ZAP) CardDefect.use(c,f,m);
-        else if (f.kind<=WREATH_OF_FLAME) CardWatcher.use(c,f,m);
-        else CardColorless.use(c,f,m);
+        // ApplyPowerAction.<init> rewrites skill costs across all piles only
+        // when Corruption is newly applied; a duplicate Corruption card skips it.
+        if (f.kind==CORRUPTION && !p.has("Corruption")) c.rewriteCorruptionCosts();
+        // HeatsinkPower.onUseCard uses addToTop(DrawCardAction), so existing
+        // stacks draw before the played Power card's own ApplyPowerAction.
+        if (heat>0) c.draw(heat);
+        if (!c.s.ended) {
+            if (f.kind<=WILD_STRIKE) CardIronclad.use(c,f,m);
+            else if (f.kind<=WRAITH_FORM) CardSilent.use(c,f,m);
+            else if (f.kind<=ZAP) CardDefect.use(c,f,m);
+            else if (f.kind<=WREATH_OF_FLAME) CardWatcher.use(c,f,m);
+            else CardColorless.use(c,f,m);
+        }
         // GainBlockAction survives clearPostCombatActions and can block
         // the killing attack's final Sharp Hide or Beat of Death.
         if (image>0) c.gainBlock(p,image);
         if (rage>0) c.gainBlock(p,rage);
         if (c.s.ended) return;
-        if (heat>0) c.draw(heat);
         if (storm>0) CardDefect.channel(c,"Lightning",storm);
         if (panache>0) splash(c,panache);
-        if (cuts>0 && !c.s.ended) splash(c,cuts);
-        for (Unit enemy:c.s.enemies) if (enemy.alive() && enemy.has("Choked")) {
-            int hp=enemy==m?choke:enemy.power("Choked");
-            if (hp>0) c.hit(null,enemy,hp,Combat.HP_LOSS);
-        }
     }
 
     // WhirlwindAction and SkewerAction append their hits behind
@@ -244,15 +258,15 @@ public final class CardRules {
             // A forced end can discard the new card before the next
             // decision. Its last displayed damage travels with it.
             case BODY_SLAM: refreshCard(s,f,true); break;
-            case VOID_CARD: c.energy(-1); break;
+            case VOID_CARD: c.defer(DEFER_VOID,0,0); break;
             default: break;
         }
         if (f.type==Face.STATUS || f.type==Face.CURSE) {
             Numbers powers=s.player.powers;
             for (int i=0;i<powers.n;i++) {
                 String key=powers.keys[i];
-                if (f.type==Face.STATUS && "Evolve".equals(key)) enqueueDraw(c,powers.values[i]);
-                if ("Fire Breathing".equals(key)) enqueueDraw(c,-powers.values[i]);
+                if (f.type==Face.STATUS && "Evolve".equals(key)) c.defer(DEFER_DRAW,powers.values[i],0);
+                if ("Fire Breathing".equals(key)) c.defer(DEFER_FIRE_BREATHING,powers.values[i],0);
             }
         }
     }
@@ -262,60 +276,52 @@ public final class CardRules {
         // DrawCardAction fills its entire batch before triggerWhenDrawn's
         // addToTop actions resolve in reverse draw order.
         int[] ids=null;
-        for (int i=s.drawn.n-1;i>=start;i--) {
+        for (int i=s.drawn.n-1;i>=start && !s.ended;i--) {
             Face f=s.card(ids==null?s.drawn.a[i]:ids[i]);
             if (f.kind==ENDLESS_AGONY) {
                 String key="card.agony."+f.serial;
                 int copy=s.vars.get(key);
                 s.vars.remove(key);
                 if (c.player().has("MasterRealityPower")) s.upgrade(copy);
-                c.addHand(copy);
+                c.addCreatedHand(copy);
             }
             if (f.kind==DEUS_EX_MACHINA) {
                 if (ids==null) ids=s.drawn.array();
-                c.exhaust(f.serial);
-                make(c,MIRACLE,false,f.magic);
+                boolean wasDeferring=c.deferring;
+                c.deferring=true;
+                try { c.exhaust(f.serial); }
+                finally { c.deferring=wasDeferring; }
+                if (!s.ended) make(c,MIRACLE,false,f.magic);
             }
         }
     }
 
-    private static void enqueueDraw(Combat c,int effect) {
-        int index=c.s.vars.add("card.drawQueue",1);
-        c.s.vars.put("card.drawQueue."+index,effect);
-        // Evolve's draw goes behind UseCardAction. The just-played card
-        // can participate if the extra draw crosses a shuffle boundary.
-        if (index==1 && c.current!=0) later(c,DRAW_BATCH);
-    }
+    public static void enqueueScry(Combat c) { c.defer(DEFER_MELANGE,0,0); }
+    public static void enqueueAbacus(Combat c) { c.defer(DEFER_BLOCK,6,0); }
+    static void enqueueWeak(Combat c,Unit target,int amount) { later(c,DEFER_WEAK,c.s.slot(target),amount); }
+    public static void enqueueHandDrill(Combat c,Unit target) { later(c,DEFER_HAND_DRILL,c.s.slot(target),0); }
+    public static void enqueuePainfulStabs(Combat c) { later(c,DEFER_PAINFUL_STABS,0,0); }
+    public static void enqueueNirvana(Combat c) { later(c,DEFER_BLOCK,c.player().power("Nirvana"),0); }
+    static void enqueueMayhem(Combat c,Unit target) { later(c,DEFER_MAYHEM,c.s.slot(target),0); }
 
-    public static void enqueueScry(Combat c) { enqueueDraw(c,0); }
-    public static void enqueueAbacus(Combat c) { enqueueDraw(c,Integer.MIN_VALUE); }
+    static boolean survivesPostCombat(int kind) {
+        switch (kind) {
+            case DEFER_BLOCK:
+            case DEFER_FIRE_BREATHING:
+            case DEFER_JUGGERNAUT:
+            case DEFER_TINGSHA:
+            case DEFER_BEAT:
+            case DEFER_SADISTIC:
+            case DEFER_ORB_PASSIVE:
+            case DEFER_DISPOSE_AUTO:
+            case DEFER_POISON:
+                return true;
+            default: return false;
+        }
+    }
 
     public static void afterDrawAction(Combat c) {
-        if (c.current==0 && !c.turnDraw) resolveDrawQueue(c);
-    }
-
-    private static void resolveDrawQueue(Combat c) {
-        Numbers vars=c.s.vars;
-        if (!vars.has("card.drawQueue")) return;
-        // A split DrawCardAction interleaves Evolve, Fire Breathing and
-        // Melange at the shuffle boundary. Newly drawn statuses append
-        // their triggers behind the remaining work, never recursively.
-        boolean prior=c.drawing;
-        c.drawing=true;
-        try {
-            for (int i=1;i<=vars.get("card.drawQueue");i++) {
-                String key="card.drawQueue."+i;
-                int effect=vars.get(key);
-                vars.remove(key);
-                if (c.s.ended) continue;
-                if (effect>0) c.draw(effect);
-                else if (effect==Integer.MIN_VALUE) c.gainBlock(c.player(),6);
-                else if (effect==JUGGERNAUT_HIT) pending(c,effect);
-                else if (effect<0) splash(c,-effect);
-                else c.scry(3);
-            }
-            vars.remove("card.drawQueue");
-        } finally { c.drawing=prior; }
+        c.settleQueue();
     }
 
     public static void onDiscard(Combat c,Face f,boolean manual) {
@@ -334,7 +340,7 @@ public final class CardRules {
             moved.flightCost=moved.flightCost==Integer.MIN_VALUE?moved.turnCost:Math.max(0,moved.flightCost-1);
             moved.turnCost=moved.cost;
         }
-        if (f.kind==REFLEX) later(c,f.magic);
+        if (f.kind==REFLEX) later(c,DEFER_DRAW,f.magic,0);
         if (f.kind==TACTICIAN) c.energy(f.magic);
     }
 
@@ -343,16 +349,18 @@ public final class CardRules {
         // moveToExhaustPile refreshes the remaining non-retained hand
         // before the final discard. Spirit Shield counts those cards.
         if (c.endingDiscard && f.ethereal && c.s.hand.n>0) refresh(c);
-        if (p.has("Feel No Pain")) {
-            if (c.endingDiscard && f.ethereal) enqueueBranch(c,0);
-            else later(c,-p.power("Feel No Pain"));
+        Numbers powers=p.powers;
+        for (int i=0;i<powers.n;i++) {
+            String key=powers.keys[i];
+            if ("Feel No Pain".equals(key)) later(c,DEFER_BLOCK,powers.values[i],0);
+            else if ("Dark Embrace".equals(key) && c.liveOrReviving()) later(c,DEFER_DRAW,powers.values[i],0);
         }
-        if (p.has("Dark Embrace")) {
-            if (c.endingDiscard && f.ethereal) enqueueBranch(c,-p.power("Dark Embrace"));
-            else later(c,p.power("Dark Embrace"));
+        if (f.kind==SENTINEL) {
+            int gain=f.upgraded?3:2;
+            if (c.batchExhaust) c.pushTop(2,gain);
+            else c.energy(gain);
         }
-        if (f.kind==SENTINEL) c.energy(f.upgraded?3:2);
-        if (f.kind==NECRONOMICURSE) later(c,0);
+        if (f.kind==NECRONOMICURSE) later(c,DEFER_NECRONOMICURSE,0,0);
     }
 
     // End-of-turn exhaustion fires relics before powers for each card.
@@ -373,91 +381,139 @@ public final class CardRules {
             c.s.vars.remove(key);
             if (action==0) c.gainBlock(c.player(),c.player().power("Feel No Pain"));
             else if (c.s.ended) continue;
-            else if (action>0) c.addHand(action);
+            else if (action>0) c.addCreatedHand(action);
             else c.draw(-action);
         }
     }
 
-    // triggerOnManualDiscard and triggerOnExhaust can queue work behind the
-    // rest of the current card. In particular, Storm of Steel creates its
-    // Shivs before Reflex draws, and Burning Pact draws before the curse returns.
-    private static void later(Combat c,int effect) {
-        if (c.current==0 && !c.gambling) { pending(c,effect); return; }
-        int i=c.s.vars.add("card.pending",1);
-        c.s.vars.put("card.pending."+i,effect);
+    // Bottom-queued reactions append to Combat's local FIFO queue while a
+    // card, potion batch, or turn boundary is active, resolving in native order.
+    private static void later(Combat c,int kind,int arg1,int arg2) {
+        if (c.deferActive()) c.defer(kind,arg1,arg2);
+        else runDeferred(c,kind,arg1,arg2);
     }
 
-    static void queueReturn(Combat c,int serial) {
-        later(c,RETURN_CARD);
-        Numbers vars=c.s.vars;
-        vars.put("card.return."+vars.get("card.pending"),serial);
-    }
+    static void queueReturn(Combat c,int serial) { later(c,DEFER_RETURN_CARD,serial,0); }
 
     // Dead Branch rolls during each exhaust, but MakeTempCardInHandAction
     // runs after Burning Pact's draw or Fiend Fire's remaining random picks.
-    static void queueCreation(Combat c,int serial) {
-        later(c,CREATE_CARD);
-        Numbers vars=c.s.vars;
-        vars.put("card.create."+vars.get("card.pending"),serial);
-    }
+    static void queueCreation(Combat c,int serial) { later(c,DEFER_CREATE_CARD,serial,0); }
 
-    static void flush(Combat c) {
-        Numbers vars=c.s.vars;
-        if (!vars.has("card.pending")) return;
-        for (int i=1;i<=vars.get("card.pending");i++) {
-            String key="card.pending."+i;
-            int effect=vars.get(key);
-            vars.remove(key);
-            if (effect==CREATE_CARD || effect==RETURN_CARD) {
-                key=(effect==CREATE_CARD?"card.create.":"card.return.")+i;
-                int id=vars.get(key);
-                vars.remove(key);
-                // A full hand sends a new card to discard. A returning
-                // card must stay in its original discard slot instead.
-                if (!c.s.ended && (effect==CREATE_CARD || c.s.hand.n<10 && c.s.discard.remove(id)))
-                    c.addHand(id);
-                continue;
-            }
-            // clearPostCombatActions retains block and Beat of Death's
-            // DamageAction. Drain an abandoned draw queue without drawing.
-            boolean block=effect<0 && effect>DEATH;
-            if (!c.s.ended || effect==DRAW_BATCH || (block || effect==BEAT) && c.player().alive())
-                pending(c,effect);
-        }
-        vars.remove("card.pending");
-    }
+    private static void queueSadistic(Combat c,Unit u) { later(c,DEFER_SADISTIC,c.s.slot(u),0); }
 
-    public static void enqueueTingsha(Combat c) { later(c,TINGSHA); }
-    public static void enqueueBandages(Combat c) { later(c,-3); }
-    public static void enqueueKite(Combat c) { later(c,KITE); }
-    static void enqueueBeat(Combat c) { later(c,BEAT); }
+    static void flush(Combat c) { c.flushDeferred(); }
+
+    public static void enqueueTingsha(Combat c) { later(c,DEFER_TINGSHA,0,0); }
+    public static void enqueueBandages(Combat c) { later(c,DEFER_BLOCK,3,0); }
+    public static void enqueueKite(Combat c) { later(c,DEFER_KITE,0,0); }
+    public static void enqueueGremlinHorn(Combat c) { later(c,DEFER_KITE,0,0); later(c,DEFER_DRAW,1,0); }
+    static void enqueueSpecimen(Combat c,int amount) { later(c,DEFER_SPECIMEN,amount,0); }
+    static void enqueueEscape(Combat c,int slot) { later(c,DEFER_ESCAPE,slot,0); }
+    static void enqueueOrbPassive(Combat c,int index) { later(c,DEFER_ORB_PASSIVE,index,0); }
+    static void enqueueDisposeAuto(Combat c,int serial,boolean purge) { later(c,DEFER_DISPOSE_AUTO,serial,purge?1:0); }
+    static void enqueueBeat(Combat c) { later(c,DEFER_BEAT,0,0); }
     static boolean enqueueDeath(Combat c) {
-        if (c.current==0 && !c.gambling) return false;
-        later(c,DEATH);
+        if (!c.deferActive()) return false;
+        c.defer(DEFER_DEATH,0,0);
         return true;
     }
 
-    private static void pending(Combat c,int effect) {
-        if (effect==RETURN_WEAVE) returnFromDiscard(c,WEAVE);
-        else if (effect==RETURN_FLURRY) returnFromDiscard(c,FLURRY_OF_BLOWS);
-        else if (effect==KITE) c.energy(1);
-        else if (effect==BEAT) {
+    static void runDeferred(Combat c,int kind,int arg1,int arg2) {
+        // clearPostCombatActions retains GainBlockAction, UseCardAction and
+        // Beat of Death's DamageAction while clearing draws, creations, debuffs and energy.
+        if (kind==DEFER_BLOCK) {
+            if (c.player().alive()) c.gainBlock(c.player(),arg1);
+            return;
+        }
+        if (kind==DEFER_ORB_PASSIVE) {
+            c.endTurnOrbPassive(arg1);
+            return;
+        }
+        if (kind==DEFER_DISPOSE_AUTO) {
+            c.disposeAuto(arg1,arg2!=0);
+            return;
+        }
+        if (kind==DEFER_BEAT) {
+            if (!c.player().alive()) return;
             // Powers and purged copies leave play without the later
             // discard hand refresh. Body Slam reads actual block on use.
             State s=c.s;
             if (c.current!=0 && (c.duplicate || s.card(c.current).type==Face.POWER) &&
                     s.player.block>0 && refreshBody(s)) s.vars.put("card.cachedBody",1);
             EnemyRules.beatOfDeath(c);
+            return;
         }
-        else if (effect==DEATH) c.applyDeath();
-        else if (effect==DRAW_BATCH) resolveDrawQueue(c);
-        else if (effect==TINGSHA || effect==JUGGERNAUT_HIT) {
-            Unit m=c.randomEnemy();
-            if (m!=null) c.hit(c.player(),m,effect==TINGSHA?3:c.player().power("Juggernaut"),Combat.THORNS);
+        if (c.s.ended) return;
+        switch (kind) {
+            case DEFER_DRAW: c.draw(arg1); break;
+            case DEFER_FIRE_BREATHING: splash(c,arg1); break;
+            case DEFER_MELANGE: c.scry(3); break;
+            case DEFER_JUGGERNAUT: case DEFER_TINGSHA: {
+                Unit m=c.randomEnemy();
+                if (m!=null) c.hit(c.player(),m,kind==DEFER_TINGSHA?3:c.player().power("Juggernaut"),Combat.THORNS);
+                break;
+            }
+            case DEFER_WEAK: {
+                Unit m=c.target(arg1);
+                if (m!=null && m.alive()) c.debuff(m,"Weakened",arg2);
+                break;
+            }
+            case DEFER_KITE: c.energy(1); break;
+            case DEFER_DEATH: c.applyDeath(); break;
+            case DEFER_RETURN_WEAVE: returnFromDiscard(c,WEAVE); break;
+            case DEFER_RETURN_FLURRY: returnFromDiscard(c,FLURRY_OF_BLOWS); break;
+            case DEFER_RETURN_CARD:
+                // A full hand sends a new card to discard. A returning
+                // card must stay in its original discard slot instead.
+                if (c.s.hand.n<10 && c.s.discard.remove(arg1)) c.addHand(arg1);
+                break;
+            case DEFER_CREATE_CARD: c.addCreatedHand(arg1); break;
+            case DEFER_NECRONOMICURSE: make(c,NECRONOMICURSE,false,1); break;
+            case DEFER_SADISTIC: {
+                Unit target=c.target(arg1);
+                if (target!=null && target.alive() && c.player().has("Sadistic"))
+                    c.hit(c.player(),target,c.player().power("Sadistic"),Combat.THORNS);
+                else if (!c.liveOrReviving()) c.clearPostCombat();
+                break;
+            }
+            case DEFER_VOID: c.energy(-1); break;
+            case DEFER_HAND_DRILL: {
+                Unit target=c.target(arg1);
+                if (target!=null && target.alive()) c.debuff(target,"Vulnerable",2);
+                break;
+            }
+            case DEFER_PAINFUL_STABS: c.addDiscard(c.create(id(WOUND),false)); break;
+            case DEFER_MAYHEM: CardOps.queueTop(c,c.target(arg1),false); break;
+            case DEFER_POISON: {
+                // PoisonLoseHpAction.update checks areMonstersBasicallyDead()
+                // and calls clearPostCombatActions(), dropping queued draws.
+                if (c.battleEnding()) {
+                    c.clearPostCombat();
+                    break;
+                }
+                Unit m=c.target(arg1);
+                if (m!=null && m.alive()) {
+                    c.hit(c.player(),m,arg2,Combat.POISON);
+                    if (m.alive()) m.reduce("Poison",1);
+                }
+                break;
+            }
+            case DEFER_SPECIMEN: {
+                Unit to=c.randomEnemy();
+                if (to!=null) c.debuff(to,"Poison",arg1);
+                break;
+            }
+            case DEFER_ESCAPE: {
+                Unit m=c.target(arg1);
+                if (m!=null && m.alive()) {
+                    m.escaped=true;
+                    c.finishAfterQueue();
+                    c.checkEnd();
+                }
+                break;
+            }
+            default: break;
         }
-        else if (effect==0) make(c,NECRONOMICURSE,false,1);
-        else if (effect>0) c.draw(effect);
-        else c.gainBlock(c.player(),-effect);
     }
 
     public static void onMoveToDiscard(Combat c,Face f) {
@@ -475,25 +531,26 @@ public final class CardRules {
         Unit p=c.player();
         // Sharp Hide queues onUseCard, before the stance change. Beat of
         // Death queues onAfterUseCard, after the block was already queued.
+        // Exiting Divinity at turn start queues Mental Fortress behind opening draw.
         if (!c.s.ended && p.has("Controlled")) {
-            boolean afterHit=false;
-            if (c.current!=0 && c.s.card(c.current).type==Face.ATTACK)
+            boolean afterHit=c.turnDraw;
+            if (!afterHit && c.current!=0 && c.s.card(c.current).type==Face.ATTACK)
                 for (Unit m:c.s.enemies) if (m.has("Sharp Hide")) afterHit=true;
-            if (afterHit) later(c,-p.power("Controlled"));
+            if (afterHit) later(c,DEFER_BLOCK,p.power("Controlled"),0);
             else c.gainBlock(p,p.power("Controlled"));
         }
         // Rushdown queues behind UseCardAction. The played attack can be
         // shuffled and drawn, and a Flurry shuffled away is no longer
         // in the discard pile when DiscardToHandAction resolves.
-        if ("Wrath".equals(next) && p.has("Adaptation")) later(c,p.power("Adaptation"));
+        if ("Wrath".equals(next) && p.has("Adaptation")) later(c,DEFER_DRAW,p.power("Adaptation"),0);
         if (c.current==0 && (old.equals("Divinity") || c.s.vars.has("card.entering")))
             c.s.vars.put("card.flurry",1);
-        else if (c.s.discard.n>0) later(c,RETURN_FLURRY);
+        else if (c.s.discard.n>0) later(c,DEFER_RETURN_FLURRY,0,0);
     }
 
     public static void onScry(Combat c,int count) {
-        if (c.player().has("Nirvana")) c.gainBlock(c.player(),c.player().power("Nirvana"));
-        if (c.current!=0) later(c,RETURN_WEAVE);
+        if (c.player().has("Nirvana")) enqueueNirvana(c);
+        if (c.current!=0) later(c,DEFER_RETURN_WEAVE,0,0);
         else if (c.player().has("WireheadingPower")) c.s.vars.put("card.weave",1);
         else returnFromDiscard(c,WEAVE);
     }
@@ -530,7 +587,7 @@ public final class CardRules {
         if (f.kind==WINDMILL_STRIKE) c.s.edit(f.serial).damage+=f.magic;
     }
 
-    public static void onApply(Combat c,Unit u,String power,int amount) {
+    public static void onApply(Combat c,Unit source,Unit u,String power,int amount) {
         if (c.duplicate) c.s.vars.remove("card.cachedOrbs");
         Unit p=c.player();
         if (u==p && "Accuracy".equals(power)) {
@@ -541,26 +598,27 @@ public final class CardRules {
                     if (f.kind==SHIV) s.edit(f.serial).damage=(f.upgraded?6:4)+u.power(power);
                 }
         }
-        // Sadistic checks the incoming power. Regaining Strength after
-        // Shackled is a buff even if the resulting value is negative.
-        if (u!=p && p.has("Sadistic") && !"Shackled".equals(power)
+        // Sadistic checks the incoming power and requires the player as
+        // source. Regaining Strength after Shackled is a buff even if the
+        // resulting value is negative. Damage is queued at the bottom.
+        if (source==p && u!=p && p.has("Sadistic") && !"Shackled".equals(power)
                 && (c.isDebuff(power,amount) || u.vars.has("debuff."+power)))
-            c.hit(p,u,p.power("Sadistic"),Combat.THORNS);
+            queueSadistic(c,u);
     }
 
-    public static void onHit(Combat c,Unit source,Unit target,int lost,int type) {
+    public static void onHit(Combat c,Unit source,Unit target,int lost,int attacked,int type) {
         Unit p=c.player();
         if (target==p) {
             if (lost>0) {
                 adjustCosts(c.s,BLOOD_FOR_BLOOD);
                 if (source==p && p.has("Rupture")) c.apply(p,"Strength",p.power("Rupture"));
             }
-            if (p.alive() && source!=null && source!=p && type==Combat.NORMAL) {
+            if (p.alive() && source!=null && source!=p && type==Combat.NORMAL && !c.vampireAttack) {
                 if (p.has("Flame Barrier")) c.hit(p,source,p.power("Flame Barrier"),Combat.THORNS);
-                if (lost>0 && p.has("StaticDischarge")) CardDefect.channel(c,"Lightning",p.power("StaticDischarge"));
+                if (attacked>0 && p.has("StaticDischarge")) CardDefect.channel(c,"Lightning",p.power("StaticDischarge"));
             }
         } else if (source==p && type==Combat.NORMAL) {
-            if (lost>0 && p.has("Envenom")) c.debuff(target,"Poison",p.power("Envenom"));
+            if (lost>0 && p.has("Envenom")) c.envenom(target,p.power("Envenom"));
         }
     }
 
@@ -582,12 +640,18 @@ public final class CardRules {
         // Block can be followed by a discard or exhaust in the same
         // play. Refresh before the card leaves the hand.
         refreshBody(c.s);
-        Unit p=c.player();
-        if (p.has("Juggernaut")) {
-            if (c.turnDraw) enqueueDraw(c,JUGGERNAUT_HIT);
-            else later(c,JUGGERNAUT_HIT);
+        // Queue every onGainedBlock response in power order, even for Block
+        // Potion. Sadistic Nature from Wave's Weak goes behind Juggernaut.
+        Numbers powers=c.player().powers;
+        for (int i=0;i<powers.n;i++) {
+            String key=powers.keys[i];
+            if ("Juggernaut".equals(key)) c.defer(DEFER_JUGGERNAUT,0,0);
+            else if ("WaveOfTheHandPower".equals(key)) {
+                for (int j=0;j<c.s.enemies.length;j++)
+                    if (c.s.enemies[j].alive()) c.defer(DEFER_WEAK,j,powers.values[i]);
+            }
         }
-        if (p.has("WaveOfTheHandPower")) allDebuff(c,"Weakened",p.power("WaveOfTheHandPower"));
+        if (c.hasPending() && !c.deferActive()) c.settleQueue();
     }
 
     public static void onDeath(Combat c,Unit target) {
@@ -661,6 +725,7 @@ public final class CardRules {
     }
 
     public static void startTurn(Combat c) { CardTurns.start(c); }
+    static void startTurn(Combat c,boolean foresightShuffle) { CardTurns.start(c,foresightShuffle); }
     public static void afterDraw(Combat c) { CardTurns.afterDraw(c); }
     public static void endTurn(Combat c) { CardTurns.end(c,c.s.hand.array(),c.queueGeneration); }
 }

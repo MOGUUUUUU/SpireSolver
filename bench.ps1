@@ -207,13 +207,13 @@ Write-Host "Harness directory $work"
     replayChecks = $ReplayChecks.IsPresent
     stabilityChecks = $StabilityChecks.IsPresent
     installedDiscovery = $InstalledDiscovery.IsPresent
-    sliceMs = if (!$study) { $SliceMs }
+    sliceMs = $(if (!$study) { $SliceMs })
     phaseMs = $PhaseMs
     phaseWidth = $PhaseWidth
     phaseSafety = $PhaseSafety
     rawSpine = $RawSpine.IsPresent
     exactAttrition = $ExactAttrition.IsPresent
-    budgetMs = if (!$study) { $BudgetMs }
+    budgetMs = $(if (!$study) { $BudgetMs })
     candidates = $Candidates
     nodeLimit = $Nodes
     seedOffset = $SeedOffset

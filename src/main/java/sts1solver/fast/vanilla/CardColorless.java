@@ -40,7 +40,7 @@ final class CardColorless {
             }
             case DARK_SHACKLES: CardSilent.shackle(c,m,k); break;
             case DEEP_BREATH:
-                if (s.discard.n>0) { c.shuffle(); c.shuffleDraw(); }
+                if (s.discard.n>0) { c.shuffleExplicit(true); c.shuffleDraw(); }
                 c.draw(k);
                 break;
             case DISCOVERY: CardWatcher.discover(c,"CLASS",true); break;
@@ -100,14 +100,16 @@ final class CardColorless {
                 break;
             }
             case THINKING_AHEAD: c.draw(2); putOnTop(c,false); break;
-            case TRANSMUTATION:
-                for (int i=x(c);i>0;i--) {
+            case TRANSMUTATION: {
+                int count=Math.max(c.x,s.energy)+(s.relic("Chemical X")?2:0);
+                for (int i=count;i>0;i--) {
                     int id=c.generate("COLORLESS");
                     if (f.upgraded && canUpgrade(s.card(id))) s.upgrade(id);
                     if (s.card(id).turnCost>0) s.edit(id).turnCost=0;
-                    c.addHand(id);
+                    CardRules.queueCreation(c,id);
                 }
                 break;
+            }
             case BECOME_ALMIGHTY: c.apply(p,"Strength",k); break;
             case FAME_AND_FORTUNE: c.gainGold(k,GrowthPolicy.Source.WISH,f.upgraded); break;
             case LIVE_FOREVER: c.apply(p,"Plated Armor",k); break;

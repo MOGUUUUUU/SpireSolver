@@ -327,6 +327,14 @@ public final class Legal {
             throw new ReplayException("the line cannot be replayed: " + describe(a)
                     + " -- not-offered: the engine does not allow it (" + (why == null ? "refused" : why) + ")");
         }
+        if (a.isSelection() && ((d != null && (d.stalled || d.timedOut || (!d.settled && !d.awaitingSelection)))
+                || Driver.lastAnswerUnfinished())) {
+            String why = Driver.lastRefusal();
+            throw new ReplayException("not-settled", "the line cannot be replayed: " + describe(a)
+                    + " -- not-settled: selection answer did not finish ("
+                    + (why != null && !why.isEmpty() ? why
+                    : (d != null && d.stalled ? "stalled" : "unfinished")) + ")");
+        }
         return d;
     }
 
@@ -352,17 +360,38 @@ public final class Legal {
                 throw new ReplayException("the line cannot be replayed: " + describe(a)
                         + " -- not-settled: no selection screen is open");
             }
+            String singleKind = a.screenKind == null ? "" : a.screenKind.trim();
+            boolean hasKinds = a.screenKinds != null && !a.screenKinds.isEmpty();
+            String firstKind = Solver.firstScreen(a.screenKinds).trim();
+            if (!singleKind.isEmpty() && hasKinds && !singleKind.equals(firstKind)) {
+                throw new ReplayException("screen-mismatch", "the line cannot be replayed: " + describe(a)
+                        + " -- screen-mismatch: contradictory screen metadata (screenKind=" + singleKind
+                        + ", screenKinds=" + firstKind + ")");
+            }
+            String wantKind = !singleKind.isEmpty() ? singleKind : firstKind;
+            Driver.SelectionKind liveKind = Driver.selectionKind();
+            if (wantKind != null && !wantKind.isEmpty() && liveKind != null
+                    && !wantKind.equals(liveKind.name())) {
+                throw new ReplayException("screen-mismatch", "the line cannot be replayed: " + describe(a)
+                        + " -- screen-mismatch: the plan answered a " + wantKind
+                        + " screen, but a " + liveKind + " screen is open (" + Driver.selectionState() + ")");
+            }
+            int screens = Math.max(1, Math.max(Action.chainCount(a.choice), Action.chainCount(a.screenKinds)));
             if (!Driver.resolveSelectionByNames(Solver.firstScreen(a.choice), Solver.firstScreen(a.choiceDisplay),
-                    Solver.firstScreen(a.choiceUuids), Solver.firstScreen(a.choicePrints),
-                    Solver.firstScreen(a.moved), Solver.firstScreen(a.movedUuids), Solver.firstScreen(a.movedPrints))) {
+                    Solver.firstScreen(a.choiceUuids), Solver.firstPrintScreen(a.choicePrints, screens),
+                    Solver.firstScreen(a.moved), Solver.firstScreen(a.movedUuids),
+                    Solver.firstPrintScreen(a.movedPrints, screens))) {
                 String why = Driver.lastSelectionFailure();
                 throw new ReplayException("the line cannot be replayed: " + describe(a)
                         + " -- not-offered: the screen does not offer it ("
                         + (why == null || why.isEmpty() ? "refused" : why) + ")");
             }
-            Driver.Drain d = new Driver.Drain();
-            d.awaitingSelection = Driver.isAwaitingSelection();
-            d.settled = !d.awaitingSelection;
+            Driver.Drain d = Driver.lastAnswerDrain();
+            if (d == null) {
+                d = new Driver.Drain();
+                d.awaitingSelection = Driver.isAwaitingSelection();
+                d.settled = !d.awaitingSelection;
+            }
             return d;
         }
         // B162 (user m16041): while a screen owns the frame the action manager does not run at all

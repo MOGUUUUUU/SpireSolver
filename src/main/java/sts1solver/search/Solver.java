@@ -1712,7 +1712,7 @@ public final class Solver {
         if (planned == null || planned.isEmpty()) {
             return null;
         }
-        String[] want = planned.split(",");
+        String[] want = planned.split(",", -1);
         String[] here = live == null || live.isEmpty() ? new String[0] : live.split(",");
         String[] before = walked == null || walked.isEmpty() ? new String[0] : walked.split(",");
         boolean sameSurface = sameStates(here, liveStates, walkedStates);
@@ -2965,7 +2965,10 @@ public final class Solver {
     public static void answerForReplay(Action a) {
         // Legal.apply has answered the opening picker itself. A second
         // screen triggered by that choice still belongs to this step.
-        if (a.isSelection() && (a.choice == null || a.choice.indexOf('|') < 0)) return;
+        if (a.isSelection() && (a.choice == null || a.choice.indexOf('|') < 0)) {
+            checkResumedDrain();
+            return;
+        }
         // A split with trailing empties has multiple entries exactly when
         // there is a separator. Most actions have no picker at all.
         if (a.choice == null || a.choice.indexOf('|') < 0) {
@@ -3006,11 +3009,12 @@ public final class Solver {
             // B205: the entry point that already knows the screen's recorded states compares them
             // with the live screen's, so "same cards, other order" is answered by state instead of
             // being refused. Passing no surfaces here made that comparison impossible.
+            String singleOffered = Solver.firstPrintScreen(a.screenOffered, 1);
             Solver.answerOneScreen(Solver.positionsOn(a.choice,
                             Driver.positionedIds(Driver.selectionCandidates()),
-                            Solver.firstScreen(a.screenOffered),
+                            singleOffered,
                             Driver.stateRunOf(Driver.selectionCandidates()),
-                            Solver.firstScreen(a.screenOffered)),
+                            singleOffered),
                     a.choice, a.choiceDisplay, a.choiceUuids, a.choicePrints, a, 0,
                     Boolean.TRUE.equals(a.replayLive));
             Solver.checkChainFinished(a, 1);
@@ -3022,7 +3026,8 @@ public final class Solver {
         String[] choices = Solver.segments(a.choice);
         String[] displays = Solver.segments(a.choiceDisplay);
         String[] uuids = Solver.segments(a.choiceUuids);
-        String[] prints = Solver.segments(a.choicePrints);
+        String[] prints = Solver.splitPrints(a.choicePrints, choices.length);
+        String[] offered = Solver.splitPrints(a.screenOffered, choices.length);
         String[] kinds = Solver.segments(a.screenKinds);
         for (int i = a.isSelection() ? 1 : 0; i < choices.length; i++) {
             if (!Driver.pumpUntilSelection(24)) {
@@ -3039,9 +3044,9 @@ public final class Solver {
             // order" case is answered by state; without them the chain used to refuse.
             Solver.answerOneScreen(Solver.positionsOn(choices[i],
                             Driver.positionedIds(Driver.selectionCandidates()),
-                            Solver.at(Solver.segments(a.screenOffered), i),
+                            Solver.at(offered, i),
                             Driver.stateRunOf(Driver.selectionCandidates()),
-                            Solver.at(Solver.segments(a.screenOffered), i)),
+                            Solver.at(offered, i)),
                     choices[i], Solver.at(displays, i), Solver.at(uuids, i), Solver.at(prints, i), a, i,
                     Boolean.TRUE.equals(a.replayLive));
         }
@@ -3109,11 +3114,14 @@ public final class Solver {
         String moved=at(segments(a.moved),screen);
         if (!moved.isEmpty()) {
             if (!Driver.resolveSelectionByNames(resolved,display,uuids,prints,moved,
-                    at(segments(a.movedUuids),screen),at(segments(a.movedPrints),screen)))
+                    at(segments(a.movedUuids),screen),
+                    at(splitPrints(a.movedPrints,Math.max(1,Action.chainCount(a.choice))),screen)))
                 throw new ReplayException("not-offered","Hand order: "+Driver.lastSelectionFailure());
+            checkResumedDrain();
             return;
         }
         if (Driver.resolveSelectionByNames(resolved, display, uuids, prints)) {
+            checkResumedDrain();
             return;
         }
         String first = Driver.lastSelectionFailure();
@@ -3122,12 +3130,66 @@ public final class Solver {
                 && Driver.resolveSelectionByNames(resolved, display, uuids, prints)) {
             Log.info("replay selection: answered " + Solver.describeChoice(a) + " after settling "
                     + Driver.lastSettlePumps() + " update(s) (first try said " + first + ")");
+            checkResumedDrain();
             return;
         }
         String second = Driver.lastSelectionFailure();
         throw new ReplayException(after == Driver.SelectionKind.NONE ? "not-settled" : "not-offered",
                 "the line cannot be replayed: " + second
                         + (first.equals(second) ? "" : " -- the first read said " + first));
+    }
+
+    private static void checkResumedDrain() {
+        Driver.Drain d = Driver.lastAnswerDrain();
+        if (d != null && d.refused) {
+            String why = Driver.lastRefusal();
+            throw new ReplayException("not-settled", "the line cannot be replayed: "
+                    + (why == null || why.isEmpty() ? "resumed queue failed" : why));
+        }
+        if ((d != null && (d.stalled || d.timedOut || (!d.settled && !d.awaitingSelection)))
+                || Driver.lastAnswerUnfinished()) {
+            String why = Driver.lastRefusal();
+            throw new ReplayException("not-settled", "the line cannot be replayed: "
+                    + (why != null && !why.isEmpty() ? why
+                    : (d != null && d.stalled ? "resumed queue stalled" : "resumed queue unfinished")));
+        }
+    }
+
+    /** Splits a screen chain of CardPrints on screen-boundary '|', never inside a CardPrint field. */
+    public static String[] splitPrints(String joined, int screens) {
+        if (screens <= 0) {
+            return new String[0];
+        }
+        if (screens == 1) {
+            return new String[]{joined == null ? "" : joined};
+        }
+        String[] out = new String[screens];
+        java.util.Arrays.fill(out, "");
+        if (joined == null || joined.isEmpty()) {
+            return out;
+        }
+        int seg = 0;
+        int start = 0;
+        int n = joined.length();
+        for (int i = 0; i < n && seg < screens - 1; i++) {
+            if (joined.charAt(i) != '|') continue;
+            int next = i + 1;
+            int end = next;
+            while (end < n && joined.charAt(end) != '|' && joined.charAt(end) != ',') end++;
+            String token = joined.substring(next, end);
+            if (!token.startsWith("@slot/") && ("free".equals(token) || token.indexOf('=') >= 0)) continue;
+            out[seg++] = joined.substring(start, i);
+            start = next;
+        }
+        out[seg] = joined.substring(start);
+        return out;
+    }
+
+    public static String firstPrintScreen(String joined, int screens) {
+        if (joined == null || joined.isEmpty()) return "";
+        if (screens <= 1) return joined;
+        String[] parts = splitPrints(joined, screens);
+        return parts.length > 0 ? parts[0] : "";
     }
 
     /** Splits a plan's '|' separated chain into one entry per screen ("" -> empty array). */
@@ -4557,7 +4619,7 @@ public final class Solver {
                 }
                 Action action = Action.endTurn();
                 Driver.Drain drained = Legal.applyOrRefuse(action);
-                if (drained != null && drained.refused) {
+                if (drained != null && (drained.refused || (drained.timedOut && !drained.awaitingSelection))) {
                     Log.info("B219: the end turn appended to the line was refused; the line ends at "
                             + out.size() + " steps");
                     break;

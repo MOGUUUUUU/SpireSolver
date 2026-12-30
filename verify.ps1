@@ -101,19 +101,34 @@ function Invoke-CombatVerification {
                 Tee-Object -FilePath "$run\victory-relics.txt" | Write-Output
             if (!(Select-String -LiteralPath "$run\victory-relics.txt" -Pattern 'ITEM GROUP victory passed=16 failed=0 steps=16' -Quiet) -or
                 (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete victory checks or changed solver.' }
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Belt.' -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\belt.txt" | Write-Output
+            $belt=Select-String -LiteralPath "$run\belt.txt" -Pattern 'ITEM GROUP belt passed=(\d+) failed=0'
+            if (!$belt -or [int]$belt.Matches[0].Groups[1].Value -lt 196 -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete belt checks or changed solver.' }
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry ItemCheck -Cases 'Belt.chaosTime.' -Compiled -Jar "$run\solver.jar" |
+                Tee-Object -FilePath "$run\belt-chaostime.txt" | Write-Output
+            if (!(Select-String -LiteralPath "$run\belt-chaostime.txt" -Pattern 'ITEM GROUP belt passed=2 failed=0 steps=2' -Quiet) -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete chaosTime belt checks or changed solver.' }
             # Compare both continuous and freshly imported decisions. The
             # existing card harness uses the installed Discovery hook. The
             # queue checks and the timed victory suites use the raw engine.
             & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases all -Compiled -Jar "$run\solver.jar" |
                 Tee-Object -FilePath "$run\card-interactions.txt" | Write-Output
             $cards=Select-String -LiteralPath "$run\card-interactions.txt" -Pattern 'CARD INTERACTIONS roots=(\d+) .* errors=0$'
-            if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 308 -or
+            if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 313 -or
                 (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete card interactions or changed solver.' }
-            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases Queue -RawDiscovery -Compiled -Jar "$run\solver.jar" |
+            & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases 'Parity,Queue,Constricted' -RawDiscovery -Compiled -Jar "$run\solver.jar" |
                 Tee-Object -FilePath "$run\end-turn-queue.txt" | Write-Output
             $queue=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS cases=(\d+) .* failed=0$'
-            if (!$queue -or [int]$queue.Matches[0].Groups[1].Value -lt 28 -or
-                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete end-turn queue checks or changed solver.' }
+            $parityGroup=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS GROUP Parity passed=(\d+) failed=0$'
+            $queueGroup=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS GROUP Queue passed=(\d+) failed=0$'
+            $constrictedGroup=Select-String -LiteralPath "$run\end-turn-queue.txt" -Pattern 'ENEMY BOSS GROUP Constricted passed=(\d+) failed=0$'
+            if (!$queue -or [int]$queue.Matches[0].Groups[1].Value -lt 95 -or
+                !$parityGroup -or [int]$parityGroup.Matches[0].Groups[1].Value -lt 38 -or
+                !$queueGroup -or [int]$queueGroup.Matches[0].Groups[1].Value -lt 49 -or
+                !$constrictedGroup -or [int]$constrictedGroup.Matches[0].Groups[1].Value -lt 8 -or
+                (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete parity/queue/constricted checks or changed solver.' }
             & "$root\bench.ps1" @locationArgs -Mode guards -Nodes 5200 -BudgetMs 20000 -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\guards.csv" |
                 Tee-Object -FilePath "$run\guards.txt" | Write-Output
             if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw "Solver binary changed during guards" }

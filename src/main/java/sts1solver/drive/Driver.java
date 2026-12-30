@@ -331,6 +331,7 @@ public final class Driver {
 
     /** B114: how many times the end-of-turn card queue ran out of its wall-clock budget. */
     private static int endOfTurnQueueTimeouts;
+    private static volatile String endOfTurnQueueFailure;
 
     /**
      * B102 (user m2901): a wall-clock budget is not reproducible, and a truncated queue is a
@@ -357,7 +358,10 @@ public final class Driver {
         d.settled = rest.settled;
         d.awaitingSelection = rest.awaitingSelection;
         d.stalled = rest.stalled;
+        d.refused = rest.refused;
         d.timedOut = d.timedOut || rest.timedOut;
+        d.turnAdvanced = d.turnAdvanced || rest.turnAdvanced;
+        d.combatOver = d.combatOver || rest.combatOver;
         d.steps += rest.steps;
         if (rest.settled) {
             ++truncatedDrains;
@@ -420,15 +424,17 @@ public final class Driver {
     private static void drainAfterAnswer() {
         Drain d = drain();
         answerLeftUnfinished = false;
-        if (d.settled || d.awaitingSelection || d.refused) {
-            return;
+        if (!d.settled && !d.awaitingSelection && !d.refused) {
+            d = completeIfTruncated(d);
         }
-        Drain done = completeIfTruncated(d);
-        if (!done.settled && !done.awaitingSelection && !done.refused) {
+        if (d.refused || (!d.settled && !d.awaitingSelection)) {
             answerLeftUnfinished = true;
-            Log.warnEvery("answer-unfinished", 5000L, "an answer resumed the queue but it did not settle"
-                    + " inside the completion drain; the state is mid-chain, not a step outcome");
+            if (!d.refused) {
+                Log.warnEvery("answer-unfinished", 5000L, "an answer resumed the queue but it did not settle"
+                        + " inside the completion drain; the state is mid-chain, not a step outcome");
+            }
         }
+        lastAnswerDrain = d;
     }
 
     /** B102: extra steps a truncated drain may run to reach a state that depends only on the state. */
@@ -447,6 +453,12 @@ public final class Driver {
 
     /** B153 (user m14038): the last answered screen resumed a queue that never settled. */
     private static volatile boolean answerLeftUnfinished;
+    private static volatile Drain lastAnswerDrain;
+
+    /** The drain result produced after the last answered screen, or null if none ran. */
+    public static Drain lastAnswerDrain() {
+        return lastAnswerDrain;
+    }
 
     /**
      * B153 (user m14038): true when the last screen answer resumed work the completion drain could
@@ -589,7 +601,8 @@ public final class Driver {
                 // pre-card powers, orbs and every hand card's triggerOnEndOfTurnForPlayingCard()
                 // (灼伤/Burn's damage lives there). Ending the room before the sentinel exists let
                 // ClearCardQueueAction wipe it and skipped the whole block.
-                if (runEndOfTurnQueue(gam, 1000L)) {
+                EndTurnQueueResult endQueue = runEndOfTurnQueue(gam, 1000L);
+                if (endQueue == EndTurnQueueResult.AWAITING_SELECTION) {
                     // B151 (user m13424/m13425): the end-of-turn block stopped on a selection screen
                     // that a queued action (e.g. 豹指导/SealGuide) opened. The real game is frozen on
                     // exactly that screen, so the answer must be given before the rest of the block
@@ -599,9 +612,19 @@ public final class Driver {
                     r.combatOver = combatOver();
                     break;
                 }
+                if (endQueue == EndTurnQueueResult.FAILED) {
+                    r.timedOut = true;
+                    r.settled = false;
+                    r.refused = true;
+                    r.combatOver = combatOver();
+                    lastRefusal = endOfTurnQueueFailure == null || endOfTurnQueueFailure.isEmpty()
+                            ? "end-of-turn queue failed" : endOfTurnQueueFailure;
+                    break;
+                }
                 AbstractPlayer pressed = AbstractDungeon.player;
                 AbstractRoom room = AbstractDungeon.getCurrRoom();
-                if (pressed != null) {
+                boolean ended = combatOver();
+                if (pressed != null && !ended) {
                     // What AbstractPlayer.updateInput() would have done on the next frame. The room's
                     // endTurn() below resets isEndingTurn, exactly like the game does.
                     pressed.endTurnQueued = false;
@@ -609,7 +632,7 @@ public final class Driver {
                         pressed.isEndingTurn = true;
                     }
                 }
-                if (room != null && !combatOver()) {
+                if (room != null && !ended) {
                     // Only the room's endTurn: pumping room.update() here changed the cost and the
                     // behaviour of every end turn (measured: a 12s boss search stopped winning), so
                     // the whole frame stays out of every other path.
@@ -827,9 +850,16 @@ public final class Driver {
      *
      * <p>Bounded by iterations and wall clock; a presentation pump must never hang a simulation step.
      */
-    private static boolean runEndOfTurnQueue(GameActionManager gam, long capMillis) {
+    private enum EndTurnQueueResult {
+        DRAINED,
+        AWAITING_SELECTION,
+        FAILED
+    }
+
+    private static EndTurnQueueResult runEndOfTurnQueue(GameActionManager gam, long capMillis) {
+        endOfTurnQueueFailure = null;
         if (gam == null) {
-            return false;
+            return EndTurnQueueResult.DRAINED;
         }
         long startedAt = System.currentTimeMillis();
         long cap = Math.max(50L, Math.min(capMillis, 1000L));
@@ -843,16 +873,20 @@ public final class Driver {
             // (PlayCardAction.java:100-108) -- the free card was never played and live vs panel
             // diverged from that step on (block 16 vs 2, NongAbacusPower2 missing). Stop here: the
             // caller answers the screen, and the still-set end-turn latch resumes this same end turn.
-            if (sandboxDefeat()) return false;
+            if (sandboxDefeat()) return EndTurnQueueResult.DRAINED;
             if (managerFrozen()) {
-                return true;
+                return EndTurnQueueResult.AWAITING_SELECTION;
             }
             if (gam.actions.isEmpty() && gam.cardQueue.isEmpty() && gam.currentAction == null) {
-                return false;
+                return EndTurnQueueResult.DRAINED;
             }
             if (System.currentTimeMillis() - startedAt > cap) {
                 endOfTurnQueueTimeouts++;
-                return managerFrozen();
+                if (managerFrozen()) {
+                    return EndTurnQueueResult.AWAITING_SELECTION;
+                }
+                endOfTurnQueueFailure = "end-of-turn queue timed out after " + cap + "ms";
+                return EndTurnQueueResult.FAILED;
             }
             pumpRoomObjects();
             try {
@@ -862,10 +896,16 @@ public final class Driver {
                 sts1solver.util.Log.errorEvery("endturn-queue-threw", 1000L,
                         "end-of-turn card queue threw: phase=" + gam.phase
                                 + " queues=" + gam.actions.size() + "/" + gam.cardQueue.size(), t);
-                return managerFrozen();
+                endOfTurnQueueFailure = "end-of-turn queue threw " + t.getClass().getSimpleName()
+                        + (t.getMessage() == null ? "" : ": " + t.getMessage());
+                return EndTurnQueueResult.FAILED;
             }
         }
-        return managerFrozen();
+        if (managerFrozen()) {
+            return EndTurnQueueResult.AWAITING_SELECTION;
+        }
+        endOfTurnQueueFailure = "end-of-turn queue did not drain within 512 frames";
+        return EndTurnQueueResult.FAILED;
     }
 
     /**
@@ -1483,6 +1523,7 @@ public final class Driver {
     }
 
     public static Drain endTurn(long millisCap) {
+        lastRefusal = null;
         Drain d = new Drain();
         GameActionManager gam = AbstractDungeon.actionManager;
         if (gam == null) {
@@ -1517,8 +1558,16 @@ public final class Driver {
         } catch (Throwable t) {
             sts1solver.util.Log.errorEvery("endturn-sentinel", 1000L,
                     "could not queue the end-of-turn sentinel", t);
+            d.timedOut = true;
+            d.settled = false;
+            d.turnAdvanced = false;
+            d.refused = true;
+            d.combatOver = combatOver();
+            lastRefusal = "could not queue the end-of-turn sentinel: " + t;
+            return d;
         }
-        if (runEndOfTurnQueue(gam, millisCap)) {
+        EndTurnQueueResult endQueue = runEndOfTurnQueue(gam, millisCap);
+        if (endQueue == EndTurnQueueResult.AWAITING_SELECTION) {
             // B151 (user m13424/m13425): a queued action opened a selection screen before the
             // end-of-turn block ran. Measured (三奴隶贩子, 5th turn): 唐 (TangPower) queued 豹指导
             // (SealGuide), whose PlayCardAction opens the "打出" picker; the old code kept pumping the
@@ -1541,17 +1590,38 @@ public final class Driver {
             waiting.combatOver = combatOver();
             return waiting;
         }
-        if (sandboxDefeat()) {
+        if (endQueue == EndTurnQueueResult.FAILED) {
+            d.timedOut = true;
+            d.settled = false;
+            d.turnAdvanced = false;
+            d.refused = true;
+            d.combatOver = combatOver();
+            lastRefusal = endOfTurnQueueFailure == null || endOfTurnQueueFailure.isEmpty()
+                    ? "end-of-turn queue failed" : endOfTurnQueueFailure;
+            return d;
+        }
+        if (sandboxDefeat() || combatOver()) {
+            // Match AbstractRoom.update(): when callEndOfTurnActions() already
+            // ended the fight (e.g. Stone Calendar, Juggernaut, Lightning orb),
+            // player.updateInput() is skipped so room.endTurn() never runs.
             d.settled = d.turnAdvanced = d.combatOver = true;
             return d;
         }
-        // TWO calls, and both are required. endTurn() only latches turnHasEnded; the room's
-        // endTurn() queues ClearCardQueue + DiscardAtEndOfTurn. Doing only the first never advances
-        // the turn; doing only the second never discards the hand.
-        gam.endTurn();
+        // Match the room-only transition used after the End Turn button press:
+        // room.endTurn() queues EndTurnAction behind end-of-turn triggers and
+        // DiscardAtEndOfTurnAction so turnHasEnded latches at the native point.
+        AbstractPlayer pressed = AbstractDungeon.player;
         AbstractRoom room = AbstractDungeon.getCurrRoom();
+        if (pressed != null) {
+            pressed.endTurnQueued = false;
+            if (room != null) {
+                pressed.isEndingTurn = true;
+            }
+        }
         if (room != null) {
             room.endTurn();
+        } else {
+            gam.endTurn();
         }
         suppressRoomEndTurn = true;
         float savedDelta = simDelta;
@@ -2359,12 +2429,23 @@ public final class Driver {
         }
         java.util.List<AbstractCard> candidates = selectionCandidates();
         boolean askedEmpty = cardIds == null || cardIds.trim().isEmpty();
+        if (!askedEmpty && selectionKind() == SelectionKind.REWARD
+                && cardIds.split(",", -1).length != 1) {
+            refusedInBranch("not-offered", "the reward screen accepts a single card, the plan chose ["
+                    + cardIds + "] (" + selectionState() + ")");
+            return false;
+        }
         java.util.List<AbstractCard> chosen =
                 picksFor(candidates, cardIds, displayNames, choiceUuids, choicePrints);
         if (chosen.isEmpty() && !askedEmpty) {
             refusedInBranch("not-offered", "the screen offers [" + namesOf(candidates) + "], the plan chose ["
                     + (displayNames == null || displayNames.isEmpty() ? cardIds : displayNames) + "] ("
                     + selectionState() + ")");
+            return false;
+        }
+        if (selectionKind() == SelectionKind.HAND && chosen.size() > selectionMaxCards()) {
+            refusedInBranch("not-offered", "the hand screen accepts at most " + selectionMaxCards()
+                    + " card(s), the plan chose [" + cardIds + "] (" + selectionState() + ")");
             return false;
         }
         java.util.List<AbstractCard> moved =
@@ -2426,21 +2507,26 @@ public final class Driver {
         if (selectionKind() == SelectionKind.REWARD) {
             // The LIVE game keeps its own frames: answer the screen the way a click would and let
             // the frozen action resume. No engine pumping here (that is the sandbox path).
+            // A reward screen chooses exactly one card (an explicit skip must go through
+            // resolveSelectionLiveEmpty("REWARD") on a skippable screen); reject multi-ID lists.
             java.util.List<AbstractCard> offers = selectionCandidates();
             AbstractCard pick = null;
-            if (cardIds != null && !cardIds.isEmpty()) {
-                String[] ids = cardIds.split(",");
-                for (int i = 0; i < ids.length && pick == null; i++) {
-                    pick = matchOffered(offers, null, ids[i].trim(), nameAt(names, i), nameAt(uuids, i),
-                            nameAt(prints, i));
+            if (cardIds != null && !cardIds.trim().isEmpty()) {
+                String[] ids = cardIds.split(",", -1);
+                if (ids.length == 1) {
+                    String wantId = ids[0].trim();
+                    if (!wantId.isEmpty()) {
+                        pick = matchOffered(offers, null, wantId, nameAt(names, 0), nameAt(uuids, 0),
+                                nameAt(prints, 0));
+                    }
                 }
             }
             if (pick == null) {
-                pick = bestOf(offers);
                 refused("not-offered", "the reward screen offers [" + namesOf(offers)
                         + "], the plan chose [" + cardIds + "]");
-                Log.warn("live reward pick: planned " + cardIds + " not offered; taking "
-                        + (pick == null ? "none" : pick.cardID));
+                lastSelectionConsumed = false;
+                Log.warn("live reward pick: planned " + cardIds + " not offered; refusing to guess");
+                return false;
             }
             return answerCardReward(pick);
         }
@@ -2460,6 +2546,12 @@ public final class Driver {
             lastSelectionConsumed = false;
             Log.warn("live selection: the plan asks for " + cardIds
                     + " but the screen offers " + namesOf(candidates) + "; refusing to guess");
+            return false;
+        }
+        if (selectionKind() == SelectionKind.HAND && chosen.size() > selectionMaxCards()) {
+            refused("not-offered", "the hand screen accepts at most " + selectionMaxCards()
+                    + " card(s), the plan chose [" + cardIds + "] (" + selectionState() + ")");
+            lastSelectionConsumed = false;
             return false;
         }
         // B139 (user m08865/m08974): say what the screen actually offered and which copies were
@@ -2504,11 +2596,33 @@ public final class Driver {
             boolean empty = cardIds == null || cardIds.trim().isEmpty();
             if (empty && !allowsEmptyPick(SelectionKind.HAND) || !expectedPicker(choicePrints)) return false;
             java.util.List<AbstractCard> chosen = picksFor(offers,cardIds,displayNames,choiceUuids,choicePrints);
-            if (!empty && chosen.size()!=cardIds.split(",").length ||
-                    moved.size()!=movedIds.split(",").length || !java.util.Collections.disjoint(chosen,moved))
+            if (!empty && chosen.size()!=cardIds.split(",",-1).length ||
+                    chosen.size()>selectionMaxCards() ||
+                    moved.size()!=movedIds.split(",",-1).length || !java.util.Collections.disjoint(chosen,moved))
                 return false;
+            com.megacrit.cardcrawl.cards.CardGroup hand =
+                    AbstractDungeon.player == null ? null : AbstractDungeon.player.hand;
+            java.util.List<AbstractCard> handBefore = hand == null
+                    ? null : new java.util.ArrayList<AbstractCard>(hand.group);
             if (!moveToEndOfHand(moved)) return false;
-            return answerLiveSelection(chosen,empty?"不选":cardIds);
+            if (!answerLiveSelection(chosen,empty?"不选":cardIds)) {
+                if (hand != null && handBefore != null && !selectionFailure.startsWith("not-consumed:")) {
+                    java.util.List<AbstractCard> selected =
+                            AbstractDungeon.handCardSelectScreen == null
+                                    ? java.util.Collections.<AbstractCard>emptyList()
+                                    : AbstractDungeon.handCardSelectScreen.selectedCards.group;
+                    hand.group.clear();
+                    for (int i = 0; i < handBefore.size(); i++) {
+                        AbstractCard c = handBefore.get(i);
+                        if (!containsIdentical(selected, c)) {
+                            hand.group.add(c);
+                        }
+                    }
+                    hand.refreshHandLayout();
+                }
+                return false;
+            }
+            return true;
         }
         return resolveSelectionLive(cardIds, displayNames, choiceUuids, choicePrints);
     }
@@ -2536,9 +2650,13 @@ public final class Driver {
             return false;
         }
         if (kind == SelectionKind.REWARD) {
-            // The engine has no "skip" on a card reward screen: the open screen IS a decision.
-            refused("not-offered", "a card reward screen has no 「不选」 answer");
-            return false;
+            if (!allowsEmptyPick(kind)) {
+                refused("not-offered", "this card reward screen has no 「跳过」 answer ("
+                        + cardRewardSummary() + ")");
+                return false;
+            }
+            Log.info("live selection: skipping card reward (" + cardRewardSummary() + ")");
+            return skipCombatCardReward();
         }
         if (!allowsEmptyPick(kind)) {
             refused("not-offered", "this picker does not allow picking nothing ("
@@ -2562,6 +2680,9 @@ public final class Driver {
                 return AbstractDungeon.gridSelectScreen != null
                         && (AbstractDungeon.gridSelectScreen.anyNumber
                             || AbstractDungeon.gridSelectScreen.isJustForConfirming);
+            }
+            if (kind == SelectionKind.REWARD) {
+                return isCombatCardReward() && isSkippableCombatCardReward(AbstractDungeon.cardRewardScreen);
             }
         } catch (Throwable t) {
             Log.warn("allowsEmptyPick: " + t);
@@ -2602,11 +2723,20 @@ public final class Driver {
         // (type, rarity, color, the card's own text, mod subclass fields), so two copies of one card
         // that the plan and the screen describe at slightly different moments used to miss each
         // other here -- and a miss is a refusal, not a fallback.
+        String explicitId = id == null ? "" : id.trim();
+        int at = explicitId.indexOf('@');
+        if (at >= 0) {
+            explicitId = explicitId.substring(0, at).trim();
+        }
+        boolean hasId = !explicitId.isEmpty();
         String face = print == null || print.isEmpty() ? null : sts1solver.mirror.CardPrint.face(print);
         for (int pass = 0; pass < 6; pass++) {
             for (int k = 0; k < offered.size(); k++) {
                 AbstractCard c = offered.get(k);
                 if (c == null || used != null && used[k]) {
+                    continue;
+                }
+                if (hasId && !explicitId.equals(c.cardID)) {
                     continue;
                 }
                 if (pass == 0 && face != null
@@ -2618,7 +2748,9 @@ public final class Driver {
                     if (uuid != null && !uuid.isEmpty() && !uuid.equals(String.valueOf(c.uuid))) {
                         for (int j = k + 1; j < offered.size(); j++) {
                             AbstractCard other = offered.get(j);
-                            if (other != null && (used == null || !used[j]) && other.uuid != null
+                            if (other != null && (used == null || !used[j])
+                                    && (!hasId || explicitId.equals(other.cardID))
+                                    && other.uuid != null
                                     && uuid.equals(other.uuid.toString())
                                     && face.equals(sts1solver.mirror.CardPrint.face(sts1solver.mirror.CardPrint.of(other)))) {
                                 return other;
@@ -2642,7 +2774,7 @@ public final class Driver {
                 if (pass == 4 && id != null && id.equals(c.cardID)) {
                     return c;
                 }
-                if (pass == 5 && name != null && name.equals(c.name)) {
+                if (pass == 5 && (id == null || id.isEmpty()) && name != null && name.equals(c.name)) {
                     return c;
                 }
             }
@@ -2755,7 +2887,7 @@ public final class Driver {
                                                 String cardIds, String displayNames,
                                                 String choiceUuids, String choicePrints) {
         java.util.List<AbstractCard> chosen = new java.util.ArrayList<AbstractCard>();
-        if (candidates == null || candidates.isEmpty() || cardIds == null || cardIds.isEmpty()) {
+        if (candidates == null || candidates.isEmpty() || cardIds == null || cardIds.trim().isEmpty()) {
             return chosen;
         }
         String[] names = displayNames == null || displayNames.isEmpty()
@@ -2764,7 +2896,7 @@ public final class Driver {
                 ? null : choiceUuids.split(",");
         String[] prints = choicePrints == null || choicePrints.isEmpty()
                 ? null : choicePrints.split(",");
-        String[] ids = cardIds.split(",");
+        String[] ids = cardIds.split(",", -1);
         if (choicePrints != null && choicePrints.startsWith(SLOT)) {
             if (!pickSlots(candidates, ids, prints, chosen)) chosen.clear();
             return chosen;
@@ -2793,6 +2925,10 @@ public final class Driver {
             // only used while the screen still presents the very same distinct cards, in the same
             // order; any change falls through to the state / identity matchers below.
             String raw = ids[i].trim();
+            if (raw.isEmpty()) {
+                chosen.clear();
+                return chosen;
+            }
             int hash = raw.lastIndexOf('#');
             String position = null;
             if (hash > 0) {
@@ -2816,10 +2952,12 @@ public final class Driver {
             if (pick == null) {
                 pick = matchOffered(candidates, used, raw, nameAt(names, i), nameAt(uuids, i), want);
             }
-            if (pick != null) {
-                used[candidates.indexOf(pick)] = true;
-                chosen.add(pick);
+            if (pick == null) {
+                chosen.clear();
+                return chosen;
             }
+            used[candidates.indexOf(pick)] = true;
+            chosen.add(pick);
         }
         return chosen;
     }
@@ -2995,6 +3133,10 @@ public final class Driver {
 
     /** Records a refusal found OUTSIDE this class (the live walk), so the caller reads one failure. */
     public static void refuseNow(String kind, String detail) {
+        refused(kind, detail);
+    }
+
+    public static void refuseSelection(String kind, String detail) {
         refused(kind, detail);
     }
 
@@ -3344,16 +3486,20 @@ public final class Driver {
             refused("not-offered", "there is no hand to reorder");
             return false;
         }
+        java.util.List<AbstractCard> resolved = new java.util.ArrayList<AbstractCard>(moved.size());
         for (int i = 0; i < moved.size(); i++) {
             AbstractCard c = rebind(moved.get(i), hand.group);
-            if (c == null) {
-                c = moved.get(i);
-            }
-            if (!hand.group.contains(c)) {
-                refused("not-offered", "the plan asks to move [" + c.cardID
+            if (c == null || !hand.group.contains(c)) {
+                AbstractCard wanted = moved.get(i);
+                refused("not-offered", "the plan asks to move ["
+                        + (wanted == null ? "null" : wanted.cardID)
                         + "] to the end of the hand, but it is not in the hand");
                 return false;
             }
+            resolved.add(c);
+        }
+        for (int i = 0; i < resolved.size(); i++) {
+            AbstractCard c = resolved.get(i);
             hand.removeCard(c);
             hand.addToTop(c);
             c.setAngle(0.0f, false);
@@ -3373,6 +3519,8 @@ public final class Driver {
      */
     public static boolean resolveSelection(java.util.List<AbstractCard> chosen,
                                           java.util.List<AbstractCard> moved) {
+        lastAnswerDrain = null;
+        answerLeftUnfinished = false;
         SelectionKind kind = selectionKind();
         if (moved != null && !moved.isEmpty() && kind != SelectionKind.HAND) {
             // A grid or reward screen has no hand order to speak of; reordering it would be inventing
@@ -3397,10 +3545,19 @@ public final class Driver {
                 // let drain() resume the queue. The old order (fill, pump the manager, then close)
                 // ran actions queued behind the waiting one before it had read anything.
                 // B163: the click script runs FIRST -- reorder the hand, then take the picks.
+                com.megacrit.cardcrawl.cards.CardGroup hand =
+                        AbstractDungeon.player == null ? null : AbstractDungeon.player.hand;
+                java.util.List<AbstractCard> handBefore = hand == null
+                        ? null : new java.util.ArrayList<AbstractCard>(hand.group);
                 if (!moveToEndOfHand(moved)) {
                     return false;
                 }
                 if (!fillHandSelection(chosen)) {
+                    if (hand != null && handBefore != null) {
+                        hand.group.clear();
+                        hand.group.addAll(handBefore);
+                        hand.refreshHandLayout();
+                    }
                     return false;
                 }
                 boolean closed = closeHandSelection();
@@ -3417,11 +3574,6 @@ public final class Driver {
                 // before the selection is filled was a no-op, and closing before pumping skipped
                 // the consumption entirely. Observed bug: Headbutt opened the discard picker, the
                 // screen closed, and no card ever reached the draw pile.
-                if (chosen.isEmpty()) {
-                    boolean ok = closeGridScreen();
-                    drainAfterAnswer();
-                    return ok;
-                }
                 // B151: same order as the hand path -- fill, close, then let the queue resume. A grid
                 // click only checks the card and returns; the screen closes on Confirm, and the action
                 // reads selectedCards afterwards either way. A second question opened by the same
@@ -3441,9 +3593,16 @@ public final class Driver {
                 // for an empty answer without clicking anything, so the screen stayed open while the
                 // caller believed the step had been answered -- the plan then carried a step whose
                 // screen was still waiting. Skip for real, and fail when the screen does not close.
+                if (chosen.size() > 1) {
+                    refused("not-offered", "a reward screen accepts at most one card, got " + chosen.size());
+                    return false;
+                }
                 boolean ok = chosen.isEmpty() ? skipCombatCardReward() : answerCardReward(chosen.get(0));
+                if (!ok) {
+                    return false;
+                }
                 drainAfterAnswer();
-                return ok;
+                return true;
             }
         } catch (Throwable t) {
             Log.warn("resolveSelection failed: " + t);
@@ -3542,7 +3701,7 @@ public final class Driver {
         if (r == null) {
             return true;
         }
-        if (!rewardFlag(r, "codex")) {
+        if (!isSkippableCombatCardReward(r)) {
             refused("not-offered", "this card reward has no 「跳过」 (only Nilry's Codex does): "
                     + cardRewardSummary());
             return false;
@@ -3881,46 +4040,54 @@ public final class Driver {
         com.megacrit.cardcrawl.cards.CardGroup hand =
                 AbstractDungeon.player == null ? null : AbstractDungeon.player.hand;
         int want = Math.max(1, screen.numCardsToSelect);
+        if (chosen.size() > want) {
+            return false;
+        }
         java.util.List<AbstractCard> here = hand == null
                 ? new java.util.ArrayList<AbstractCard>()
                 : new java.util.ArrayList<AbstractCard>(hand.group);
         // A live confirmation may refill before its consumer runs. Keep
         // the exact selected objects available even after they left hand.
         here.addAll(previous);
-        java.util.List<AbstractCard> removed = new java.util.ArrayList<AbstractCard>();
-        screen.selectedCards.group.clear();
-        for (int i = 0; i < chosen.size() && screen.selectedCards.group.size() < want; i++) {
+        java.util.List<AbstractCard> nextSelected = new java.util.ArrayList<AbstractCard>(chosen.size());
+        for (int i = 0; i < chosen.size() && nextSelected.size() < want; i++) {
             // B200: ... the pool excludes what this fill already took (see fillGridSelection).
-            java.util.List<AbstractCard> pool =
-                    withoutIdentical(here, screen.selectedCards.group);
+            java.util.List<AbstractCard> pool = withoutIdentical(here, nextSelected);
             AbstractCard c = rebind(chosen.get(i), pool);
             if (c == null) {
                 continue;
             }
-            screen.selectedCards.group.add(c);
-            if (hand != null && hand.group.contains(c)) {
-                hand.removeCard(c);
-                removed.add(c);
-            }
+            nextSelected.add(c);
         }
-        if (!removed.isEmpty() && hand != null) {
-            hand.refreshHandLayout();
-            for (int i = 0; i < removed.size(); i++) {
-                removed.get(i).setAngle(0.0f, false);
-            }
-        }
-        if (screen.selectedCards.group.size() < want && !screen.canPickZero) {
-            // Leave the screen exactly as we found it, so a refused answer can be retried.
-            if (hand != null) {
-                for (int i = 0; i < removed.size(); i++) {
-                    hand.addToTop(removed.get(i));
-                }
-                hand.refreshHandLayout();
-            }
-            screen.selectedCards.group.clear();
-            screen.selectedCards.group.addAll(previous);
+        if (nextSelected.size() < chosen.size()
+                || (nextSelected.size() < want && !screen.canPickZero)) {
+            // Validation failed before mutating hand or selectedCards, so original order is untouched.
             return false;
         }
+        boolean handChanged = false;
+        if (hand != null) {
+            // Return any previously preselected card that was not kept in nextSelected back to hand.
+            for (int i = 0; i < previous.size(); i++) {
+                AbstractCard old = previous.get(i);
+                if (!containsIdentical(nextSelected, old) && !containsIdentical(hand.group, old)) {
+                    hand.addToTop(old);
+                    handChanged = true;
+                }
+            }
+            for (int i = 0; i < nextSelected.size(); i++) {
+                AbstractCard c = nextSelected.get(i);
+                if (containsIdentical(hand.group, c)) {
+                    hand.removeCard(c);
+                    c.setAngle(0.0f, false);
+                    handChanged = true;
+                }
+            }
+            if (handChanged) {
+                hand.refreshHandLayout();
+            }
+        }
+        screen.selectedCards.group.clear();
+        screen.selectedCards.group.addAll(nextSelected);
         return true;
     }
 
@@ -3961,26 +4128,52 @@ public final class Driver {
         if (screen == null) {
             return false;
         }
-        screen.selectedCards.clear();
-        if (chosen.isEmpty()) {
+        boolean optional = screen.anyNumber || screen.isJustForConfirming;
+        java.util.List<AbstractCard> here = selectionCandidates();
+        int maxWant = Math.max(1, gridSelectCount());
+        int minWant = optional ? 0 : Math.min(here.size(), maxWant);
+        if (chosen == null || chosen.isEmpty()) {
             // B190 (user m01149): "pick nothing" on a grid is legal exactly where the engine lets the
             // confirm through with nothing selected; everywhere else it is refused, never guessed.
-            return screen.anyNumber || screen.isJustForConfirming;
+            if (!optional) {
+                return false;
+            }
+            screen.selectedCards.clear();
+            return true;
         }
-        int want = Math.max(1, gridSelectCount());
-        java.util.List<AbstractCard> here = selectionCandidates();
-        for (int i = 0; i < chosen.size() && screen.selectedCards.size() < want; i++) {
+        if (chosen.size() > maxWant || chosen.size() < minWant) {
+            return false;
+        }
+        java.util.List<AbstractCard> bound = new java.util.ArrayList<AbstractCard>(chosen.size());
+        for (int i = 0; i < chosen.size(); i++) {
             // B200: rebind keys on state, so two print-identical copies would both resolve to the
             // first one and a "take two Strikes" answer would pick one card twice. Cards this fill
             // already took leave the pool, so the second pick gets the next copy.
-            java.util.List<AbstractCard> pool =
-                    withoutIdentical(here, screen.selectedCards);
+            java.util.List<AbstractCard> pool = withoutIdentical(here, bound);
             AbstractCard c = rebind(chosen.get(i), pool);
-            if (c != null) {
-                screen.selectedCards.add(c);
+            if (c == null || !containsIdentical(pool, c)) {
+                return false;
+            }
+            bound.add(c);
+        }
+        if (bound.size() != chosen.size() || bound.size() < minWant || bound.size() > maxWant) {
+            return false;
+        }
+        screen.selectedCards.clear();
+        screen.selectedCards.addAll(bound);
+        return true;
+    }
+
+    private static boolean containsIdentical(java.util.List<AbstractCard> list, AbstractCard target) {
+        if (list == null || target == null) {
+            return false;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == target) {
+                return true;
             }
         }
-        return !screen.selectedCards.isEmpty();
+        return false;
     }
 
     /**
@@ -4055,7 +4248,7 @@ public final class Driver {
                 return c;
             }
         }
-        return wanted;
+        return null;
     }
 
     /** Closes the grid screen after its waiting action has consumed the selection. */
@@ -4206,11 +4399,16 @@ public final class Driver {
                     + " discovery=" + rewardFlag(r, "discovery")
                     + " chooseOne=" + rewardFlag(r, "chooseOne")
                     + " codex=" + rewardFlag(r, "codex")
+                    + " skippable=" + rewardFlag(r, "skippable")
                     + " discoveryCard=" + (r.discoveryCard == null ? "-" : r.discoveryCard.cardID)
                     + "]";
         } catch (Throwable t) {
             return "reward=?";
         }
+    }
+
+    private static boolean isSkippableCombatCardReward(com.megacrit.cardcrawl.screens.CardRewardScreen r) {
+        return r != null && (rewardFlag(r, "codex") || rewardFlag(r, "skippable"));
     }
 
     private static boolean rewardFlag(com.megacrit.cardcrawl.screens.CardRewardScreen r, String name) {

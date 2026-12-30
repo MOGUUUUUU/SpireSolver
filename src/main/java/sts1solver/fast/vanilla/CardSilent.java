@@ -71,7 +71,7 @@ final class CardSilent {
                     c.debuff(enemy,"Weakened",2);
                 }
                 break;
-            case DAGGER_SPRAY: c.attackAll(d); if (!s.ended) c.attackAll(d); break;
+            case DAGGER_SPRAY: c.attackAllTimes(d,2); break;
             case DAGGER_THROW: c.attack(m,d); c.draw(1); discard(c,1); break;
             case DASH: c.block(b); c.attack(m,d); break;
             case DEADLY_POISON: c.debuff(m,"Poison",k); break;
@@ -151,9 +151,11 @@ final class CardSilent {
             case TOOLS_OF_THE_TRADE: c.apply(p,"Tools Of The Trade",1); break;
             case UNLOAD: {
                 c.attack(m,d);
-                int[] hand=s.hand.array();
-                for (int i=hand.length-1;i>=0;i--)
-                    if (s.card(hand[i]).type!=Face.ATTACK) c.discard(hand[i],true);
+                if (!s.ended) {
+                    int[] hand=s.hand.array();
+                    for (int i=hand.length-1;i>=0;i--)
+                        if (s.card(hand[i]).type!=Face.ATTACK) c.discard(hand[i],true);
+                }
                 break;
             }
             case WELL_LAID_PLANS: c.apply(p,"Retain Cards",k); break;

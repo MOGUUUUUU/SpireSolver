@@ -32,8 +32,8 @@ Run `./verify.ps1 -Suite numeric-release` for each numeric release. It builds wi
 Use Python 3 with Pillow. After a successful numeric release, replace `<run>` with the report directory printed by the verifier. Use new output directories. Neither command publishes files.
 
 ~~~powershell
-python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.3 --manual
-python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.3-Workshop
+python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.4 --manual
+python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.4-Workshop
 ~~~
 
 Keep [Workshop text](docs/workshop/steam.zh-CN.txt) and [the project page](README.md) in sync. Never commit generated packages, user data or local diagnostics.

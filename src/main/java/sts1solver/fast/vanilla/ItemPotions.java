@@ -36,13 +36,19 @@ final class ItemPotions {
                     // The selection screen has already removed the entire
                     // selection before the first card triggers its relics.
                     for(int serial:selected) s.hand.remove(serial);
-                    for(int serial:selected) c.exhaust(serial);
+                    c.batchExhaust=true;
+                    try {
+                        for(int serial:selected) c.exhaust(serial);
+                        c.flushTop();
+                    } finally { c.batchExhaust=false; }
                 }
-                break;
+                afterDrink(c);
+                CardRules.afterDrawAction(c);
+                return;
             case HEART_OF_IRON: c.apply(player,"Metallicize",n); break;
-            case POISON_POTION: c.debuff(target,"Poison",n); break;
+            case POISON_POTION: debuffPotion(c,target,"Poison",n); return;
             case CUNNING_POTION:
-                for(int i=0;i<n;i++) c.addHand(c.create("Shiv",true));
+                for(int i=0;i<n;i++) c.addCreatedHand(c.create("Shiv",true));
                 break;
             case GHOST_IN_AJAR: c.apply(player,"IntangiblePlayer",n); break;
             case FOCUS_POTION: c.apply(player,"Focus",n); break;
@@ -51,7 +57,7 @@ final class ItemPotions {
                 for(int i=0,count=s.orbSlots*n;i<count;i++) c.channel("Dark");
                 break;
             case BOTTLED_MIRACLE:
-                for(int i=0;i<n;i++) c.addHand(c.create("Miracle",false));
+                for(int i=0;i<n;i++) c.addCreatedHand(c.create("Miracle",false));
                 break;
             case STANCE_POTION:
                 int[] options={c.option("Wrath"),c.option("Calm")};
@@ -66,11 +72,19 @@ final class ItemPotions {
                 // even though the native DamageType is NORMAL.
                 c.hitAll(null,n,Combat.NORMAL);
                 break;
-            case FIRE_POTION: c.hit(player,target,n,Combat.THORNS); break;
+            case FIRE_POTION: {
+                boolean was=c.deferring;
+                c.deferring=true;
+                try { c.hit(player,target,n,Combat.THORNS); }
+                finally { c.deferring=was; }
+                afterDrink(c);
+                c.settleQueue();
+                return;
+            }
             case STRENGTH_POTION: c.apply(player,"Strength",n); break;
             case SWIFT_POTION: c.draw(n); break;
-            case WEAKEN_POTION: c.debuff(target,"Weakened",n); break;
-            case FEAR_POTION: c.debuff(target,"Vulnerable",n); break;
+            case WEAKEN_POTION: debuffPotion(c,target,"Weakened",n); return;
+            case FEAR_POTION: debuffPotion(c,target,"Vulnerable",n); return;
             case ATTACK_POTION: discover(c,"ATTACK",n); break;
             case SKILL_POTION: discover(c,"SKILL",n); break;
             case POWER_POTION: discover(c,"POWER",n); break;
@@ -93,7 +107,16 @@ final class ItemPotions {
             case LIQUID_MEMORIES: memories(c,n); break;
             case CULTIST_POTION: c.apply(player,"Ritual",n); break;
             case FRUIT_JUICE: c.maxHp(n); break;
-            case SNECKO_OIL: c.draw(n); randomize(s); break;
+            case SNECKO_OIL: {
+                boolean prior=c.holdDraw;
+                c.holdDraw=true;
+                try { c.draw(n); }
+                finally { c.holdDraw=prior; }
+                if(!s.ended) randomize(s);
+                afterDrink(c);
+                if(!prior) CardRules.afterDrawAction(c);
+                return;
+            }
             case SMOKE_BOMB: s.escaped=s.ended=true; break;
             case ENTROPIC_BREW:
                 // This loop uses the physical belt length, even with Sacred
@@ -103,6 +126,15 @@ final class ItemPotions {
             case FAIRY_POTION: default: c.fail("Not a manually usable potion: "+p);
         }
         afterDrink(c);
+    }
+
+    private static void debuffPotion(Combat c,Unit target,String power,int n) {
+        boolean was=c.deferring;
+        c.deferring=true;
+        try { c.debuff(target,power,n); }
+        finally { c.deferring=was; }
+        afterDrink(c);
+        c.settleQueue();
     }
 
     private static void afterDrink(Combat c) {
@@ -197,7 +229,7 @@ final class ItemPotions {
             // DiscoveryAction upgrades its copy. Both ShowCardAndAdd...
             // effects repeat that hook, observable on Searing Blow.
             if(s.player.has("MasterRealityPower")) s.upgrade(id);
-            c.addHand(id);
+            c.addCreatedHand(id);
         }
     }
 }

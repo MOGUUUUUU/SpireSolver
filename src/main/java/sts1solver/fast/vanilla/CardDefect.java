@@ -115,7 +115,7 @@ final class CardDefect {
             case METEOR_STRIKE: c.attack(m,d); channel(c,"Plasma",k); break;
             case MULTI_CAST: {
                 if (s.orbCount==0) {
-                    if (!c.auto && !f.free && !p.has("Corruption")) c.energy(c.x);
+                    if (!c.auto && !f.free) c.energy(c.x);
                     break;
                 }
                 int times=x(c)+(f.upgraded?1:0);
@@ -125,12 +125,13 @@ final class CardDefect {
             case OVERCLOCK: c.draw(k); c.addDiscard(c.create(id(BURN),false)); break;
             case RAINBOW: c.channel("Lightning"); c.channel("Frost"); c.channel("Dark"); break;
             case REBOOT:
+                c.shuffleExplicit(false);
                 for (int i=0;i<s.hand.n;i++) {
                     int serial=s.hand.a[i];
                     if (s.card(serial).kind==STACK) s.edit(serial).shuffleBlock=s.discard.n;
                 }
                 if (s.discard.n==0) s.shuffle.randomLong();
-                else c.shuffle();
+                else c.shuffle(true);
                 while (s.hand.n>0) c.addDraw(s.hand.take(s.cardRandom.random(s.hand.n-1)),false);
                 c.shuffleDraw();
                 c.draw(k);

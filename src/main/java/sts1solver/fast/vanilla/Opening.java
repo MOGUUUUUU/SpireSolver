@@ -24,7 +24,7 @@ public final class Opening {
         State s=c.s;
         int copy=s.copyCard(serial,same);
         if(s.player.has("MasterRealityPower")) s.upgrade(copy);
-        c.addHand(copy);
+        c.addCreatedHand(copy);
     }
     void answer(Combat c) {
         State s=c.s;

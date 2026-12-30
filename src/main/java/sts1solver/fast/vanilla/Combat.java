@@ -16,6 +16,79 @@ public final class Combat {
     public final Choices choices=new Choices();
     public int current,x;
     public boolean auto,duplicate,drawing,endingDiscard,area,enemyActing,gambling;
+    boolean deferring,holdDraw,batchExhaust;
+    private boolean flushing,hasSnapStrength;
+    private int snapStrength,lastAttacked;
+    // Deferred action queue local to this Combat instance. Lazily allocated
+    // and reset at each transition to avoid hot-path allocations.
+    private int[] qKind,qArg1,qArg2,topKind,topArg;
+    private int qHead,qTail,topSize;
+    boolean hasPending() { return qHead<qTail; }
+    boolean deferActive() {
+        return current!=0 || gambling || deferring || turnDraw || turnBatch || holdDraw
+                || batchExhaust || enemyActing || flushing || poisonBatch || orbBatch || area || flushingDeaths;
+    }
+    void defer(int kind,int arg1,int arg2) {
+        if(qKind==null) {
+            qKind=new int[16]; qArg1=new int[16]; qArg2=new int[16];
+        } else if(qTail==qKind.length) {
+            if(qHead>0) {
+                int n=qTail-qHead;
+                System.arraycopy(qKind,qHead,qKind,0,n);
+                System.arraycopy(qArg1,qHead,qArg1,0,n);
+                System.arraycopy(qArg2,qHead,qArg2,0,n);
+                qHead=0; qTail=n;
+            } else {
+                int cap=qKind.length*2;
+                qKind=Arrays.copyOf(qKind,cap);
+                qArg1=Arrays.copyOf(qArg1,cap);
+                qArg2=Arrays.copyOf(qArg2,cap);
+            }
+        }
+        qKind[qTail]=kind; qArg1[qTail]=arg1; qArg2[qTail]=arg2;
+        qTail++;
+    }
+    void pushTop(int kind,int arg) {
+        if(topKind==null) { topKind=new int[8]; topArg=new int[8]; }
+        else if(topSize==topKind.length) {
+            topKind=Arrays.copyOf(topKind,topSize*2);
+            topArg=Arrays.copyOf(topArg,topSize*2);
+        }
+        topKind[topSize]=kind; topArg[topSize++]=arg;
+    }
+    int deferredCount() { return qTail-qHead; }
+    void flushDeferred() { flushDeferred(Integer.MAX_VALUE); }
+    void flushDeferred(int count) {
+        if(flushing || qHead>=qTail || count<=0) return;
+        flushing=true;
+        try {
+            while(qHead<qTail && count-->0) {
+                int i=qHead++;
+                CardRules.runDeferred(this,qKind[i],qArg1[i],qArg2[i]);
+            }
+        } finally {
+            if(qHead>=qTail) qHead=qTail=0;
+            flushing=false;
+        }
+    }
+    void flushTop() {
+        while(topSize>0) {
+            int i=--topSize;
+            int kind=topKind[i],arg=topArg[i];
+            if(kind==1) ItemRules.hitAshes(this);
+            else if(kind==2 && !s.ended) energy(arg);
+        }
+    }
+    void snapshotStrength() {
+        snapStrength=player().power("Strength");
+        hasSnapStrength=true;
+    }
+    boolean suspendSnapStrength() {
+        boolean prev=hasSnapStrength;
+        hasSnapStrength=false;
+        return prev;
+    }
+    void restoreSnapStrength(boolean prev) { hasSnapStrength=prev; }
     // Player decisions plus automatic cards and monster actions. This
     // deliberately excludes individual damage ticks, callbacks and RNG.
     int kernelSteps;
@@ -38,7 +111,7 @@ public final class Combat {
             this.target=target; this.randomTarget=randomTarget;
         }
     }
-    private QueuedCard firstAuto,lastAuto;
+    private QueuedCard firstAuto,lastAuto,firstPending,lastPending;
     private boolean playingQueue;
     void queueAuto(int serial,Unit target,boolean randomTarget) {
         QueuedCard card=new QueuedCard(serial,s.energy,target,randomTarget);
@@ -46,11 +119,34 @@ public final class Combat {
         else lastAuto.next=card;
         lastAuto=card;
     }
+    // OmniscienceAction appends NewQueueCardAction to the bottom of the
+    // action queue, behind UseCardAction. Those entries arrive after any
+    // callEndTurnEarlySequence triggered by UseCardAction (e.g. Time Warp).
+    void queueAutoPending(int serial,Unit target,boolean randomTarget) {
+        QueuedCard card=new QueuedCard(serial,s.energy,target,randomTarget);
+        if(lastPending==null) firstPending=card;
+        else lastPending.next=card;
+        lastPending=card;
+    }
+    private void endTurnEarlyInternal() {
+        queueGeneration++;
+        QueuedCard card=firstAuto;
+        firstAuto=lastAuto=null;
+        while(card!=null) {
+            CardRules.enqueueDisposeAuto(this,card.serial,s.card(card.serial).purge);
+            card=card.next;
+        }
+    }
+    void endTurnEarly() {
+        if(s.ended) return;
+        s.vars.put("card.end",1);
+        endTurnEarlyInternal();
+    }
     void playQueuedCards() {
         if(playingQueue) return;
         playingQueue=true;
         try {
-            while(firstAuto!=null && !s.ended && !forceEnd && !s.vars.has("card.end")) {
+            while(firstAuto!=null && !s.ended) {
                 QueuedCard card=firstAuto;
                 firstAuto=card.next;
                 if(firstAuto==null) lastAuto=null;
@@ -60,19 +156,20 @@ public final class Combat {
                 s.vars.remove("card.primed");
             }
         } finally {
-            firstAuto=lastAuto=null;
+            firstAuto=lastAuto=firstPending=lastPending=null;
             playingQueue=false;
         }
     }
     private Unit[] deferredDeaths;
-    boolean poisonBatch,turnBatch,turnDraw,pendingSuicides;
+    boolean poisonBatch,turnBatch,turnDraw,vampireAttack,orbBatch,inkPending;
     private int deathCount,deathHead,scheduledDeaths;
-    private boolean delayedFinish,flushingDeaths,orbBatch;
+    private boolean delayedFinish,flushingDeaths;
     private int reapAmount;
     // DamageAllEnemiesAction pushes onAttacked reactions onto the
     // front. Store only enemies with a nonzero reaction, in hit order.
     private Unit[] reactions;
-    private int[] reactionAmounts;
+    private int[] reactionAmounts,reactionKinds,areaDamage;
+    private static final int THORN_HIT=1, RETURN_BLOCK=2, ENVENOM=3, SUICIDES=4;
     private int reactionCount;
     // Parallel to deferredDeaths. Null unit means a signed Stasis
     // serial. Nonnull unit means death hooks (0) or explosion damage.
@@ -123,11 +220,16 @@ public final class Combat {
         if(target.hp<=0 && !target.halfDead) target.dead=true;
         if(target.dead) {
             CardRules.onDeath(this,target);
-            ItemRules.onDeath(this,target);
+            deathItems(target);
+            EnemyRules.afterDeath(this,target);
         }
         checkEnd();
     }
-    public void forceEnd() { forceEnd=true; }
+    public void forceEnd() {
+        if(s.ended) return;
+        forceEnd=true;
+        endTurnEarlyInternal();
+    }
     public void energy(int n) { s.energy=Math.max(0,s.energy+n); }
     void gainGold(int n,GrowthPolicy.Source source,boolean plus) {
         int before=s.gold;
@@ -147,7 +249,7 @@ public final class Combat {
     public void reap(int amount) { reapAmount+=amount; }
     public int heal(int amount) { return heal(player(),amount); }
     public int heal(Unit u,int amount) {
-        if(amount<0) return 0;
+        if(amount<0 || u==null || u.dead || u.escaped || u.halfDead) return 0;
         if(u==player()) amount=ItemRules.modifyHeal(this,amount);
         int gained=Math.max(0,Math.min(amount,u.maxHp-u.hp));
         u.hp+=gained;
@@ -166,7 +268,8 @@ public final class Combat {
         Unit p=player();
         Face f=s.card(current);
         float value=f==null?base:ItemRules.modifyDamage(this,f,base);
-        value+=mult*p.power("Strength")+p.power("Vigor");
+        int strength=hasSnapStrength?snapStrength:p.power("Strength");
+        value+=mult*strength+p.power("Vigor");
         if(p.has("Weakened")) value*=.75f;
         if(p.has("Pen Nib")) value*=2;
         if(p.has("Double Damage")) value*=2;
@@ -202,6 +305,23 @@ public final class Combat {
         finishArea();
         return loss;
     }
+    /** Multiple DamageAllEnemiesActions sharing the card's pre-computed
+     * multiDamage array (e.g. Dagger Spray), before Hand Drill resolves. */
+    public int attackAllTimes(int base,int times) {
+        int n=s.enemies.length;
+        int[] dmg=areaDamage;
+        if(dmg==null || dmg.length<n) dmg=areaDamage=new int[n];
+        for(int i=0;i<n;i++) dmg[i]=s.enemies[i].alive()?damage(base,s.enemies[i]):0;
+        int loss=0;
+        for(int t=0;t<times && !s.ended;t++) {
+            boolean previous=area;
+            area=true;
+            try { for(int i=0;i<n;i++) if(s.enemies[i].alive()) loss+=hit(player(),s.enemies[i],dmg[i],NORMAL); }
+            finally { area=previous; }
+            finishArea();
+        }
+        return loss;
+    }
     /** One DamageAllEnemiesAction with fixed damage, e.g. Explosive
      * Potion, Stone Calendar, Charon's Ashes or a Corpse Explosion. */
     public void hitAll(Unit source,int amount,int type) {
@@ -211,22 +331,78 @@ public final class Combat {
         finally { area=previous; }
         finishArea();
     }
+    void clearPostCombat() {
+        inkPending=false;
+        int write=qHead;
+        int dRead=deathHead,dWrite=deathHead;
+        for(int i=qHead;i<qTail;i++) {
+            int kind=qKind[i];
+            if(kind==CardRules.DEFER_DEATH) {
+                Unit u=deferredDeaths[dRead];
+                int arg=deathArgs[dRead++];
+                if(u!=null && arg>0) {
+                    qKind[write]=kind; qArg1[write]=qArg1[i]; qArg2[write]=qArg2[i];
+                    write++;
+                    deferredDeaths[dWrite]=u; deathArgs[dWrite++]=arg;
+                } else if(scheduledDeaths>0) scheduledDeaths--;
+            } else if(CardRules.survivesPostCombat(kind)) {
+                qKind[write]=kind; qArg1[write]=qArg1[i]; qArg2[write]=qArg2[i];
+                write++;
+            }
+        }
+        qTail=write;
+        while(dRead<deathCount) {
+            deferredDeaths[dWrite]=deferredDeaths[dRead];
+            deathArgs[dWrite++]=deathArgs[dRead++];
+        }
+        if(dWrite<deathCount) Arrays.fill(deferredDeaths,dWrite,deathCount,null);
+        deathCount=dWrite;
+        if(qHead>=qTail) qHead=qTail=0;
+        if(deathHead>=deathCount) deathHead=deathCount=scheduledDeaths=0;
+    }
+    void settleQueue() {
+        while(!deferActive() && (hasPending() || deathCount>0)) {
+            flushDeferred();
+            flushDeaths();
+        }
+        if(!deferActive() && delayedFinish) finishQueue();
+    }
     void finishArea() {
         if(area) return;
-        if(pendingSuicides) {
-            pendingSuicides=false;
-            EnemyRules.suicideMinions(this);
-            checkEnd();
-        }
+        if(!liveOrReviving()) clearPostCombat();
         if(reactionCount>0) resolveReactions();
         EnemyRules.endArea(this);
-        if(current==0) flushDeaths();
+        settleQueue();
     }
     public int enemyAttack(Unit m,int base) {
         if(!m.alive() || !player().alive()) return 0;
-        int amount=hit(m,player(),incoming(m,base),NORMAL);
-        EnemyRules.afterEnemyAttack(this,m,amount);
-        return amount;
+        return hit(m,player(),incoming(m,base),NORMAL);
+    }
+    /** VampireDamageAction pushes HealAction on top of any retaliation
+     * actions (Thorns, Flame Barrier, Static Discharge) queued by damage(). */
+    public int enemyVampireAttack(Unit m,int base) {
+        if(!m.alive() || !player().alive()) return 0;
+        vampireAttack=true;
+        int lost;
+        try { lost=hit(m,player(),incoming(m,base),NORMAL); }
+        finally { vampireAttack=false; }
+        if(lost>0 && player().alive()) heal(m,lost);
+        if(player().alive()) {
+            Unit p=player();
+            // onAttacked callbacks push retaliation actions via addToTop, so
+            // they resolve in reverse power acquisition order after healing.
+            for(int i=p.powers.n-1;i>=0 && p.alive() && !s.ended;i--) {
+                String key=p.powers.keys[i];
+                int val=p.powers.values[i];
+                if(val<=0) continue;
+                if("Thorns".equals(key) || "Flame Barrier".equals(key)) {
+                    if(m.alive()) hit(p,m,val,THORNS);
+                } else if("StaticDischarge".equals(key) && lastAttacked>0) {
+                    CardDefect.channel(this,"Lightning",val);
+                }
+            }
+        }
+        return lost;
     }
     public int loseHp(int amount) { return hit(player(),player(),amount,HP_LOSS); }
     public void block(int base) { gainBlock(player(),blockAmount(base)); }
@@ -256,10 +432,21 @@ public final class Combat {
             u.block-=prevented; amount-=prevented;
             if(u.block==0 && !self) ItemRules.onBreak(this,u);
         }
-        amount=ItemRules.modifyHit(this,source,u,amount,type);
-        if(!self) amount=EnemyRules.onDamage(this,u,source,amount,type);
-        if(amount>0 && u.has("Buffer")) {
-            u.reduce("Buffer",1); amount=0;
+        int attacked=0;
+        if(self) {
+            if(amount>0 && u.has("Buffer")) {
+                u.reduce("Buffer",1); amount=0;
+            }
+            // AbstractPlayer.damage runs powers.onAttacked (Static Discharge)
+            // after Buffer and before relics.onLoseHpLast (Tungsten Rod).
+            attacked=lastAttacked=amount;
+            amount=ItemRules.modifyHit(this,source,u,amount,type);
+        } else {
+            amount=ItemRules.modifyHit(this,source,u,amount,type);
+            amount=EnemyRules.onDamage(this,u,source,amount,type);
+            if(amount>0 && u.has("Buffer")) {
+                u.reduce("Buffer",1); amount=0;
+            }
         }
         if(amount>0 && u.has("Invincible")) {
             amount=Math.min(amount,u.power("Invincible"));
@@ -280,12 +467,17 @@ public final class Combat {
             // block too, including when HP loss bypassed it completely.
             u.block=0; u.dead=true; s.ended=true;
         }
-        CardRules.onHit(this,source,u,lost,type);
+        CardRules.onHit(this,source,u,lost,attacked,type);
+        // AbstractPlayer.damage invokes info.owner.powers.onInflictDamage
+        // (Painful Stabs) before player.relics.wasHPLost (Runic Cube), so
+        // the Wound queues ahead of any Evolve draw triggered by the Cube.
+        if(self && lost>0 && type==NORMAL && source!=null && source!=u)
+            EnemyRules.afterEnemyAttack(this,source,lost);
         ItemRules.onHit(this,source,u,lost,type);
         if(!self) EnemyRules.afterDamage(this,u,source,lost,type);
         if(type==NORMAL && source!=null && source!=u && source.alive()) {
             if(self) {
-                if(u.alive() && u.power("Thorns")>0) hit(u,source,u.power("Thorns"),THORNS);
+                if(!vampireAttack && u.alive() && u.power("Thorns")>0) hit(u,source,u.power("Thorns"),THORNS);
             } else if(source==player()) {
                 int thorns=u.power("Thorns"),block=u.power("BlockReturnPower");
                 if(thorns>0 || block>0) {
@@ -293,9 +485,9 @@ public final class Combat {
                     // first. Record both before death clears any powers.
                     boolean blockFirst=block>0 && thorns>0 &&
                             u.powers.indexOf("BlockReturnPower")<u.powers.indexOf("Thorns");
-                    if(blockFirst) react(u,-block);
-                    if(thorns>0) react(u,thorns);
-                    if(!blockFirst && block>0) react(u,-block);
+                    if(blockFirst) react(RETURN_BLOCK,u,block);
+                    if(thorns>0) react(THORN_HIT,u,thorns);
+                    if(!blockFirst && block>0) react(RETURN_BLOCK,u,block);
                     if(!area && (current==0 || s.card(current).kind!=CardIndex.WALLOP)) resolveReactions();
                 }
             }
@@ -309,18 +501,28 @@ public final class Combat {
             if(u.dead) {
                 CardRules.onDeath(this,u);
                 deathItems(u);
+                EnemyRules.afterDeath(this,u);
             }
             checkEnd();
         }
         return lost;
     }
-    private void react(Unit target,int amount) {
+    // Envenom and leader death both push actions to the top. Keep their
+    // positions relative to hits on either side of the leader in an AoE.
+    void envenom(Unit target,int amount) {
+        if(area) react(ENVENOM,target,amount);
+        else if(target.alive()) debuff(target,"Poison",amount);
+    }
+    void queueSuicides() { react(SUICIDES,null,0); }
+    private void react(int kind,Unit target,int amount) {
         if(reactions==null) {
-            reactions=new Unit[8]; reactionAmounts=new int[8];
+            reactions=new Unit[8]; reactionAmounts=new int[8]; reactionKinds=new int[8];
         } else if(reactionCount==reactions.length) {
+            reactionKinds=Arrays.copyOf(reactionKinds,reactionCount*2);
             reactions=Arrays.copyOf(reactions,reactionCount*2);
             reactionAmounts=Arrays.copyOf(reactionAmounts,reactionCount*2);
         }
+        reactionKinds[reactionCount]=kind;
         reactions[reactionCount]=target;
         reactionAmounts[reactionCount++]=amount;
     }
@@ -329,8 +531,17 @@ public final class Combat {
             int i=--reactionCount,amount=reactionAmounts[i];
             Unit from=reactions[i];
             reactions[i]=null;
-            if(amount<0) gainBlock(player(),-amount);
-            else hit(from,player(),amount,THORNS);
+            switch(reactionKinds[i]) {
+                case RETURN_BLOCK: gainBlock(player(),amount); break;
+                case THORN_HIT: hit(from,player(),amount,THORNS); break;
+                case ENVENOM:
+                    if(from.alive()) debuff(from,"Poison",amount);
+                    break;
+                case SUICIDES:
+                    EnemyRules.suicideMinions(this);
+                    checkEnd();
+                    break;
+            }
         }
     }
     void wallop(Unit target,int damage) {
@@ -354,17 +565,34 @@ public final class Combat {
         if(CardRules.enqueueDeath(this)) scheduledDeaths++;
     }
     private boolean deferDeath() {
-        return poisonBatch || turnBatch || area || current!=0 || flushingDeaths || orbBatch;
+        return poisonBatch || turnBatch || area || current!=0 || flushingDeaths || orbBatch
+                || batchExhaust || deferring || flushing || holdDraw || gambling || enemyActing;
     }
     void detonate(Unit u,int amount) {
         if(deferDeath()) queueDeath(u,amount);
         else hitAll(player(),amount,THORNS);
     }
+    boolean liveOrReviving() {
+        if(s.live()>0) return true;
+        for(Unit e:s.enemies) if(e.halfDead && !e.dead && !e.escaped) return true;
+        return false;
+    }
     void deathItems(Unit u) {
         if(deferDeath() && (s.relic("Gremlin Horn") || s.relic("The Specimen"))) {
-            // A half-dead Darkling clears its own powers before the
-            // queued Specimen action reads the captured poison amount.
-            queueDeath(u.halfDead?u.copy():u,0);
+            // GremlinHorn.onMonsterDeath tests areMonstersBasicallyDead and
+            // TheSpecimen captures the victim's Poison amount synchronously
+            // inside AbstractMonster.die(), then appends its action at bottom.
+            boolean live=liveOrReviving();
+            int poison=u.power("Poison");
+            for(int i=0;i<s.relics.n;i++) switch(ItemIndex.relic(s.relics.keys[i])) {
+                case GREMLIN_HORN:
+                    if(u.hp==0 && live) CardRules.enqueueGremlinHorn(this);
+                    break;
+                case THE_SPECIMEN:
+                    if(poison>0) CardRules.enqueueSpecimen(this,poison);
+                    break;
+                default: break;
+            }
         } else ItemRules.onDeath(this,u);
     }
     // Stasis chooses its destination at death, but the new instance
@@ -377,10 +605,18 @@ public final class Combat {
     // Minions are still alive when DamageAction checks for victory.
     // Queued draws (including shuffles) or the attacker's RollMoveAction
     // on retaliation survive the subsequent SuicideActions.
-    void finishAfterQueue() { if(current!=0 || enemyActing) delayedFinish=true; }
+    void finishAfterQueue() {
+        if(current!=0 || enemyActing || deferring || flushing || poisonBatch || turnBatch || hasPending())
+            delayedFinish=true;
+    }
     void finishQueue() {
         delayedFinish=false;
         checkEnd();
+    }
+    private void upgradeStasis(int serial) {
+        Face f=s.card(serial);
+        if(player().has("MasterRealityPower") && f.type!=Face.CURSE && f.type!=Face.STATUS
+                && CardIndex.canUpgrade(f)) s.upgrade(serial);
     }
 
     // Resolve exactly one action. A detonation may enqueue other deaths
@@ -393,17 +629,32 @@ public final class Combat {
         deferredDeaths[i]=null;
         if(u==null) {
             int copy=s.copyCard(Math.abs(arg),true);
-            if(arg>0) addHand(copy);
-            else addDiscard(copy);
+            if(arg>0) {
+                // MakeTempCardInHandAction upgrades once in its constructor
+                // and ShowCardAndAddToHandEffect upgrades a second time on
+                // resolution. When the hand has filled in the meantime,
+                // ShowCardAndAddToDiscardEffect(card, x, y) upgrades only a
+                // visual copy and inserts the single-upgraded card into discard.
+                upgradeStasis(copy);
+                if(s.hand.n<10) {
+                    upgradeStasis(copy);
+                    addCreatedHand(copy);
+                } else addDiscard(copy);
+            } else {
+                // MakeTempCardInDiscardAction(card, true) skips its constructor
+                // upgrade; ShowCardAndAddToDiscardEffect(card) upgrades once.
+                upgradeStasis(copy);
+                addDiscard(copy);
+            }
         } else if(arg>0) hitAll(player(),arg,THORNS);
         else ItemRules.onDeath(this,u);
     }
     // Non-card actions (including poison and orbs) run as a batch.
     void finishTurnBatch() {
         turnBatch=false;
-        flushDeaths();
+        settleQueue();
     }
-    private void flushDeaths() {
+    void flushDeaths() {
         if(deathCount==0 || poisonBatch || turnBatch || orbBatch || flushingDeaths
                 || scheduledDeaths!=0 && !s.ended) return;
         flushingDeaths=true;
@@ -434,7 +685,7 @@ public final class Combat {
                 if(m.alive()) m.reduce("Poison",1);
             }
         } finally { poisonBatch=false; }
-        flushDeaths();
+        settleQueue();
     }
 
     // A queued finish still permits draws. Actions that explicitly test
@@ -473,9 +724,11 @@ public final class Combat {
         u.vars.remove("debuff."+id);
         if("Mantra".equals(id)) s.mantra=0;
     }
-    public boolean apply(Unit u,String id,int amount) { return apply(u,id,amount,negative(id,amount)); }
-    public boolean debuff(Unit u,String id,int amount) { return apply(u,id,amount,true); }
-    private boolean apply(Unit u,String id,int amount,boolean bad) {
+    public boolean apply(Unit u,String id,int amount) { return apply(player(),u,id,amount,negative(id,amount)); }
+    public boolean apply(Unit source,Unit u,String id,int amount) { return apply(source,u,id,amount,negative(id,amount)); }
+    public boolean debuff(Unit u,String id,int amount) { return apply(player(),u,id,amount,true); }
+    public boolean debuff(Unit source,Unit u,String id,int amount) { return apply(source,u,id,amount,true); }
+    private boolean apply(Unit source,Unit u,String id,int amount,boolean bad) {
         if(u==null || !u.alive() || amount==0 || !player().alive()) return false;
         event();
         amount=ItemRules.modifyPower(this,u,id,amount);
@@ -484,12 +737,12 @@ public final class Combat {
             u.reduce("Artifact",1);
             return false;
         }
-        boolean present=u.has(id);
+        boolean present=u.has(id),removed=false;
         int value=u.power(id)+amount;
         switch(id) {
             case "Strength": case "Dexterity": case "Focus":
                 value=Math.max(-999,Math.min(999,value));
-                if(value==0) { remove(u,id); return true; }
+                if(value==0) { remove(u,id); removed=true; }
                 break;
             case "Vulnerable": case "Weakened": case "Frail": case "Draw Reduction":
             case "Double Damage":
@@ -510,25 +763,37 @@ public final class Combat {
             case "Confusion": case "MasterRealityPower": if(present) return false; break;
             default: break;
         }
-        u.set(id,value);
-        if("Corruption".equals(id)) {
-            for(Pile pile:new Pile[]{s.hand,s.draw,s.discard,s.exhaust})
-                for(int i=0;i<pile.n;i++) {
-                    Face f=s.card(pile.a[i]);
-                    if(f.type==Face.SKILL && f.cost>=0) {
-                        f=s.edit(f.serial); f.cost=f.turnCost=0;
-                    }
-                }
+        if(!removed) {
+            u.set(id,value);
+            if("Corruption".equals(id) && (current==0 || s.card(current).kind!=CardIndex.CORRUPTION))
+                rewriteCorruptionCosts();
+            if(bad && !negative(id,amount)) u.vars.put("debuff."+id,1);
         }
-        if(bad && !negative(id,amount)) u.vars.put("debuff."+id,1);
         if(bad && u!=player()) EnemyRules.onDebuff(this,u,id,amount);
+        CardRules.onApply(this,source,u,id,amount);
         ItemRules.onPower(this,u,id,amount);
-        CardRules.onApply(this,u,id,amount);
         return true;
+    }
+    void rewriteCorruptionCosts() {
+        for(Pile pile:new Pile[]{s.hand,s.draw,s.discard,s.exhaust})
+            for(int i=0;i<pile.n;i++) {
+                Face f=s.card(pile.a[i]);
+                if(f.type==Face.SKILL && f.cost>=0) {
+                    f=s.edit(f.serial); f.cost=f.turnCost=0;
+                }
+            }
     }
 
     public void shuffle() { shuffle(false); }
-    private void shuffle(boolean announced) {
+    // Explicit shuffle cards (Deep Breath, Reboot) construct EmptyDeckShuffleAction
+    // or ShuffleAllAction before addToBot, so relic onShuffle actions (Melange scry,
+    // The Abacus block, Sundial) resolve ahead of the shuffle and following draw.
+    void shuffleExplicit(boolean shuffleDiscard) {
+        ItemRules.onShuffle(this,true);
+        CardRules.onShuffle(this);
+        if(shuffleDiscard) shuffle(true);
+    }
+    void shuffle(boolean announced) {
         event();
         permute(s.discard);
         // EmptyDeckShuffleAction moves cards via SoulGroup.shuffle.
@@ -581,7 +846,7 @@ public final class Combat {
                 // constructor, ahead of the first half of a split draw.
                 // Its actual shuffle runs between the two draw halves.
                 if(amount>count) ItemRules.onShuffle(this);
-                for(int i=0;i<count && s.hand.n<10 && !s.ended;i++) {
+                for(int i=0;i<count && s.hand.n<10 && !s.ended && s.draw.n>0;i++) {
                     int serial=s.draw.pop();
                     enteredHand(serial); s.drawn.add(serial);
                     // triggerWhenDrawn observes the old cost before
@@ -589,6 +854,7 @@ public final class Combat {
                     CardRules.onDraw(this,s.card(serial));
                     EnemyRules.onDraw(this,s.card(serial));
                     corruption(serial,true);
+                    refreshCorruption();
                     ItemRules.onDraw(this,s.card(serial));
                 }
                 amount-=count;
@@ -602,7 +868,7 @@ public final class Combat {
                 for(int id:parent) s.drawn.add(id);
             }
         }
-        if(!drawing && !enemyActing) CardRules.afterDrawAction(this);
+        if(!drawing && !deferActive()) CardRules.afterDrawAction(this);
     }
     private void corruption(int serial,boolean drawn) {
         Face f=s.card(serial);
@@ -621,7 +887,18 @@ public final class Combat {
     public void addHand(int serial) {
         if(serial==0) return;
         if(s.hand.n>=10) { addDiscard(serial); return; }
-        enteredHand(serial); corruption(serial,false);
+        enteredHand(serial);
+    }
+    public void addCreatedHand(int serial) {
+        if(serial==0) return;
+        if(s.hand.n>=10) { addDiscard(serial); return; }
+        enteredHand(serial);
+        refreshCorruption();
+    }
+    void addHandExhumed(int serial) {
+        if(serial==0) return;
+        if(s.hand.n>=10) { addDiscard(serial); return; }
+        enteredHand(serial); corruption(serial,true);
     }
     private void enteredHand(int serial) {
         Face f=s.card(serial);
@@ -654,6 +931,7 @@ public final class Combat {
         event();
         s.hand.remove(serial);
         addDiscard(serial);
+        if(!endingDiscard) refreshCorruption();
         s.discarded++;
         Face f=s.card(serial);
         CardRules.onDiscard(this,f,manual);
@@ -668,19 +946,27 @@ public final class Combat {
             f=s.edit(serial); f.fadedAt=0; f.turnCost=f.cost;
         }
         s.exhaust.add(serial);
-        // During play, relic and power callbacks enqueue in that order.
-        // Ashes hits on top, but deaths it queues belong behind both.
-        ItemRules.onExhaust(this,f);
-        CardRules.onExhaust(this,s.card(serial));
-        if(current!=0) ItemRules.hitAshes(this);
+        if(!endingDiscard) refreshCorruption();
+        // Relics and powers enqueue their bottom actions in that order before
+        // top-queued Charon's Ashes executes and queues any death triggers.
+        boolean wrap=!batchExhaust && !deferActive();
+        if(wrap) deferring=true;
+        try {
+            ItemRules.onExhaust(this,f);
+            CardRules.onExhaust(this,s.card(serial));
+            if(!batchExhaust) ItemRules.hitAshes(this);
+        } finally {
+            if(wrap) deferring=false;
+        }
+        if(wrap) settleQueue();
     }
     public void scry(int n) {
         if(s.relic("GoldenEye")) n+=2;
-        if(s.ended) return;
+        if(s.ended || !liveOrReviving()) return;
         n=Math.min(n,s.draw.n);
         if(n<=0) {
             // ScryAction invokes power triggers before checking drawPile.
-            if(player().has("Nirvana")) gainBlock(player(),player().power("Nirvana"));
+            if(player().has("Nirvana")) CardRules.enqueueNirvana(this);
             return;
         }
         int[] offered=new int[n];
@@ -854,7 +1140,7 @@ public final class Combat {
     }
     private void endOrbBatch() {
         orbBatch=false;
-        flushDeaths();
+        settleQueue();
         EnemyRules.flush(this);
     }
     void endTurnOrbs() {
@@ -875,6 +1161,12 @@ public final class Combat {
         impulseCount=0;
         endOrbBatch();
     }
+    void endTurnOrbPassive(int index) {
+        if(index<0 || index>=s.orbCount) return;
+        Orb orb=s.orbs[index];
+        if(s.ended && !("Frost".equals(orb.id) && player().alive())) return;
+        passive(orb,player().power("Focus"));
+    }
     public void orbPassive(int index) {
         if(index<0 || index>=s.orbCount || s.ended && !(orbBatch && "Frost".equals(s.orbs[index].id))) return;
         passive(s.orbs[index],player().power("Focus"));
@@ -889,19 +1181,24 @@ public final class Combat {
         }
     }
 
-    private boolean free(Face f) {
-        return f.free || f.type==Face.SKILL && player().has("Corruption")
-                || f.type==Face.ATTACK && player().has("FreeAttackPower");
+    private boolean freeToPlay(Face f) {
+        return f.free || f.type==Face.ATTACK && player().has("FreeAttackPower");
+    }
+    private boolean freeCost(Face f) {
+        return freeToPlay(f) || f.type==Face.SKILL && player().has("Corruption");
+    }
+    private boolean canUseGates(Face f,Unit m) {
+        if(f.turnCost==-2 && !ItemRules.unplayableOverride(this,f)) return false;
+        if(f.type==Face.ATTACK && player().has("Entangled")) return false;
+        return ItemRules.canPlay(this,f) && CardRules.canPlay(this,f,m);
     }
     public boolean canPlay(int slot,int at) {
         if(s.ended || !s.playerTurn || slot<0 || slot>=s.hand.n || !player().alive()) return false;
         Face f=s.card(s.hand.a[slot]);
         Unit m=target(at);
         if(f.aimed()?(m==null || !m.alive()):at!=-1) return false;
-        if(f.type==Face.ATTACK && player().has("Entangled") || !ItemRules.canPlay(this,f)) return false;
-        if(f.turnCost==-2 && !ItemRules.unplayableOverride(this,f)) return false;
-        if(f.turnCost>s.energy && !free(f)) return false;
-        return ItemRules.unplayableOverride(this,f) || CardRules.canPlay(this,f,m);
+        if(!canUseGates(f,m)) return false;
+        return f.turnCost<=s.energy || freeToPlay(f);
     }
     public boolean canDrink(int slot,int at) {
         if(s.ended || !s.playerTurn || slot<0 || slot>=s.potions.length || s.potions[slot]==null ||
@@ -930,6 +1227,22 @@ public final class Combat {
     public void playAuto(int serial,Unit m,boolean free,boolean purge) {
         playAuto(serial,m,free,purge,s.energy);
     }
+    // Silent UseCardAction with dontTriggerOnUseCard=true, used both by
+    // callEndTurnEarlySequence for already-queued autoplay entries and by
+    // GameActionManager for failed autoplay entries.
+    void disposeAuto(int serial,boolean purge) {
+        if(serial==0 || !player().alive()) return;
+        s.hand.remove(serial); s.limbo.remove(serial);
+        Face f=s.card(serial);
+        boolean vanish=f.exhaust || f.exhaustOnce;
+        if(f.exhaustOnce || f.free) {
+            f=s.edit(serial); f.exhaustOnce=false; f.free=false;
+        }
+        if(purge || f.purge || f.type==Face.POWER) return;
+        if(ItemRules.shouldExhaust(this,f,vanish)) exhaust(serial);
+        else if(f.kind==CardIndex.TANTRUM) addDraw(serial,true);
+        else { addDiscard(serial); refreshCorruption(); }
+    }
     // NewQueueCardAction snapshots the X value when the card enters
     // the queue. Earlier automatic plays can change the live energy.
     void playAuto(int serial,Unit m,boolean free,boolean purge,int queuedEnergy) {
@@ -937,23 +1250,15 @@ public final class Combat {
         s.hand.remove(serial); s.limbo.remove(serial);
         Face f=s.card(serial);
         // A pre-rolled target that died fails canUse. A null target
-        // during a boss revival reaches the later target check in use().
-        boolean missingTarget=m==null?f.target==Face.SELF_AND_ENEMY:f.aimed() && !m.alive();
-        if(forceEnd || missingTarget ||
-                (f.type==Face.ATTACK && player().has("Entangled") || f.turnCost==-2 ||
-                !ItemRules.canPlay(this,f) || !CardRules.canPlay(this,f,m)) &&
-                !ItemRules.unplayableOverride(this,f)) {
-            if(purge || f.purge || f.type==Face.POWER) return;
-            boolean vanish=f.exhaust || f.exhaustOnce;
-            if(f.exhaustOnce || f.free) {
-                f=s.edit(serial); f.exhaustOnce=false; f.free=false;
-            }
-            if(ItemRules.shouldExhaust(this,f,vanish)) {
-                exhaust(serial);
-                // A failed autoplay (e.g. Havoc on Dazed) skips use()
-                // and its cleanup. Settle the exhaust triggers here.
-                CardRules.flush(this);
-            } else addDiscard(serial);
+        // during a boss revival passes cardPlayable(null); ENEMY cards
+        // bail out after onPlayCard, while SELF_AND_ENEMY executes use().
+        boolean missingTarget=m!=null && f.aimed() && !m.alive();
+        if(missingTarget || !canUseGates(f,m)) {
+            boolean prev=deferring;
+            deferring=true;
+            try { disposeAuto(serial,purge); }
+            finally { deferring=prev; }
+            settleQueue();
             return;
         }
         use(serial,m,free,true,purge,queuedEnergy);
@@ -972,23 +1277,31 @@ public final class Combat {
     }
     private void use(int serial,Unit m,boolean free,boolean autoplay,boolean purge,int energy) {
         event();
-        int prev=current,prevX=x;
-        boolean prevAuto=auto,prevDup=duplicate;
-        current=serial; auto=autoplay; duplicate=purge;
+        int prev=current,prevX=x,prevSnap=snapStrength;
+        boolean prevAuto=auto,prevDup=duplicate,prevHasSnap=hasSnapStrength,prevInk=inkPending;
+        current=serial; auto=autoplay; duplicate=purge; hasSnapStrength=false; inkPending=false;
         if(autoplay) kernelSteps++;
         depth++;
         try {
             Face f=s.card(serial);
+            // GameActionManager materializes freeToPlayOnce before onPlayCard,
+            // damage calculation (Wrist Blade), duplication (Necronomicon),
+            // and card copies (Anger).
+            if(!f.free && f.type==Face.ATTACK && player().has("FreeAttackPower")) {
+                f=s.edit(serial); f.free=true;
+            }
             x=f.cost==-1?energy:0;
-            if(!free && !free(f)) energy(f.cost==-1?-x:-Math.max(0,f.turnCost));
+            if(!free && (f.cost==-1?!f.free:!freeCost(f))) energy(f.cost==-1?-x:-Math.max(0,f.turnCost));
             s.played++; s.playedCombat++;
             if(f.type==Face.ATTACK) s.attacks++;
             if(f.type==Face.SKILL) s.skills++;
             if(f.type==Face.POWER) s.powers++;
             s.playedCards.add(serial); s.playedThisTurn.add(serial);
-            // GameActionManager records the play before checking for a
-            // missing enemy. Only an ExhaustCardEffect is shown, without
-            // AbstractPlayer.useCard or a transfer to the exhaust pile.
+            ItemRules.onPlayCard(this,f,m);
+            // GameActionManager records the play and runs onPlayCard before
+            // checking for a missing enemy. Only an ExhaustCardEffect is shown,
+            // without AbstractPlayer.useCard (so Pain does not trigger) or a
+            // transfer to the exhaust pile.
             if(autoplay && m==null && f.target==Face.ENEMY) return;
             int copies=copies(f),firstCopy=s.count()+1,queue=queueGeneration;
             // The duplication powers create queue entries before this
@@ -998,10 +1311,13 @@ public final class Combat {
                 int copy=s.copyCard(serial,true);
                 s.edit(copy).purge=true;
             }
+            int targetChoke=m==null?0:m.power("Choked");
+            int cuts=player().power("Thousand Cuts");
             CardRules.beforePlay(this,f,m);
             EnemyRules.onPlay(this,f,m);
             ItemRules.beforePlay(this,f,m);
             if(!s.ended) CardRules.use(this,f,m);
+            hasSnapStrength=false;
             // Relic counters such as Pen Nib are updated synchronously
             // before the actual damage. A death still charges the counter.
             if(!player().alive()) {
@@ -1013,14 +1329,19 @@ public final class Combat {
                 player().remove("Vigor");
                 // Direct lethal attacks clear the pending power removal.
                 if(!s.ended) player().remove("Pen Nib");
-                player().reduce("FreeAttackPower",1);
+                if(!purge && !f.purge) player().reduce("FreeAttackPower",1);
             }
             CardRules.afterPlay(this,f,m);
             EnemyRules.afterPlayerPowers(this,f);
             ItemRules.afterPlay(this,f,m);
-            EnemyRules.afterPlay(this,f,m);
+            EnemyRules.afterPlay(this,f,m,targetChoke);
             if(!player().alive()) return;
             cleanup(serial,purge);
+            // Thousand Cuts triggers in CardGroup.triggerOnOtherCardPlayed
+            // right after UseCardAction is queued, so it resolves after
+            // Ink Bottle / UseCardAction and before X-action hits or
+            // Juggernaut reactions appended during execution.
+            if(cuts>0 && !s.ended) CardOps.splash(this,cuts);
             CardRules.resolveX(this,f);
             if(reapAmount>0 && f.kind==CardIndex.REAPER) {
                 int amount=reapAmount;
@@ -1036,10 +1357,16 @@ public final class Combat {
             EnemyRules.flush(this);
             flushDeaths();
             if(delayedFinish) finishQueue();
-            // Time Warp clears the queue. Meditate, Conclude and Vault
-            // also press the end-turn button before another queued copy.
-            for(int i=0;i<copies && queue==queueGeneration && !s.ended && !forceEnd && !s.vars.has("card.end");i++) {
-                if(f.aimed() && (m==null || !m.alive())) break;
+            if(firstPending!=null) {
+                if(lastAuto==null) firstAuto=firstPending;
+                else lastAuto.next=firstPending;
+                lastAuto=lastPending;
+                firstPending=lastPending=null;
+            }
+            // Time Warp, Meditate, Conclude, Vault and Awakened One advance
+            // queueGeneration, dropping already-queued copies of this card.
+            for(int i=0;i<copies && queue==queueGeneration && !s.ended;i++) {
+                if(f.aimed() && (m==null?f.target==Face.ENEMY:!m.alive())) break;
                 // Re-check special play conditions for the copy. The
                 // original may just have taken the last legal target
                 // out of the draw pile (Secret Weapon, Secret Technique).
@@ -1048,6 +1375,7 @@ public final class Combat {
         } finally {
             depth--;
             current=prev; auto=prevAuto; duplicate=prevDup; x=prevX;
+            hasSnapStrength=prevHasSnap; snapStrength=prevSnap; inkPending=prevInk;
         }
         if(depth==0 && firstAuto!=null) playQueuedCards();
     }
@@ -1063,7 +1391,7 @@ public final class Combat {
         if(purge || f.purge || f.type==Face.POWER) return;
         if(ItemRules.shouldExhaust(this,f,exhaust)) exhaust(serial);
         else if(top || random) addDraw(serial,!top);
-        else addDiscard(serial);
+        else { addDiscard(serial); refreshCorruption(); }
     }
     public void endTurn() { Round.end(this); }
     public void step(Move move) { step(move,false); }
@@ -1079,10 +1407,11 @@ public final class Combat {
     }
     private void transition(Move move,boolean trace,int[] ranks,boolean enumerated) {
         kernelSteps=1;
-        firstAuto=lastAuto=null;
-        impulseCount=reapAmount=events=depth=0;
+        firstAuto=lastAuto=firstPending=lastPending=null;
+        impulseCount=reapAmount=events=depth=qHead=qTail=topSize=lastAttacked=0;
         if(reactionCount>0) { Arrays.fill(reactions,0,reactionCount,null); reactionCount=0; }
-        pendingSuicides=turnDraw=turnBatch=orbBatch=flushingDeaths=delayedFinish=forceEnd=drawing=endingDiscard=poisonBatch=area=enemyActing=gambling=false;
+        deferring=holdDraw=batchExhaust=flushing=hasSnapStrength=false;
+        vampireAttack=turnDraw=turnBatch=orbBatch=flushingDeaths=delayedFinish=forceEnd=drawing=endingDiscard=poisonBatch=area=enemyActing=gambling=inkPending=false;
         if(deathCount!=0) { Arrays.fill(deferredDeaths,deathHead,deathCount,null); deathCount=deathHead=scheduledDeaths=0; }
         choices.begin(trace,ranks);
         if(s.opening!=null && move.kind!=Move.SELECT) fail("answer the active screen first");
@@ -1102,6 +1431,7 @@ public final class Combat {
                 break;
             default:fail("invalid move");
         }
+        settleQueue();
         checkEnd();
         while(!s.ended && (forceEnd || s.vars.has("card.end"))) {
             event();
@@ -1110,10 +1440,10 @@ public final class Combat {
             endTurn();
         }
         if(!s.ended) {
-            refreshCorruption();
             ItemRules.refresh(this);
             EnemyRules.flush(this);
             CardRules.refresh(this);
+            settleQueue();
         }
         checkEnd();
         if(!choices.complete()) fail("unconsumed choice");

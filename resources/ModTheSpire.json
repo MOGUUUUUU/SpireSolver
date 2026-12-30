@@ -3,7 +3,7 @@
   "name": "尖塔求解 · SpireSolver",
   "author_list": ["SpireSolver contributors", "DSH agent (upstream)"],
   "description": "逐回合查看胜利路线、战后生命和用药，可自动执行。请勿与 STS1 Engine Solver 同时启用。开源仓库 https://github.com/MOGUUUUUU/SpireSolver",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "sts_version": "12-18-2022",
   "mts_version": "3.30.0",
   "dependencies": ["basemod"]

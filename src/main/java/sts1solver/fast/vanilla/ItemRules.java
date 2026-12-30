@@ -37,7 +37,7 @@ public final class ItemRules {
     /** Only the exhaust-on-use path rolls Strange Spoon. An exhaust by
      * another effect, e.g. Elixir or ethereal discard, never rolls here. */
     public static boolean shouldExhaust(Combat c,Face f,boolean exhaust) {
-        if(!exhaust && !unplayableOverride(c,f)) return false;
+        if(!exhaust) return false;
         return f.type==Face.POWER || !c.s.relic(STRANGE_SPOON.id) || !c.s.cardRandom.nextBoolean();
     }
 
@@ -111,10 +111,10 @@ public final class ItemRules {
     }
     public static void onPower(Combat c,Unit target,String id,int amount) {
         if(target!=c.s.player && amount>0 && "Vulnerable".equals(id) && c.s.relic(CHAMPIONS_BELT.id))
-            c.debuff(target,"Weakened",1);
+            CardRules.enqueueWeak(c,target,1);
     }
     public static void onBreak(Combat c,Unit target) {
-        if(target!=c.s.player && c.s.relic(HAND_DRILL.id)) c.debuff(target,"Vulnerable",2);
+        if(target!=c.s.player && c.s.relic(HAND_DRILL.id)) CardRules.enqueueHandDrill(c,target);
     }
     public static void onGold(Combat c,int amount) {
         if(amount>0 && c.s.relic(BLOODY_IDOL.id)) c.heal(5);
@@ -144,16 +144,25 @@ public final class ItemRules {
     }
 
     // onPlayCard and onUseCard are different native callbacks.
-    public static void beforePlay(Combat c,Face f,Unit target) {
+    public static void onPlayCard(Combat c,Face f,Unit target) {
         State s=c.s;
         if(s.relic(POCKETWATCH.id)) s.relics.add(POCKETWATCH.id,1);
         if(s.relic(VELVET_CHOKER.id) && s.counter(VELVET_CHOKER.id)<6)
             s.relics.add(VELVET_CHOKER.id,1);
+    }
+
+    public static void beforePlay(Combat c,Face f,Unit target) {
+        State s=c.s;
         // Mummified Hand applies during onUseCard before queued draws.
         // Corruption is special: the ApplyPowerAction constructor itself
         // has already reduced skill costs when this callback runs.
         if(f.type==Face.POWER && s.relic(MUMMIFIED_HAND.id))
             mummifiedHand(s,f.kind==CardIndex.CORRUPTION && !s.player.has("Corruption"));
+        // Ink Bottle increments and queues DrawCardAction at the bottom
+        // during onUseCard, behind the card's own actions so a later hit's
+        // clearPostCombatActions() can clear it, while still ahead of Choke,
+        // Thousand Cuts and X-cost follow-up actions.
+        if(s.relic(INK_BOTTLE.id) && cycle(s,INK_BOTTLE,10)) c.inkPending=true;
     }
 
     static boolean cycle(State s,Relic relic,int every) {
@@ -219,7 +228,12 @@ public final class ItemRules {
                     }
                     break;
                 case MEDICAL_KIT: if(f.type==Face.STATUS) s.edit(f.serial).exhaust=true; break;
-                case INK_BOTTLE: if(cycle(s,r,10)) c.draw(1); break;
+                case INK_BOTTLE:
+                    if(c.inkPending) {
+                        c.inkPending=false;
+                        if(queued) c.draw(1);
+                    }
+                    break;
                 case KUNAI: if(attack && periodic(s,r,3) && queued) c.apply(s.player,"Dexterity",1); break;
                 case LETTER_OPENER: if(f.type==Face.SKILL && periodic(s,r,3)) c.hitAll(null,5,Combat.THORNS); break;
                 case NUNCHAKU: if(attack && periodic(s,r,10) && queued) c.energy(1); break;
@@ -257,40 +271,37 @@ public final class ItemRules {
     }
 
     static void hitAshes(Combat c) {
-        if(c.s.relic(CHARONS_ASHES.id) && c.s.live()!=0) c.hitAll(null,3,Combat.THORNS);
+        if(c.s.relic(CHARONS_ASHES.id)) c.hitAll(null,3,Combat.THORNS);
     }
 
     public static void onExhaust(Combat c,Face f) {
         State s=c.s;
-        if(s.live()==0) return;
+        boolean live=c.liveOrReviving();
         // The ash attack goes to the top of the queue; the Branch samples
         // immediately on exhaust but places the generated card at the bottom.
-        int made=s.relic(DEAD_BRANCH.id)?c.generate("CLASS"):0;
-        if(c.current!=0) {
+        int made=live && s.relic(DEAD_BRANCH.id)?c.generate("CLASS"):0;
+        if(c.batchExhaust) {
+            if(s.relic(CHARONS_ASHES.id)) c.pushTop(1,0);
             if(made!=0) CardRules.queueCreation(c,made);
             return;
         }
-        hitAshes(c);
-        if(made!=0 && s.live()!=0) {
-            // Each ethereal card's Branch and Dark Embrace actions stay
-            // interleaved behind the discard of the remaining hand.
-            if(c.endingDiscard && f.ethereal) CardRules.enqueueBranch(c,made);
-            else c.addHand(made);
-        }
+        if(made!=0) CardRules.queueCreation(c,made);
     }
 
-    public static void onShuffle(Combat c) {
+    public static void onShuffle(Combat c) { onShuffle(c,false); }
+    static void onShuffle(Combat c,boolean immediate) {
         State s=c.s;
         for(int i=0;i<s.relics.n;i++) switch(ItemIndex.relic(s.relics.keys[i])) {
             case ABACUS:
-                // Runic Cube's draw is on top, the block it triggers is
-                // behind every hit that the current enemy already queued.
-                if(c.enemyActing && c.drawing) CardRules.enqueueAbacus(c);
+                // Abacus.onShuffle queues GainBlockAction at the bottom of the
+                // action queue: ahead of an explicit shuffle card's own actions,
+                // or behind an active draw split pushed via addToTop.
+                if(!immediate && (c.drawing || c.deferActive())) CardRules.enqueueAbacus(c);
                 else c.gainBlock(s.player,6);
                 break;
-            case SUNDIAL: if(cycle(s,SUNDIAL,3)) c.energy(2); break;
+            case SUNDIAL: if(cycle(s,SUNDIAL,3) && !s.ended && c.liveOrReviving()) c.energy(2); break;
             case MELANGE:
-                if(c.drawing) CardRules.enqueueScry(c);
+                if(!immediate && (c.drawing || c.deferActive())) CardRules.enqueueScry(c);
                 else c.scry(3);
                 break;
             default: break;
@@ -306,15 +317,18 @@ public final class ItemRules {
             set(s,ItemFlags.SKULL,true);
             if(!s.ended) c.apply(target,"Strength",3);
         }
+        // DamageAction clears top-queued draws when the last enemy has
+        // gone, even while delayedFinish still allows earlier Horn draws.
+        boolean draw=!c.battleEnding() || c.liveOrReviving();
         // These trigger effects use addToTop and resolve in reverse order.
         for(int i=s.relics.n-1;i>=0;i--) switch(ItemIndex.relic(s.relics.keys[i])) {
             case CENTENNIAL_PUZZLE:
                 if(!get(s,ItemFlags.PUZZLE)) {
                     set(s,ItemFlags.PUZZLE,true);
-                    c.draw(3);
+                    if(draw) c.draw(3);
                 }
                 break;
-            case RUNIC_CUBE: c.draw(1); break;
+            case RUNIC_CUBE: if(draw) c.draw(1); break;
             case SELF_FORMING_CLAY:
                 if(!s.ended) c.apply(target,"Next Turn Block",3);
                 break;
@@ -356,7 +370,12 @@ public final class ItemRules {
             if(!reviving) return;
         }
         for(int i=0;i<s.relics.n;i++) switch(ItemIndex.relic(s.relics.keys[i])) {
-            case GREMLIN_HORN: if(m.hp==0) { c.energy(1); c.draw(1); } break;
+            case GREMLIN_HORN:
+                if(m.hp==0) {
+                    c.energy(1);
+                    c.draw(1);
+                }
+                break;
             case THE_SPECIMEN:
                 if(m.power("Poison")>0) {
                     Unit to=c.randomEnemy();

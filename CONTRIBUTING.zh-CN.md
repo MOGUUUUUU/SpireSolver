@@ -32,8 +32,8 @@
 使用安装了 Pillow 的 Python 3。数值版发布检查通过后，用验证脚本输出的报告目录替换 `<run>`。以下命令使用新目录，分别生成手动安装包和工坊私密草稿，不会上传。
 
 ~~~powershell
-python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.3 --manual
-python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.3-Workshop
+python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.4 --manual
+python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.4-Workshop
 ~~~
 
 [工坊文案](docs/workshop/steam.zh-CN.txt)与[项目首页](README.md)同步更新。生成的压缩包、玩家数据和本机诊断记录不要提交到 Git。

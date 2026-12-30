@@ -46,7 +46,9 @@ public final class ReplayEquivalence {
         return "Dazed".equals(token) || "Void".equals(token) ||
                 "Ghostly".equals(token) ||
                 "AscendersBane".equals(token) || "Clumsy".equals(token) ||
-                "Ghostly Armor".equals(token) || "Ghostly Armor+".equals(token);
+                "Ghostly Armor".equals(token) || "Ghostly Armor+".equals(token) ||
+                "Carnage".equals(token) || "Carnage+".equals(token) ||
+                "Echo Form".equals(token) || "DevaForm".equals(token);
     }
 
     public static boolean sameStep(Solver.Step step,String expected,String actual) {

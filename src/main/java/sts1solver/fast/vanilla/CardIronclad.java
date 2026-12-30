@@ -72,7 +72,7 @@ final class CardIronclad {
                 int n=s.hand.n,damage=c.damage(d,m);
                 // This variant of ExhaustAction has anyNumber set. The last
                 // card still consumes a roll even when there is one slot.
-                for (int i=0;i<n && s.hand.n>0;i++)
+                for (int i=0;i<n && s.hand.n>0 && !s.ended;i++)
                     c.exhaust(s.hand.a[s.cardRandom.random(s.hand.n-1)]);
                 for (int i=0;i<n && m.alive() && !s.ended;i++) c.hit(p,m,damage,Combat.NORMAL);
                 break;
@@ -143,7 +143,13 @@ final class CardIronclad {
                 break;
             }
             case SEEING_RED: c.energy(2); break;
-            case SHOCKWAVE: allDebuff(c,"Weakened",k); allDebuff(c,"Vulnerable",k); break;
+            case SHOCKWAVE:
+                // Belt and Sadistic Nature enqueue reactions in target order.
+                for (Unit enemy:s.enemies) if (enemy.alive()) {
+                    c.debuff(enemy,"Weakened",k);
+                    c.debuff(enemy,"Vulnerable",k);
+                }
+                break;
             case SHRUG_IT_OFF: c.block(b); c.draw(1); break;
             case SPOT_WEAKNESS: if (attacking(m)) c.apply(p,"Strength",k); break;
             case SWORD_BOOMERANG: scatter(c,d,k); break;
@@ -192,14 +198,14 @@ final class CardIronclad {
             for (int i=0;i<rest.n;i++) hand.add(rest.a[i]);
         }
         if (armaments) s.upgrade(chosen);
-        else for (int i=f.magic+(eligible.n>1?1:0);i>0;i--) c.addHand(s.copyCard(chosen,false));
+        else for (int i=f.magic+(eligible.n>1?1:0);i>0;i--) c.addCreatedHand(s.copyCard(chosen,false));
     }
 
     private static void exhume(Combat c) {
         State s=c.s;
         if (s.hand.n>=10 || s.exhaust.n==0) return;
         if (s.exhaust.n==1) {
-            if (s.card(s.exhaust.top()).kind!=EXHUME) c.addHand(s.exhaust.pop());
+            if (s.card(s.exhaust.top()).kind!=EXHUME) c.addHandExhumed(s.exhaust.pop());
             return;
         }
         Pile other=new Pile();
@@ -210,7 +216,7 @@ final class CardIronclad {
         if (s.exhaust.n>0) {
             int pick=c.choose("GRID",s.exhaust.array(),1,1)[0];
             s.exhaust.remove(pick);
-            c.addHand(pick);
+            c.addHandExhumed(pick);
         }
         for (int i=0;i<other.n;i++) s.exhaust.add(other.a[i]);
     }

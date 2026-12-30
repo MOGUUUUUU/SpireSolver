@@ -41,8 +41,17 @@ public final class EnemyRules {
         // duringTurn() queues these after takeTurn(), including a roll.
         if(m.alive() && m.has("Explosive")) {
             if(m.power("Explosive")==1) {
-                suicide(c,m);
-                c.hit(m,c.player(),30,Combat.THORNS);
+                // SuicideAction runs ahead of the 30 THORNS DamageAction, so
+                // death triggers (Corpse Explosion, Gremlin Horn, Specimen)
+                // queue behind the explosion damage and are skipped if lethal.
+                c.turnBatch=true;
+                try {
+                    suicide(c,m);
+                    c.hit(m,c.player(),30,Combat.THORNS);
+                    c.checkEnd();
+                } finally {
+                    c.finishTurnBatch();
+                }
             } else m.reduce("Explosive",1);
         }
         if(m.alive() && m.has("Fading")) {
@@ -103,7 +112,7 @@ public final class EnemyRules {
             intoDraw(c,"Dazed",c.player().power("Hex"),true);
     }
 
-    public static void afterPlay(Combat c,Face f,Unit target) {
+    public static void afterPlay(Combat c,Face f,Unit target,int targetChoke) {
         boolean beat=false;
         for(Unit m:c.s.enemies) {
             if(!m.alive() && !c.s.ended) continue;
@@ -112,6 +121,11 @@ public final class EnemyRules {
             // DamageAction and THORNS ignores the source dying.
             if(f.type==Face.ATTACK && m.has("Sharp Hide")) c.hit(m,c.player(),m.power("Sharp Hide"),Combat.THORNS);
             if(m.has("BeatOfDeath")) beat=true;
+            if(!m.alive()) continue;
+            if(m.has("Choked")) {
+                int hp=m==target?targetChoke:m.power("Choked");
+                if(hp>0) c.hit(null,m,hp,Combat.HP_LOSS);
+            }
             if(!m.alive()) continue;
             if(f.type==Face.POWER && m.has("Curiosity")) str(c,m,m.power("Curiosity"));
             if(m.has("Slow")) m.add("Slow",1);
@@ -142,7 +156,7 @@ public final class EnemyRules {
     }
 
     public static void afterEnemyAttack(Combat c,Unit m,int hpDamage) {
-        if(hpDamage>0 && m.has("Painful Stabs")) discard(c,"Wound",1);
+        if(hpDamage>0 && m.has("Painful Stabs")) CardRules.enqueuePainfulStabs(c);
     }
 
     public static void onDebuff(Combat c,Unit m,String id,int amount) {
@@ -158,7 +172,7 @@ public final class EnemyRules {
     public static int onDamage(Combat c,Unit m,Unit source,int amount,int type) {
         if(amount<=0) return amount;
         if(m.has("Shifting")) {
-            if(!m.has("Artifact")) c.apply(m,"Shackled",amount);
+            if(!m.has("Artifact")) c.apply(m,m,"Shackled",amount);
             str(c,m,-amount);
         }
         if(source==null || type!=Combat.NORMAL) return amount;
@@ -262,7 +276,7 @@ public final class EnemyRules {
                 // pick a minion and Gremlin Horn can still draw a card.
                 // An unrelated pending discard (e.g. All-Out Attack's
                 // Tingsha) must not keep a target alive on its own.
-                if(c.current!=0 && c.s.vars.has("card.pending")
+                if(c.current!=0 && c.hasPending()
                         && (c.s.relic("Gremlin Horn") || c.s.relic("The Specimen"))) {
                     later(c,m,"queued.escape",1);
                     continue;
@@ -290,7 +304,7 @@ public final class EnemyRules {
                 m.vars.add("dmgThreshold",value(m,"dmgThresholdIncrease"));
                 intent(m,1,"BUFF");
                 set(m,"isOpen",0);
-                if(c.current!=0 && c.s.vars.has("card.pending")) {
+                if(c.current!=0 && c.hasPending()) {
                     later(c,m,"queued.defense",1);
                     continue;
                 }
@@ -321,16 +335,21 @@ public final class EnemyRules {
         m.dead=true;
         CardRules.onDeath(c,m);
         c.deathItems(m);
+        afterDeath(c,m);
     }
 
     static void suicideMinions(Combat c) {
-        for(int i=c.s.enemies.length-1;i>=0;i--) {
-            Unit u=c.s.enemies[i];
-            if(u.alive()) {
-                c.finishAfterQueue();
-                suicide(c,u);
+        boolean prev=c.deferring;
+        c.deferring=true;
+        try {
+            for(int i=c.s.enemies.length-1;i>=0;i--) {
+                Unit u=c.s.enemies[i];
+                if(u.alive()) {
+                    c.finishAfterQueue();
+                    suicide(c,u);
+                }
             }
-        }
+        } finally { c.deferring=prev; }
     }
 
     // Both queueMonsters and the action manager include halfDead actors
@@ -403,22 +422,33 @@ public final class EnemyRules {
                 m.halfDead=false;
                 for(Unit u:c.s.enemies) u.dead=true;
                 break;
-            case GREMLIN_LEADER:
-                // The leader queues EscapeAction behind existing hits.
-                // A surviving minion can still receive Boomerang, poison
-                // transfers or Lightning before its escape resolves.
-                for(Unit u:c.s.enemies) if(u.alive()) later(c,u,"queued.escape",1);
-                break;
-            case THE_COLLECTOR: case REPTOMANCER: case BRONZE_AUTOMATON:
-                // SuicideAction runs after all targets of the current action
-                // have taken damage, including those after the boss in Reaper.
-                if(c.area) c.pendingSuicides=true;
-                else suicideMinions(c);
-                break;
             case SPIRE_SHIELD: case SPIRE_SPEAR:
                 // A queued RemoveSpecificPowerAction is discarded when
                 // the entire pair dies to one sequence of hits or poison.
                 if(c.player().has("Surrounded")) later(c,m,"queued.surrounded",1);
+                break;
+            default: break;
+        }
+    }
+
+    /** Subclass die() actions queued after super.die() has already run
+     * power and relic onMonsterDeath hooks (Gremlin Horn, The Specimen). */
+    static void afterDeath(Combat c,Unit m) {
+        switch(kind(m)) {
+            case GREMLIN_LEADER:
+                // The leader queues EscapeAction behind super.die() hooks
+                // (Horn, Specimen) and ahead of follow-ups queued later
+                // (e.g. The Abacus block from Horn's shuffle draw).
+                for(Unit u:c.s.enemies) if(u.alive()) {
+                    if(c.deferActive()) CardRules.enqueueEscape(c,c.s.slot(u));
+                    else later(c,u,"queued.escape",1);
+                }
+                break;
+            case THE_COLLECTOR: case REPTOMANCER: case BRONZE_AUTOMATON:
+                // SuicideAction runs after all targets of the current action
+                // have taken damage, including those after the boss in Reaper.
+                if(c.area) c.queueSuicides();
+                else suicideMinions(c);
                 break;
             default: break;
         }

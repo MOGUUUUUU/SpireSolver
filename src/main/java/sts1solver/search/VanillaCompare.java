@@ -199,6 +199,11 @@ public final class VanillaCompare {
             AbstractPotion a=p.potions.get(i);
             check("slot"+i,s.potions[i],a==null || a instanceof PotionSlot?null:a.ID);
         }
+        boolean actualEnded=p.currentHealth<=0 || p.isDead
+                || AbstractDungeon.getCurrRoom()!=null
+                    && (AbstractDungeon.getCurrRoom().isBattleOver || AbstractDungeon.getCurrRoom().smoked)
+                || AbstractDungeon.getMonsters().areMonstersBasicallyDead();
+        check("ended",s.ended,actualEnded);
         if(!s.ended) {
             check("energy",s.energy,EnergyPanel.totalCount);
             GameActionManager a=AbstractDungeon.actionManager;

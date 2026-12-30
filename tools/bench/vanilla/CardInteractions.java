@@ -621,6 +621,7 @@ public final class CardInteractions {
         line("hand-cost-purity",hand(PURITY,DASH,DASH,DASH,MADNESS),pick(PURITY,36),MADNESS,DASH,END);
         line("purity-spirit",hand(PURITY,SASH_WHIP,SPIRIT_SHIELD,SANCTITY,EMPTY_MIND),pick(PURITY,54),END);
         line("sadistic-shackles",hand(-SADISTIC_NATURE,DARK_SHACKLES),SADISTIC_NATURE,DARK_SHACKLES,END);
+        line("corpse-sadistic",hand(SADISTIC_NATURE,CORPSE_EXPLOSION),SADISTIC_NATURE,CORPSE_EXPLOSION,END);
         deck("mayhem-devotion",hand(MAYHEM),hand(STRIKE_P,DEFEND_P,STRIKE_P,DEFEND_P,STRIKE_P,-DEVOTION),MAYHEM,END,END);
         line("hand-cost-bottom",hand(-FORETHOUGHT,DASH,DASH,DASH,MADNESS),pick(FORETHOUGHT,32),-MADNESS,END);
         line("hand-cost-clone",hand(DUAL_WIELD,DASH,DASH,DASH),pick(DUAL_WIELD,1),DASH,DASH,DASH,DASH,END);
@@ -629,6 +630,12 @@ public final class CardInteractions {
         deck("generate-pile",hand(-METAMORPHOSIS,-CHRYSALIS,SKIM,-SKIM),hand(STRIKE_R,DEFEND_R),
                 METAMORPHOSIS,CHRYSALIS,SKIM,SKIM,END,END);
         line("chemical-transmute",hand(-TRANSMUTATION),TRANSMUTATION,END);
+        line("pain-rupture",hand(RUPTURE,PAIN,STRIKE_R,HEAVY_BLADE),RUPTURE,STRIKE_R,HEAVY_BLADE,END);
+        deck("heatsinks-evolve",hand(HEATSINKS,EVOLVE),hand(STRIKE_R,WOUND),HEATSINKS,EVOLVE,END);
+        deck("just-lucky-nirvana",hand(NIRVANA,JUST_LUCKY),hand(STRIKE_P),NIRVANA,JUST_LUCKY,END);
+        deck("mayhem-simmering",hand(MAYHEM,SIMMERING_FURY,RUSHDOWN),
+                hand(DEFEND_R,DEFEND_R,STRIKE_R,WOUND,WOUND,WOUND,WOUND,WOUND,WOUND,WOUND),
+                MAYHEM,SIMMERING_FURY,RUSHDOWN,END);
     }
 
     // Exhaustively replay selections and every click/cancel reordering

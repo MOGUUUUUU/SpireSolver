@@ -51,7 +51,7 @@ public final class Pile {
     }
     public boolean contains(int value) { return indexOf(value)>=0; }
     public void clear() { n=0; }
-    public int[] array() { return Arrays.copyOf(a,n); }
+    public int[] array() { return n==0?EMPTY:Arrays.copyOf(a,n); }
     public void copyFrom(Pile other) {
         ensure(other.n);
         System.arraycopy(other.a,0,a,0,n=other.n);

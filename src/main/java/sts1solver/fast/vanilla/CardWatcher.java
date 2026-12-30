@@ -21,7 +21,7 @@ final class CardWatcher {
             case BRILLIANCE: c.attack(m,d+s.vars.get("card.mantra")); break;
             case CARVE_REALITY: c.attack(m,d); make(c,SMITE,false,1); break;
             case COLLECT: c.apply(p,"Collect",x(c)+(f.upgraded?1:0)); break;
-            case CONCLUDE: c.attackAll(d); s.vars.put("card.end",1); break;
+            case CONCLUDE: c.attackAll(d); c.endTurnEarly(); break;
             case CONJURE_BLADE: {
                 int expunger=c.create(id(EXPUNGER),false);
                 s.edit(expunger).magic=x(c)+(f.upgraded?1:0);
@@ -81,13 +81,17 @@ final class CardWatcher {
             case LIKE_WATER: c.apply(p,"LikeWaterPower",k); break;
             case MASTER_REALITY: c.apply(p,"MasterRealityPower",-1); break;
             case MEDITATE: {
-                int[] picks=s.discard.n<=k?s.discard.array():c.choose("GRID",s.discard.array(),k,k);
-                for (int serial:picks) if (s.hand.n<10 && s.discard.remove(serial)) {
-                    s.edit(serial).retain=true;
-                    c.addHand(serial);
+                boolean auto=s.discard.n<=k;
+                int[] picks=auto?s.discard.array():c.choose("GRID",s.discard.array(),k,k);
+                for (int serial:picks) {
+                    if (auto) s.edit(serial).retain=true;
+                    if (s.hand.n<10 && s.discard.remove(serial)) {
+                        if (!auto) s.edit(serial).retain=true;
+                        c.addHand(serial);
+                    }
                 }
                 c.stance("Calm");
-                s.vars.put("card.end",1);
+                c.endTurnEarly();
                 break;
             }
             case MENTAL_FORTRESS: c.apply(p,"Controlled",k); break;
@@ -122,7 +126,7 @@ final class CardWatcher {
             case TANTRUM: multi(c,m,d,k); c.stance("Wrath"); break;
             case THIRD_EYE: c.block(b); c.scry(k); break;
             case TRANQUILITY: c.stance("Calm"); break;
-            case VAULT: s.vars.put("card.skipEnemies",1); s.vars.put("card.end",1); break;
+            case VAULT: s.vars.put("card.skipEnemies",1); c.endTurnEarly(); break;
             case VIGILANCE: c.block(b); c.stance("Calm"); break;
             case WALLOP: c.wallop(m,d); break;
             case WAVE_OF_THE_HAND: c.apply(p,"WaveOfTheHandPower",k); break;
@@ -145,7 +149,7 @@ final class CardWatcher {
         int id="CLASS".equals(pool)?c.discovery(pool):c.choose("REWARD",c.offer(pool,3),1,1)[0];
         if (c.player().has("MasterRealityPower")) c.s.upgrade(id);
         if (free && c.s.card(id).turnCost>=0) c.s.edit(id).turnCost=0;
-        c.addHand(id);
+        c.addCreatedHand(id);
     }
 
     private static void omniscience(Combat c,int times) {
@@ -160,7 +164,7 @@ final class CardWatcher {
         for (int i=0;i<times;i++) {
             int copy=i==0?id:s.copyCard(id,false);
             if (i>0) s.edit(copy).purge=true;
-            c.queueAuto(copy,null,true);
+            c.queueAutoPending(copy,null,true);
         }
     }
 

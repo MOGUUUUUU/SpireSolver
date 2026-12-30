@@ -9,6 +9,10 @@ final class CardTurns {
     private CardTurns() {}
 
     static void start(Combat c) {
+        start(c,c.player().has("WireheadingPower") && c.s.draw.n==0);
+    }
+
+    static void start(Combat c,boolean foresightShuffle) {
         State s=c.s;
         Unit p=s.player;
         // A hit during the enemy turn can draw into the next hand. Eviscerate
@@ -28,12 +32,6 @@ final class CardTurns {
             c.apply(p,"Double Damage",1);
             p.reduce("Phantasmal",1);
         }
-        if (p.has("WrathNextTurnPower")) {
-            p.remove("WrathNextTurnPower");
-            s.vars.put("card.entering",1);
-            c.stance("Wrath");
-            s.vars.remove("card.entering");
-        }
         // Power listeners enqueue their effects in native insertion order.
         // Card generators choose their IDs while those actions are built,
         // before a Loop-triggered Lightning picks its target.
@@ -43,7 +41,7 @@ final class CardTurns {
             if (key.startsWith("Night Terror")) {
                 int proto=s.vars.get("card."+key);
                 if (proto==0) c.fail("missing nightmare card");
-                for (int j=0;j<stacks;j++) c.addHand(s.copyCard(proto,false));
+                for (int j=0;j<stacks;j++) c.addCreatedHand(s.copyCard(proto,false));
                 continue;
             }
             switch (key) {
@@ -70,31 +68,44 @@ final class CardTurns {
             if (!p.alive()) return;
         }
         if (scry>=0) {
-            if (s.draw.n==0 && s.discard.n>0) c.shuffle();
-            c.scry(p.power("WireheadingPower"));
+            if (foresightShuffle) {
+                // EmptyDeckShuffleAction's constructor fired relic.onShuffle()
+                // (Abacus, Sundial, Melange) during ForesightPower.atStartOfTurn,
+                // ahead of Foresight's ScryAction and behind earlier powers.
+                ItemRules.onShuffle(c,true);
+            }
+            if (!s.ended) c.scry(p.power("WireheadingPower"));
         }
         if (p.has("EndTurnDeath")) {
             blasphemy(c);
             if (!p.alive()) return;
         }
+        // WrathNextTurnPower (Rushdown) and MayhemPower$1 both run before the
+        // opening DrawCardAction and append their follow-up actions behind
+        // post-draw powers in p.powers insertion order.
+        for (int i=0;i<p.powers.n;i++) {
+            String key=p.powers.keys[i];
+            if ("WrathNextTurnPower".equals(key)) {
+                p.remove("WrathNextTurnPower");
+                i--;
+                s.vars.put("card.entering",1);
+                c.stance("Wrath");
+                s.vars.remove("card.entering");
+            } else if ("Mayhem".equals(key)) {
+                for (int j=p.powers.values[i];j>0;j--) CardRules.enqueueMayhem(c,c.randomEnemy());
+            }
+        }
         // Collect triggers on energy recharge, after atStartOfTurn.
         if (p.has("Collect")) { make(c,MIRACLE,true,1); p.reduce("Collect",1); }
     }
 
-    private static void blasphemy(Combat c) {
+    static void blasphemy(Combat c) {
         c.player().remove("EndTurnDeath");
         c.loseHp(99999);
     }
 
     static void afterDraw(Combat c) {
         Unit p=c.player();
-        // Mayhem creates a top-card action for each stack. Its random
-        // targets are fixed when those actions are queued.
-        int amount=p.power("Mayhem");
-        Unit[] targets=amount==0?null:new Unit[amount];
-        for (int i=0;i<amount;i++) targets[i]=c.randomEnemy();
-        // The start-turn Mayhem wrapper adds its PlayTopCardActions
-        // behind the powers already queued for after the regular draw.
         if (p.has("Demon Form")) c.apply(p,"Strength",p.power("Demon Form"));
         if (p.has("DevotionPower")) {
             c.s.vars.put("card.entering",1);
@@ -112,20 +123,16 @@ final class CardTurns {
             c.draw(tools);
             discard(c,tools);
         }
-        if (amount>0) {
-            // Each PlayTopCardAction reserves one card in the queue. A draw
-            // from the first automatic play must not take the next one.
-            for (Unit target:targets) CardOps.queueTop(c,target,false);
-            c.playQueuedCards();
-        }
-        if (c.s.vars.has("card.weave") || c.s.vars.has("card.flurry"))
-            c.s.vars.put("card.returnReady",1);
     }
 
     static void end(Combat c,int[] hand,int queue) {
+        endCards(c,hand,queue);
+        if (!c.s.ended) endPowers(c);
+    }
+
+    static void endCards(Combat c,int[] hand,int queue) {
         State s=c.s;
         Unit p=s.player;
-        if (p.has("LikeWaterPower") && "Calm".equals(s.stance)) c.gainBlock(p,p.power("LikeWaterPower"));
         // Pride creates an action outside the card queue. Regret stores
         // the original hand size even if its automatic play is cancelled.
         for (int serial:hand) {
@@ -134,23 +141,49 @@ final class CardTurns {
             if (f.kind==PRIDE) { c.addDraw(c.create(id(PRIDE),false),false); continue; }
             if (f.kind==REGRET) s.edit(serial).magic=hand.length;
             if (queue!=c.queueGeneration) continue;
-            switch (f.kind) {
-                case REGRET: c.loseHp(hand.length); break;
-                case BURN: case DECAY: c.hit(p,p,f.kind==BURN?f.magic:2,Combat.THORNS); break;
-                case DOUBT: case SHAME: {
-                    String id=f.kind==DOUBT?"Weakened":"Frail";
-                    boolean existed=p.has(id);
-                    if (c.debuff(p,id,1) && !existed) p.fresh.put(id,1);
-                    break;
+            if (f.kind!=REGRET && f.kind!=BURN && f.kind!=DECAY && f.kind!=DOUBT && f.kind!=SHAME) continue;
+            // AbstractPlayer.useCard removes the card from hand before its
+            // queued damage/debuff executes, and UseCardAction moves it to
+            // discard ahead of bottom-queued triggers (e.g. Fire Breathing).
+            boolean inHand=s.hand.remove(serial);
+            boolean wasDeferring=c.deferring;
+            c.deferring=true;
+            try {
+                switch (f.kind) {
+                    case REGRET: c.loseHp(hand.length); break;
+                    case BURN: case DECAY: c.hit(p,p,f.kind==BURN?f.magic:2,Combat.THORNS); break;
+                    case DOUBT: case SHAME: {
+                        String id=f.kind==DOUBT?"Weakened":"Frail";
+                        boolean existed=p.has(id);
+                        if (c.debuff(p,id,1) && !existed) p.fresh.put(id,1);
+                        break;
+                    }
+                    default: break;
                 }
-                default: continue;
+            } finally { c.deferring=wasDeferring; }
+            if (inHand) { c.addDiscard(serial); c.refreshCorruption(); }
+            if (!wasDeferring) {
+                CardRules.flush(c);
+                c.flushDeaths();
+                EnemyRules.flush(c);
             }
-            if (s.hand.remove(serial)) c.addDiscard(serial);
+        }
+    }
+
+    static void endPowers(Combat c) {
+        State s=c.s;
+        Unit p=s.player;
+        // RegenPower.atEndOfTurn uses addToTop(RegenAction), so its heal
+        // resolves after end-turn cards and before room bottom actions
+        // (Combust, Omega, The Bomb, Constricted, etc.).
+        if (!s.ended && p.has("Regeneration")) {
+            c.heal(p.power("Regeneration"));
+            p.reduce("Regeneration",1);
         }
         p.remove("Rage");
         p.remove("Rebound");
         if (p.has("Wraith Form v2")) c.debuff(p,"Dexterity",p.power("Wraith Form v2"));
-        if (p.has("Combust")) {
+        if (p.has("Combust") && c.liveOrReviving()) {
             c.loseHp(Math.max(1,s.vars.get("card.combust")));
             if (!s.ended) splash(c,p.power("Combust"));
         }

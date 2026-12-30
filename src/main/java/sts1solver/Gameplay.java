@@ -4337,7 +4337,8 @@ public final class Gameplay {
         // that answer alive -- Action.screenKinds says a screen was answered even when choice is "".
         if (step != null && step.action != null
                 && ((step.action.choice != null && !step.action.choice.isEmpty())
-                    || Action.chainCount(step.action.screenKinds) > 0)) {
+                    || Action.chainCount(step.action.screenKinds) > 0
+                    || (step.action.screenKind != null && !step.action.screenKind.isEmpty()))) {
             Gameplay.planPendingChoice(step.action);
         } else if (step != null && step.action != null && step.action.isEndTurn()) {
             // B207 (user m02161): 结束回合 opens the pick screens of the NEXT turn too (计划妥当 asks
@@ -4580,13 +4581,14 @@ public final class Gameplay {
         if (!planned.isEmpty() && !planned.equals(open.name())) {
             return false;
         }
+        int screens = Math.max(1, Math.max(Action.chainCount(action.choice), Action.chainCount(action.screenKinds)));
         java.util.List<AbstractCard> offered = Driver.selectionCandidates();
         java.util.List<AbstractCard> moved = java.util.Collections.emptyList();
         String reorder = firstSegment(action.moved);
         if (!reorder.isEmpty()) {
             if (open != Driver.SelectionKind.HAND) return false;
             moved = Driver.picksFor(offered, reorder, null, firstSegment(action.movedUuids),
-                    firstSegment(action.movedPrints));
+                    sts1solver.search.Solver.firstPrintScreen(action.movedPrints, screens));
             if (moved.size() != reorder.split(",").length) return false;
         }
         String ids = Gameplay.firstSegment(action.choice);
@@ -4601,7 +4603,7 @@ public final class Gameplay {
         // answered with a shifted card.
         String idsNow = sts1solver.search.Solver.positionsOn(ids,
                 sts1solver.search.Solver.positionedIds(offered),
-                Gameplay.firstSegment(action.screenOffered));
+                sts1solver.search.Solver.firstPrintScreen(action.screenOffered, screens));
         if (idsNow == null) {
             return false;
         }
@@ -4611,7 +4613,7 @@ public final class Gameplay {
         java.util.List<com.megacrit.cardcrawl.cards.AbstractCard> chosen = Driver.picksFor(offered, idsNow,
                 Gameplay.firstSegment(action.choiceDisplay),
                 Gameplay.firstSegment(action.choiceUuids),
-                Gameplay.firstSegment(action.choicePrints));
+                sts1solver.search.Solver.firstPrintScreen(action.choicePrints, screens));
         // Every named card has to be offered: a stale plan that names three cards while the screen
         // shows one would answer a different question than the one it scored.
         return chosen.size() == idsNow.split(",").length && java.util.Collections.disjoint(chosen, moved);
@@ -4939,6 +4941,7 @@ public final class Gameplay {
     private static boolean answerNextScreen() {
         int screens = Gameplay.choiceScreenCount();
         if (screens == 0) {
+            Driver.refuseNow("no-plan-answer", "the plan has no remaining selection answer");
             return false;
         }
         // B210 (user m03419): one answer per SCREEN, read against the screen count -- a single screen
@@ -4959,18 +4962,24 @@ public final class Gameplay {
         String[] kinds = choiceSegments(pendingChoiceKinds);
         String[] displays = choiceSegments(pendingChoiceDisplay);
         String[] uuids = choiceSegments(pendingChoiceUuids);
-        String[] prints = choiceSegments(pendingChoicePrints);
+        String[] prints = Solver.splitPrints(pendingChoicePrints, screens);
         String[] moved = choiceSegments(pendingChoiceMoved);
         String[] movedUuids = choiceSegments(pendingChoiceMovedUuids);
-        String[] movedPrints = choiceSegments(pendingChoiceMovedPrints);
-        String[] offered = choiceSegments(pendingChoiceOffered);
+        String[] movedPrints = Solver.splitPrints(pendingChoiceMovedPrints, screens);
+        String[] offered = Solver.splitPrints(pendingChoiceOffered, screens);
         int at = Math.min(pendingChoiceAt, screens - 1);
         // B203 (user m01393): was the card this answer names ON the screen the sandbox walked? The
         // live screen is asked the same question below; a "no" on either side is the evidence that
         // the two walks are on different screens, and it is printed before any click.
         String ids = segmentAt(choices, at);
-        String kindAt = segmentAt(kinds, at);
+        String kindAt = segmentAt(kinds, at).trim();
         String want = segmentAt(prints, at);
+        Driver.SelectionKind liveKind = Driver.selectionKind();
+        if (!kindAt.isEmpty() && liveKind != Driver.SelectionKind.NONE && !kindAt.equals(liveKind.name())) {
+            Driver.refuseNow("not-offered", "the plan answered a " + kindAt
+                    + " screen but a " + liveKind + " screen is open (" + Driver.selectionState() + ")");
+            return false;
+        }
         // B210 (user m03419): always one line per answered screen. The old line only printed when the
         // plan carried a state fingerprint, so a "pick nothing" screen left no trace at all and a
         // stop on it was unreadable from the log.
@@ -5070,7 +5079,9 @@ public final class Gameplay {
         pendingChoiceMovedUuids = action.movedUuids == null ? "" : action.movedUuids;
         pendingChoiceMovedPrints = action.movedPrints == null ? "" : action.movedPrints;
         // B190: the screens this step answered, including the ones it answered with nothing.
-        pendingChoiceKinds = action.screenKinds == null ? "" : action.screenKinds;
+        pendingChoiceKinds = action.screenKinds != null && !action.screenKinds.isEmpty()
+                ? action.screenKinds
+                : (action.screenKind == null ? "" : action.screenKind);
         // B203: what the sandbox saw on those screens, compared with what the live screen offers.
         pendingChoiceOffered = action.screenOffered == null ? "" : action.screenOffered;
         // B208 (user m02882): the plan carries ONE answer per screen the step opens -- the same
@@ -5110,6 +5121,19 @@ public final class Gameplay {
      * autopilot path answers whatever is pending).
      */
     private static boolean answerSelectionStep(Action action) {
+        String singleKind = action.screenKind == null ? "" : action.screenKind.trim();
+        boolean hasKinds = action.screenKinds != null && !action.screenKinds.isEmpty();
+        String firstKind = "";
+        if (hasKinds) {
+            int pipe = action.screenKinds.indexOf('|');
+            firstKind = (pipe < 0 ? action.screenKinds : action.screenKinds.substring(0, pipe)).trim();
+        }
+        if (!singleKind.isEmpty() && hasKinds && !singleKind.equals(firstKind)) {
+            Driver.refuseSelection("screen-mismatch", "contradictory screen metadata (screenKind="
+                    + singleKind + ", screenKinds=" + firstKind + ")");
+            Gameplay.clearPendingChoice();
+            return false;
+        }
         boolean nothing = action.choice == null || action.choice.trim().isEmpty();
         if (nothing && Gameplay.choiceScreenCount() == 0) {
             // "答选牌（不选）" (B163/B190): choosing NOTHING is a legal answer to an "up to N" picker.
@@ -5209,8 +5233,7 @@ public final class Gameplay {
             // recorded answer included. Answering those here would make the live fight take a
             // branch the plan never chose.
             String planned = pendingChoice == null ? "" : pendingChoice;
-            boolean planWalksScreens = (pending != null && Gameplay.plannedScreens() > 0)
-                    || Gameplay.choiceScreenCount() > 0;
+            boolean planWalksScreens = Gameplay.choiceScreenCount() > 0;
             if (planWalksScreens) {
                 boolean ok = answerNextScreen();
                 if (ok) {
@@ -5422,17 +5445,14 @@ public final class Gameplay {
             return;
         }
         if (Driver.selectionKind() == Driver.SelectionKind.REWARD) {
-            // Discovery / choose-one screen: a real decision the plan already made. Answer it the way
-            // a click would and let the frozen action retrieve the card -- then the plan continues.
-            String pick = pending == null || pending.action.choice == null ? "" : pending.action.choice;
-            String pickText = choiceText(pending);
-            // B158 (user m14819/m15075): no guessing, same rule as the hand/pile screens below. A
-            // reward screen the plan has no answer for is a live/sandbox difference; answering it with
-            // "the best card" invents a state the plan never assumed.
-            if (pick.isEmpty()) {
+            // Discovery / choose-one screen: a real decision the plan already made. Answer it
+            // strictly from the unconsumed selection chain; never fall back to pending.action.choice
+            // once the chain is exhausted, or a single planned pick could be spent on a second screen.
+            if (choiceScreenCount() == 0) {
                 String whyReward = "\u8fd9\u4e00\u5c4f\u5956\u52b1\u8ba1\u5212\u91cc\u6ca1\u6709\u7b54\u6848\uff1b\u81ea\u52a8\u51fa\u724c\u5df2\u505c\u4e0b\uff0c\u8bf7\u4f60\u9009\uff0c\u9009\u5b8c\u70b9\u300c\u81ea\u52a8\u300d\u7ee7\u7eed";
-                Log.warnEvery("reward-no-answer", 5000L, "card reward screen with no planned answer at step "
+                Log.warnEvery("reward-no-answer", 5000L, "card reward screen with no remaining planned answer at step "
                         + (Gameplay.step + 1) + ": " + Driver.cardRewardSummary());
+                Driver.refuseNow("no-plan-answer", "the plan has no remaining answer for card reward screen");
                 if (autopilot) {
                     Gameplay.stopAutopilot(whyReward);
                 } else {
@@ -5441,19 +5461,30 @@ public final class Gameplay {
                 }
                 return;
             }
-            boolean answered = pendingChoice == null || pendingChoice.isEmpty()
-                    ? Driver.resolveSelectionLive(pick, null,
-                            pending == null || pending.action == null ? null : pending.action.choiceUuids,
-                            pending == null || pending.action == null ? null : pending.action.choicePrints)
-                    : answerNextScreen();
+            String segLabel = choiceSegmentText();
+            boolean answered = answerNextScreen();
             if (answered) {
-                status = "\u9009\u724c\uff1a" + pickText;
+                status = segLabel.isEmpty() ? "\u8df3\u8fc7\u9009\u724c" : ("\u9009\u724c\uff1a" + segLabel);
                 Hud.set(Gameplay.lines());
-                Log.info("execute: answered card reward with " + pick);
+                Log.info("execute: answered card reward with " + (segLabel.isEmpty() ? "skip" : segLabel));
                 Gameplay.selectionClicked();
                 return;
             }
+            if (Driver.lastSelectionFailure().startsWith("no-plan-answer: ")
+                    || Driver.lastSelectionFailure().startsWith("not-offered: ")) {
+                String whyReward = "\u8fd9\u4e00\u5c4f\u5956\u52b1\u8ba1\u5212\u91cc\u7684\u7b54\u6848\u5bf9\u4e0d\u4e0a\uff1b\u81ea\u52a8\u51fa\u724c\u5df2\u505c\u4e0b\uff0c\u8bf7\u4f60\u9009\uff0c\u9009\u5b8c\u70b9\u300c\u81ea\u52a8\u300d\u7ee7\u7eed";
+                Log.warn("execute: card reward answer refused (" + Driver.lastSelectionFailure()
+                        + "; " + Driver.cardRewardSummary() + ")");
+                if (autopilot) {
+                    Gameplay.stopAutopilot(whyReward);
+                } else {
+                    status = whyReward;
+                    Hud.set(Gameplay.lines());
+                }
+                return;
+            }
             Log.warn("execute: could not answer card reward (" + Driver.cardRewardSummary() + ")");
+            return;
         }
         if (Driver.isAwaitingSelection()) {
             String planned = pending == null || Gameplay.pending.action.choice == null

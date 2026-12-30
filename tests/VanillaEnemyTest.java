@@ -181,9 +181,11 @@ public final class VanillaEnemyTest {
         lightning.s.orbSlots=1;
         lightning.channel("Lightning");
         lightning.player().set("Electro",-1);
+        // Lightning resolves before room.endTurn, unlike monster setup poison.
+        CombatRng before=lightning.s.ai.copy();
         lightning.endTurn();
-        assert lightning.s.won() && lightning.s.ai.same(expected);
-        assert orbs[0].moves.top()==5 && orbs[1].moves.top()==5;
+        assert lightning.s.won() && lightning.s.ai.same(before);
+        assert orbs[0].nextMove==4 && orbs[1].nextMove==4;
     }
 
     private static void clearedQueue() {

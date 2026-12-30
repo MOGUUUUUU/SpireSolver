@@ -95,6 +95,13 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         if(action.isSelection()) {
             // The first screen was already answered by Legal.apply.
             // Toolbox can be followed by a separate Gambling Chip hand.
+            Driver.Drain d=Driver.lastAnswerDrain();
+            if((d!=null && (d.refused || d.stalled || d.timedOut || (!d.settled && !d.awaitingSelection)))
+                    || Driver.lastAnswerUnfinished()) {
+                String why=Driver.lastRefusal();
+                opening=null;
+                return refuse(i,"选择后队列未完成 "+(why==null || why.isEmpty()?"unsettled":why));
+            }
             List<Choices.Window> screens=choices.get(i);
             for(int j=1;j<screens.size();j++) if(!screen(i,screens.get(j),opening,true)) return null;
             if(Driver.settleForReplay(12)!=Driver.SelectionKind.NONE) return refuse(i,"选择未结算");
@@ -145,6 +152,15 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         if(answer && !Driver.resolveSelection(picked,moved)) {
             refuse(step,"选择被拒绝 "+Driver.lastSelectionFailure());
             return false;
+        }
+        if(answer) {
+            Driver.Drain d=Driver.lastAnswerDrain();
+            if((d!=null && (d.refused || d.stalled || d.timedOut || (!d.settled && !d.awaitingSelection)))
+                    || Driver.lastAnswerUnfinished()) {
+                String why=Driver.lastRefusal();
+                refuse(step,"选择后队列未完成 "+(why==null || why.isEmpty()?"unsettled":why));
+                return false;
+            }
         }
         return true;
     }

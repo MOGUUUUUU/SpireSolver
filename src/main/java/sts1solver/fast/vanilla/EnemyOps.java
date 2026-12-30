@@ -26,7 +26,7 @@ final class EnemyOps {
     static void multi(Combat c,Unit m,int index,int n) {
         for(int i=0;i<n && m.alive() && c.player().alive();i++) hit(c,m,index);
     }
-    static void str(Combat c,Unit m,int amount) { c.apply(m,"Strength",amount); }
+    static void str(Combat c,Unit m,int amount) { c.apply(m,m,"Strength",amount); }
     static void weak(Combat c,int n) { if(!c.s.ended) c.debuff(c.player(),"Weakened",n); }
     static void frail(Combat c,int n) { if(!c.s.ended) c.debuff(c.player(),"Frail",n); }
     static void vuln(Combat c,int n) { if(!c.s.ended) c.debuff(c.player(),"Vulnerable",n); }

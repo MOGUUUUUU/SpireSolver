@@ -60,7 +60,8 @@ final class ItemTurns {
                 case HORN_CLEAT: wheel(c,r,ItemFlags.CLEAT,2,14); break;
                 case HAPPY_FLOWER: if(ItemRules.cycle(s,r,3)) c.energy(1); break;
                 case INCENSE_BURNER:
-                    if(ItemRules.cycle(s,r,6)) c.apply(s.player,"IntangiblePlayer",1);
+                    // The counter ticks even if lethal Hourglass clears the queued power.
+                    if(ItemRules.cycle(s,r,6) && !s.ended) c.apply(s.player,"IntangiblePlayer",1);
                     break;
                 case INSERTER: if(ItemRules.cycle(s,r,2)) c.addSlots(1); break;
                 case KUNAI: case SHURIKEN: case LETTER_OPENER: case ORNAMENTAL_FAN: case VELVET_CHOKER:

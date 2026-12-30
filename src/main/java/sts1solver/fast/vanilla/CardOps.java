@@ -48,11 +48,14 @@ final class CardOps {
 
     static void scatter(Combat c,int base,int n) {
         // AttackDamageRandomEnemyAction recalculates damage for its chosen target.
-        for (int i=0;i<n && !c.s.ended;i++) {
-            Unit m=c.randomEnemy();
-            if (m==null) break;
-            c.attack(m,base);
-        }
+        boolean snap=c.suspendSnapStrength();
+        try {
+            for (int i=0;i<n && !c.s.ended;i++) {
+                Unit m=c.randomEnemy();
+                if (m==null) break;
+                c.attack(m,base);
+            }
+        } finally { c.restoreSnapStrength(snap); }
     }
 
     static void allDebuff(Combat c,String id,int amount) {
@@ -95,11 +98,11 @@ final class CardOps {
     static void generate(Combat c,String pool,boolean free) {
         int serial=c.generate(pool);
         if (free && c.s.card(serial).turnCost>0) c.s.edit(serial).turnCost=0;
-        c.addHand(serial);
+        c.addCreatedHand(serial);
     }
 
     static void make(Combat c,int kind,boolean plus,int n) {
-        for (int i=0;i<n;i++) c.addHand(c.create(id(kind),plus));
+        for (int i=0;i<n;i++) c.addCreatedHand(c.create(id(kind),plus));
     }
 
     static int[] selectHand(Combat c,int amount,boolean optional) {
@@ -201,7 +204,7 @@ final class CardOps {
     }
 
     static void fromPile(Combat c,Pile pile,int n) {
-        for (int serial:grid(c,pile,n)) if (pile.remove(serial)) c.addHand(serial);
+        for (int serial:grid(c,pile,n)) if (c.s.hand.n<10 && pile.remove(serial)) c.addHand(serial);
     }
 
     static void returnFromDiscard(Combat c,int kind) {

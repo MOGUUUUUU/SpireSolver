@@ -47,9 +47,37 @@ public final class ReplayEquivalenceTest {
         // Exhume is exhausted separately after the selected card returns.
         assert Arrays.equals(ReplayEquivalence.batches(s),new int[]{6,6,0});
     }
+    private static void passiveFadeCards() {
+        for (String id:new String[]{"Carnage","Echo Form","DevaForm"}) {
+            State s=new State();
+            s.player.hp=s.player.maxHp=52;
+            s.enemies=new Unit[]{new Unit(22)};
+            s.enemy(0).species="Sentry";
+            s.turn=3;
+            s.handSize=0;
+            s.vars.put("card.skipEnemies",1);
+            s.hand.add(s.create("Dazed",false));
+            s.hand.add(s.create(id,false));
+            Combat combat=new Combat(s);
+            combat.step(Move.END_TURN);
+            int[] times=ReplayEquivalence.batches(s);
+            assert Arrays.equals(times,new int[]{3,3});
+            String a=sample("Dazed,"+id);
+            String b=sample(id+",Dazed");
+            assert ReplayEquivalence.sameBatches(a,b,times);
+            assert ReplayEquivalence.sameBatches(b,a,times);
+        }
+        assert ReplayEquivalence.passiveFade("Carnage");
+        assert ReplayEquivalence.passiveFade("Carnage+");
+        assert ReplayEquivalence.passiveFade("Echo Form");
+        assert !ReplayEquivalence.passiveFade("Echo Form+");
+        assert ReplayEquivalence.passiveFade("DevaForm");
+        assert !ReplayEquivalence.passiveFade("DevaForm+");
+    }
     public static void main(String[] args) {
         ghostlyArmor(false);
         ghostlyArmor(true);
+        passiveFadeCards();
         String a=sample("Dazed,AscendersBane,Dazed");
         String b=sample("AscendersBane,Dazed,Dazed");
         assert ReplayEquivalence.inertPermutation(a,b);

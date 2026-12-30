@@ -237,10 +237,7 @@ final class EnemyCity {
             case SHELLED_PARASITE:
                 if(v==1) { hit(c,m,1); frail(c,2); }
                 if(v==2) multi(c,m,0,2);
-                if(v==3) {
-                    int lost=c.enemyAttack(m,d(m,2));
-                    if(c.player().alive()) c.heal(m,lost);
-                }
+                if(v==3) c.enemyVampireAttack(m,d(m,2));
                 if(v==4) debuffAttack(m,1,1);
                 break;
             case SNAKE_PLANT:
