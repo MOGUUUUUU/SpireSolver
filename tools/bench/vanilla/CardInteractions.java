@@ -51,6 +51,12 @@ public final class CardInteractions {
         for (int i=draw.length-1;i>=0;i--) CardProbe.add(p.drawPile,Math.abs(draw[i]),draw[i]<0);
         for (int k:new int[]{STRIKE_R,DEFEND_B,NEUTRALIZE,DEFEND_R}) CardProbe.add(p.discardPile,k,false);
         if (label.startsWith("artifact")) m.powers.add(new ArtifactPower(m,1));
+        if (label.startsWith("blocked-end-")) {
+            AbstractDungeon.getMonsters().monsters.remove(1);
+            m.currentBlock=16;
+            if (label.endsWith("-relic")) p.relics.add(new com.megacrit.cardcrawl.relics.Orichalcum());
+            if (label.endsWith("-barricade")) m.powers.add(new com.megacrit.cardcrawl.powers.BarricadePower(m));
+        }
         if (label.equals("mark-lethal-block")) {
             m.currentHealth=21;
             m.currentBlock=10;
@@ -258,6 +264,14 @@ public final class CardInteractions {
     }
 
     private static void exhaustQueues() {
+        for(String suffix:new String[]{"single","relic","barricade"})
+            line("blocked-end-"+suffix,hand(JUGGERNAUT,METALLICIZE,FEEL_NO_PAIN,CARNAGE),
+                    JUGGERNAUT,METALLICIZE,FEEL_NO_PAIN,END);
+        line("blocked-end-double",hand(JUGGERNAUT,FEEL_NO_PAIN,DAZED,GHOSTLY_ARMOR),JUGGERNAUT,FEEL_NO_PAIN,END);
+        line("blocked-end-vault",hand(JUGGERNAUT,FEEL_NO_PAIN,DAZED,VAULT),JUGGERNAUT,FEEL_NO_PAIN,VAULT);
+        line("blocked-end-early",hand(JUGGERNAUT,METALLICIZE),JUGGERNAUT,METALLICIZE,END);
+        deck("blocked-end-fire",hand(FIRE_BREATHING,DARK_EMBRACE,DAZED),
+                hand(WOUND,STRIKE_R,DEFEND_R,STRIKE_R,DEFEND_R,STRIKE_R),FIRE_BREATHING,DARK_EMBRACE,END);
         // With no Branch the two draws must both fit. With Branch the
         // generated card arrives first, including on failed automatic plays.
         for(int top:new int[]{WOUND,DAZED,VOID_CARD,BURN,SLIMED,ASCENDERS_BANE,REGRET,CLASH,

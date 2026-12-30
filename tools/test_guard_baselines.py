@@ -61,7 +61,14 @@ class GuardTests(unittest.TestCase):
             name = row["case"]
             current = self.baselines["encounter-guards", name]
             self.assertEqual(row["rootKey"], current["rootKey"])
-            self.assertGreaterEqual(guards.score(current), guards.score(row))
+            # The original survey contains actual HP, not default prices.
+            # High-loss coverage is measured in actual HP only.
+            self.assertEqual(guards.victory_hp(row), int(row["victoryHp"]))
+            # When neither win used resources or earned permanent benefits,
+            # the net comparison still enforces the original HP floor.
+            if all(int(r[k]) == 0 for r in (row, current)
+                   for k in ("resources", "gold", *guards.GROWTH)) and int(current["growthHp"]) == 0:
+                self.assertGreaterEqual(guards.victory_hp(current), guards.victory_hp(row))
             start = int(fixtures[name]["startHp"])
             loss = start - (int(row["hp"]) + int(row["postHeal"]))
             self.assertEqual(int(row["startHp"]), start)
@@ -115,6 +122,29 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guards.score(row), guards.score(same))
         self.assertLess(guards.score(dict(row, resources=1, gold=999)), guards.score(row))
         self.assertLess(guards.score(dict(row, postHeal=6, gold=999)), guards.score(row))
+
+    def test_net_value_and_consumption(self):
+        base = dict(hp=73, postHeal=5, resources=2, resourceHp=18, growthHp=0, gold=0,
+                    turn=11, maxHpGain=0, upgrades=0, dagger=0, genetic=0, bottleDelta=-2)
+        extra = dict(base, postHeal=6, resources=3, resourceHp=27, growthHp=3, maxHpGain=4, bottleDelta=-3)
+        self.assertEqual(guards.score(base)[0], 60)
+        self.assertEqual(guards.score(extra)[0], 55)
+        self.assertLess(guards.score(dict(extra, hp=78)), guards.score(base))
+        self.assertGreater(guards.score(dict(extra, hp=79)), guards.score(base))
+        self.assertLess(guards.score(dict(base, hp=78, resourceHp=23)), guards.score(base))
+        self.assertGreater(guards.score(dict(base, hp=72, growthHp=2)), guards.score(base))
+
+    def test_valuation_is_separate_from_replay_hp_and_search_price(self):
+        name = "lagavulin-force"
+        old = dict(self.baselines["local-guards", name], hp=49, postHeal=0, resourceHp=14, growthHp=0)
+        base = {("local-guards", name): old}
+        row = dict(old, verified="1", potions=1, passive=0, price=0)
+        self.assertFalse(guards.compare(base, "local-guards", [row], only=name))
+        self.assertEqual((row["victoryHp"], row["netHp"]), (49, 35))
+        self.assertEqual(row["baselineNetHp"], 35)
+        for change in (dict(growthHp=-5), dict(resourceHp=-1), dict(growthHp=""), dict(resourceHp=None)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                guards.compare(base, "local-guards", [dict(row, **change)], only=name)
 
     def test_permanent_rewards(self):
         for name, field in [("wish", "gold"), ("feed", "maxHpGain"), ("lesson", "upgrades"),

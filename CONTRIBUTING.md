@@ -17,11 +17,11 @@ This builds `dist/SpireSolver.jar`, runs the Java tests and checks all four comb
 For a fixed-work comparison, run `./bench.ps1 -Mode loss-study -Candidates 6500000 -Repeats 3 -Trace`. The [fixture list](tests/loss-study.tsv) contains the 30 diagnostic openings. Each `quick` run also solves them once and checks a separate traced run. It also checks 30 seeded replays with their original candidate limits. These results are reported separately from the four timed groups.
 
 ## How route regression checks work
-`quick` compares 200 independently replayed wins with [historical scores](tests/guard-baselines.csv). It ranks HP after victory healing first, then fewer resources used, net gold, max HP gained, permanent upgrades, Ritual Dagger damage growth, Genetic Algorithm block growth and net potion inventory change. Victory turn is recorded and checked against replay but does not affect the score. Both `tied` and `improved` pass. A worse score fails. The missing-mod-list case must safely refuse the request and reports `unsupported`.
+`quick` compares 201 independently replayed wins with [historical scores](tests/guard-baselines.csv). It ranks wins by net HP (HP after victory healing plus the default value of permanent gains minus default resource costs). Ties favor fewer resources spent, then lower default cost, then higher net gold, max HP gain, permanent upgrades, Ritual Dagger damage growth, Genetic Algorithm block growth and net potion inventory change, in that order. Victory turn is recorded and checked against replay but does not affect the score. Both `tied` and `improved` pass. A worse score fails. The missing-mod-list case must safely refuse the request and reports `unsupported`.
 
 Passing establishes that the route meets this baseline. Claiming global optimality requires exhaustive search or a proof that no better legal route exists under the same opening and rules.
 
-The four reports are `guards.csv`, `native.csv`, `local-guards.csv` and `encounter-guards.csv`. The local group covers 23 [reconstructed battles](docs/benchmarks/local-guards.md) and 9 reward fixtures. Run `./bench.ps1 -Mode local-guards` for this group alone, or add `-Only heart` for the Heart opening and its two independent replay checks.
+The four reports are `guards.csv`, `native.csv`, `local-guards.csv` and `encounter-guards.csv`. The local group covers 24 [reconstructed battles](docs/benchmarks/local-guards.md) and 9 reward fixtures. Run `./bench.ps1 -Mode local-guards` for this group alone, or add `-Only heart` for the Heart opening and its two independent replay checks.
 
 The [150 encounter fixtures](tests/encounter-guards.tsv) include every elite and boss, with at least two builds per fight for each of Ironclad, Silent and Watcher. Run `./bench.ps1 -Mode encounter-guards` for this group or add `-Only heart-w-scry` for a single opening. The standalone benchmark defaults to four isolated game processes. In `quick`, the timed groups share a pool while one slot runs the other checks. The total defaults to half the logical processors, rounded down and limited to 1–7. Pass `-Workers 1` for a serial run. For the load-sensitive openings, `stability.csv` records repeated fixed-work DFS results separately from timed scores. The [coverage notes](docs/benchmarks/encounter-guards.md) describe the deck quotas, initial losses and five three-potion checks.
 
@@ -32,8 +32,8 @@ Run `./verify.ps1 -Suite numeric-release` for each numeric release. It builds wi
 Use Python 3 with Pillow. After a successful numeric release, replace `<run>` with the report directory printed by the verifier. Use new output directories. Neither command publishes files.
 
 ~~~powershell
-python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.2 --manual
-python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.2-Workshop
+python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.3 --manual
+python tools/workshop/prepare.py "build/verify/<run>" dist/release/SpireSolver-1.0.3-Workshop
 ~~~
 
 Keep [Workshop text](docs/workshop/steam.zh-CN.txt) and [the project page](README.md) in sync. Never commit generated packages, user data or local diagnostics.

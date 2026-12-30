@@ -170,7 +170,14 @@ final class Round {
         }
         c.endingDiscard=false;
         c.finishTurnBatch();
-        CardRules.afterDiscard(c);
+        if(s.vars.has("card.exhaustQueue")) {
+            // The block and draw from Ethereal exhausts precede
+            // MonsterStartTurnAction. Their own triggers (Juggernaut,
+            // Fire Breathing, etc.) are appended behind that action.
+            c.turnDraw=!s.vars.has("card.skipEnemies");
+            CardRules.afterDiscard(c);
+            c.turnDraw=false;
+        }
     }
     private static void tick(Unit u,String id) {
         if(u.fresh.has(id)) u.fresh.remove(id);
@@ -193,6 +200,10 @@ final class Round {
             m.remove("Choked");
             EnemyRules.startTurn(c,m);
         }
+        // MonsterStartTurnAction has removed old block and queued poison.
+        // The effects already waiting behind it resolve before poison.
+        CardRules.afterDrawAction(c);
+        if(s.ended) { EnemyRules.remainingRevives(c,actors,0); return; }
         c.poison(actors);
         EnemyRules.flush(c);
         if(s.ended) { EnemyRules.remainingRevives(c,actors,0); return; }

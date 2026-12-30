@@ -11,9 +11,11 @@ import time
 if __package__:
     from .guard_baselines import GROUPS, stability_cases
     from .guard_load import LoadGate
+    from . import guard_baselines
 else:
     from guard_baselines import GROUPS, stability_cases
     from guard_load import LoadGate
+    import guard_baselines
 
 LONG = "slavers-regen"
 
@@ -79,6 +81,7 @@ def run(work):
         queue = work / "claims"
         queue.mkdir()
 
+    limits = guard_baselines.work_limits() if settings.get("fixedWork") else {}
     gate = LoadGate(count)
     time.sleep(2)  # Measure existing load before admitting the first JVMs.
 
@@ -93,10 +96,14 @@ def run(work):
         env = dict(os.environ, USERPROFILE=str(home), LOCALAPPDATA=str(home),
                    APPDATA=str(home), TEMP=str(temp), TMP=str(temp))
         # Avoid a machine-sized GC and compiler pool per single-threaded solve.
-        threads = [] if label.startswith("isolated-") else ["-XX:ParallelGCThreads=2", "-XX:CICompilerCount=2"]
+        quiet_launch = label.startswith("isolated-")
+        threads = [] if quiet_launch else ["-XX:ParallelGCThreads=2", "-XX:CICompilerCount=2"]
+        if limits:
+            selected = cases or [n for g, n in guard_baselines.load(guard_baselines.BASELINES) if g == mode]
+            options = [*options, *(f"-Dsts1bench.limit.{n}={limits[n]}" for n in selected)]
         command = [settings["java"], *threads,
                    f"-Duser.home={home}", f"-Djava.io.tmpdir={temp}", *options, *args, mode]
-        with gate.admit(root), (root / "stdout.log").open("wb") as out, (root / "stderr.log").open("wb") as err:
+        with gate.admit(root, quiet=quiet_launch), (root / "stdout.log").open("wb") as out, (root / "stderr.log").open("wb") as err:
             start = time.monotonic()
             with subprocess.Popen(command, cwd=root, env=env, stdout=out, stderr=err,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
@@ -128,28 +135,37 @@ def run(work):
         option = f"-Dsts1bench.only={LONG}" if long_case else "-Dsts1bench.separateLong=true"
         return worker("local-long" if long_case else "local-rest", "local-guards", options=[option])
 
-    with ThreadPoolExecutor(max_workers=count) as pool:
-        # Local jobs get the first slots. As each one exits, its slot
-        # becomes available to a fresh encounter JVM with a private home.
-        if local:
-            long_job = pool.submit(local_worker, True)
-            rest_job = pool.submit(local_worker, False)
-        if encounters:
-            jobs = [pool.submit(encounter_worker, i) for i in range(min(count, len(shared)))]
-        if local:
-            rest, long_rows = rest_job.result(), long_job.result()
-            if len(rest) != GROUPS["local-guards"] - 1 or [r["case"] for r in long_rows] != [LONG]:
-                raise ValueError("Incomplete local workers")
-            # Preserve the historical report order, including the long witness.
-            index = [r["case"] for r in rest].index("slavers") + 1
-            write(work / "local-guards.csv", rest[:index] + long_rows + rest[index:])
-        if not encounters:
-            return
-        batches = [job.result() for job in jobs]
-    check_claims(queue, shared, batches)
-    if quiet:
-        with ThreadPoolExecutor(max_workers=min(2, count)) as pool:
-            batches.extend(pool.map(isolated, quiet))
+    if settings.get("resumeGuards"):
+        if only or not local or not encounters:
+            raise ValueError("Resume requires both complete groups")
+        if __package__:
+            from . import guard_checkpoints
+        else:
+            import guard_checkpoints
+        batches = guard_checkpoints.resume(work, settings, shared, quiet, worker, merge, write)
+    else:
+        with ThreadPoolExecutor(max_workers=count) as pool:
+            # Local jobs get the first slots. As each one exits, its slot
+            # becomes available to a fresh encounter JVM with a private home.
+            if local:
+                long_job = pool.submit(local_worker, True)
+                rest_job = pool.submit(local_worker, False)
+            if encounters:
+                jobs = [pool.submit(encounter_worker, i) for i in range(min(count, len(shared)))]
+            if local:
+                rest, long_rows = rest_job.result(), long_job.result()
+                if len(rest) != GROUPS["local-guards"] - 1 or [r["case"] for r in long_rows] != [LONG]:
+                    raise ValueError("Incomplete local workers")
+                # Preserve the historical report order, including the long witness.
+                index = [r["case"] for r in rest].index("slavers") + 1
+                write(work / "local-guards.csv", rest[:index] + long_rows + rest[index:])
+            if not encounters:
+                return
+            batches = [job.result() for job in jobs]
+        check_claims(queue, shared, batches)
+        # Late wins can fall outside the original time limit even with only
+        # two JVMs competing. Run each once, with the same unmodified grant.
+        batches.extend(isolated(name) for name in quiet)
     by_name = {row["case"]: row for row in merge(shared + quiet, batches)}
     rows = [by_name[name] for name in names]
     if not only:

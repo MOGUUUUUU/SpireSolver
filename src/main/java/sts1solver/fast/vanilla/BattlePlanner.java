@@ -590,6 +590,9 @@ public final class BattlePlanner {
                 int repeating=4*p.power("Demon Form")+p.power("Noxious Fumes")+
                         p.power("Echo Form")+p.power("After Image")+p.power("Ritual");
                 growth+=horizon*(2*scaling+3*repeating);
+                // Dead Branch can replenish block cards beyond those
+                // visible in the piles. Estimate just one extra trigger.
+                if(p.has("Juggernaut") && s.relic("Dead Branch")) growth+=p.power("Juggernaut");
                 if(s.relic("Ice Cream")) growth+=Math.min(12,s.energy)*3;
                 if(live>1) growth-=live*25;
             }

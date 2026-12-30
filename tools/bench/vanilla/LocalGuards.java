@@ -19,6 +19,9 @@ import java.util.ArrayList;
 import sts1solver.Gameplay;
 import sts1solver.drive.Driver;
 import sts1solver.fast.vanilla.Move;
+import sts1solver.fast.vanilla.Combat;
+import sts1solver.fast.vanilla.BattlePlanner;
+import sts1solver.fast.vanilla.GrowthPolicy;
 import sts1solver.fast.vanilla.State;
 import sts1solver.mirror.Cloner;
 import sts1solver.mirror.Digest;
@@ -228,6 +231,20 @@ public final class LocalGuards {
             AbstractDungeon.monsterHpRng.random(180,190);
             enemy(1).currentHealth=enemy(1).maxHealth=AbstractDungeon.monsterHpRng.random(190,200);
             enemy(2).currentHealth=enemy(2).maxHealth=AbstractDungeon.monsterHpRng.random(20,25);
+            break;
+        case "mass-juggernaut":
+            p=room("Ironclad",20,8974868125770864983L+38,106,110,"Writhing Mass",
+                    "Burning Blood,Anchor,Art of War,TheAbacus,Astrolabe,Orichalcum,CeramicFish,Bag of Preparation,Whetstone,Sozu",
+                    "Flash of Steel+,Feed+,Ghostly Armor,True Grit+,Cleave+,Feed+,Shockwave+",
+                    "Body Slam+,Metallicize,Armaments+,Battle Trance+,AscendersBane,Defend_R,Shrug It Off,Dark Embrace+,"+
+                    "Metallicize,Feel No Pain,Defend_R,Carnage+,Defend_R,Sentinel+,Havoc+,Power Through,Juggernaut,Defend_R",
+                    new SpeedPotion(),new StrengthPotion());
+            p.gold=206;
+            p.energy.energyMaster=p.energy.energy=EnergyPanel.totalCount=4;
+            p.currentBlock=10;
+            enemy(0).setMove((byte)2,AbstractMonster.Intent.ATTACK_DEFEND,enemy(0).damage.get(2).base);
+            enemy(0).moveHistory.set(0,(byte)2);
+            enemy(0).createIntent();
             break;
         case "book-havoc":
             p=room("Ironclad",20,2636168396956859780L+23,68,68,"Book of Stabbing",
@@ -536,6 +553,11 @@ public final class LocalGuards {
     private final PrintWriter csv;
     private final Method replay;
     private final String only=System.getProperty("sts1bench.only","");
+    private final java.util.List<String> batch=java.util.Arrays.asList(
+            System.getProperty("sts1bench.batch","").split(","));
+    private boolean selected(String id) {
+        return (only.isEmpty() || only.equals(id)) && (batch.get(0).isEmpty() || batch.contains(id));
+    }
     private int count;
     private static final class Benefits {
         final int maxHp, gold;
@@ -558,7 +580,7 @@ public final class LocalGuards {
         this.csv=csv;
         csv.println("case,startHp,hp,potions,passive,turn,gold,price,witnessHp,witnessTurn,startTurn,budgetMs,"+
                 "sliceMs,rootKey,verified,postHeal,maxHpGain,upgrades,dagger,genetic,bottleDelta,"+
-                "workNodes,measuredMs,winningWork,winningMs"+extraColumns);
+                "workNodes,measuredMs,winningWork,winningMs,resourceHp,growthHp,candidateLimit,searchDone,firstWinMs,nodesPerSecond"+extraColumns);
         Class<?> bench=Class.forName("sts1solver.probe.BattleBench");
         replay=bench.getDeclaredMethod("check",World.class,Solver.Result.class,java.util.function.BiFunction.class);
         replay.setAccessible(true);
@@ -571,7 +593,7 @@ public final class LocalGuards {
     }
 
     private void check(String id) throws Exception {
-        if(!only.isEmpty() && !id.equals(only)) return;
+        if(!selected(id)) return;
         opening(id);
         if(id.equals("shapes-exhume")) checkExhumeGrid();
         verify(id,0,"");
@@ -616,12 +638,38 @@ public final class LocalGuards {
         // charges all time inside advance(), including GC and native replay.
         java.io.File pause=new java.io.File("pause");
         int frames=0;
-        while(!q.finished() && !q.paused()) {
-            if(frames++%20==0) while(pause.isFile()) Thread.sleep(100);
-            q.advance(slice);
+        int limit=Integer.getInteger("sts1bench.limit."+id,0);
+        final Solver.Result r;
+        long nodes;
+        double elapsed,firstWin=-1;
+        boolean done;
+        if(limit>0) {
+            // Independent fixed-work quality run. Never report it as a timed grant.
+            long begin=System.nanoTime();
+            State initialState=VanillaSnapshot.forSearch();
+            BattlePlanner planner=new BattlePlanner(initialState).searchToLimit();
+            done=planner.advanceTo(limit);
+            nodes=planner.generated();
+            if(nodes>limit || (!done && nodes!=limit) || !planner.initial().same(initialState) || planner.best()==null)
+                throw new AssertionError(id+" invalid candidate run "+nodes+"/"+limit);
+            VanillaReplay locked=new VanillaReplay(planner);
+            r=locked.verify(root,System.currentTimeMillis(),planner.generated());
+            elapsed=(System.nanoTime()-begin)/1000000.0;
+            if(r==null) throw new AssertionError(id+" "+locked.reason());
+            budget=0;
+            slice=0;
+        } else {
+            while(!q.finished() && !q.paused()) {
+                if(frames++%20==0) while(pause.isFile()) Thread.sleep(100);
+                q.advance(slice);
+                if(firstWin<0 && q.verifiedWinner()!=null) firstWin=q.measuredMs();
+            }
+            r=q.result();
+            nodes=q.workNodes();
+            elapsed=q.measuredMs();
+            done=q.finished();
         }
-        Solver.Result r=q.result();
-        if(!"verified".equals(q.numericStatus()) || q.nodes()!=0 || r==null || !r.win || !r.planVerified ||
+        if((limit==0 && (!"verified".equals(q.numericStatus()) || q.nodes()!=0)) || r==null || !r.win || !r.planVerified ||
                 !r.completeVictory || r.escaped || r.forcedUnsatisfied || !r.lineFinished || !Solver.expandFailures().isEmpty())
             throw new AssertionError(id+" "+q.numericStatus()+" "+q.diagnostic()+" "+q.planningSummary()+" "+q.tacticalCounters());
         Benefits[] end=new Benefits[1];
@@ -662,22 +710,42 @@ public final class LocalGuards {
             gold+=40+opening.vars.get("thiefRoomGold");
         }
         if(r.goldDelta!=gold) throw new AssertionError(id+" gold "+r.goldDelta+" vs "+gold);
-        int passive=0;
-        for(Solver.Step step:r.plan) passive+=step.passiveUsed;
+        int passive=0,resourceHp=0;
+        for(Solver.Step step:r.plan) {
+            passive+=step.passiveUsed;
+            resourceHp+=step.passivePrice;
+            // FORCE waives the search price, not the bottle's default value.
+            if(step.action.isPotion()) resourceHp+=PotionBook.valueForId(step.action.cardId);
+        }
         if(beltProofNodes>0 && (opening.required!=0 || initial.bottles!=3 || last.bottles!=0 ||
                 r.potionsUsed!=3 || passive!=0))
             throw new AssertionError(id+" expected three voluntary drinks on the verified route");
         Log.info("LOCAL result "+id+" hp="+r.endHp()+" used="+r.potionsUsed+" price="+r.potionHpSpent+
-                " turn="+r.predictedTurns+" gold="+r.goldDelta+" ms="+q.measuredMs()+" "+q.tacticalCounters());
+                " turn="+r.predictedTurns+" gold="+r.goldDelta+" ms="+elapsed+" "+(limit>0?"candidates="+nodes:q.tacticalCounters()));
         if(!record) return r;
+        int growthHp=r.growthHp;
+        // Keep the original search budget and prices. Revalue the locked
+        // winning line, never a different win from the default-policy probe.
+        if(CombatObjective.growth()!=GrowthPolicy.DEFAULT) {
+            if(r.verifiedMoves==null) throw new AssertionError(id+" missing numerical route");
+            State endState=opening.copy();
+            endState.growth=GrowthPolicy.DEFAULT;
+            Combat combat=new Combat(endState);
+            for(Move move:r.verifiedMoves) combat.step(move,false);
+            if(!endState.won() || endState.player.hp!=r.endHp() || endState.turn!=r.predictedTurns)
+                throw new AssertionError(id+" valuation replay diverged");
+            growthHp=GrowthPolicy.credit(opening,endState);
+        }
         String witness=id.equals("heart")?"77,6":id.equals("heart-turn3")?"70,5":",";
         if(id.equals("slavers-regen")) witness=slaversWitness(fingerprint);
         csv.println(id+","+start+","+r.endHp()+","+(r.potionsUsed-passive)+","+
                 passive+","+r.predictedTurns+","+gold+","+r.potionHpSpent+","+witness+","+
                 opening.turn+","+budget+","+slice+","+fingerprint+",1,"+r.postHeal+","+(last.maxHp-initial.maxHp)+","+
                 (last.upgrades-initial.upgrades)+","+(last.dagger-initial.dagger)+","+(last.genetic-initial.genetic)+","+
-                (last.bottles-initial.bottles)+","+q.workNodes()+","+q.measuredMs()+","+
-                r.searchWork+","+r.searchMillis+extra);
+                (last.bottles-initial.bottles)+","+nodes+","+elapsed+","+
+                (limit>0?"":Long.toString(r.searchWork))+","+(limit>0?"":Double.toString(r.searchMillis))+","+
+                resourceHp+","+growthHp+","+limit+","+done+","+
+                (firstWin<0?"":Double.toString(firstWin))+","+(elapsed>0?Math.round(nodes*1000.0/elapsed):0)+extra);
         csv.flush();
         count++;
         return r;
@@ -769,10 +837,12 @@ public final class LocalGuards {
             suite.check("twins-branch");
             suite.check("heart-branch");
             suite.check("book-havoc");
-            if(suite.count!=(suite.only.isEmpty()?(split?31:32):1) || out.checkError())
+            suite.check("mass-juggernaut");
+            int expected=suite.batch.get(0).isEmpty()?(suite.only.isEmpty()?(split?32:33):1):suite.batch.size();
+            if(suite.count!=expected || out.checkError())
                 throw new AssertionError("Incomplete local results for "+suite.only);
-            if(suite.only.isEmpty() || suite.only.equals("heart") || suite.only.equals("heart-turn3")) witnesses();
-            if(suite.only.isEmpty() || suite.only.equals("parasite")) checkPublication();
+            if(suite.selected("heart") || suite.selected("heart-turn3")) witnesses();
+            if(suite.selected("parasite")) checkPublication();
         }
     }
 }

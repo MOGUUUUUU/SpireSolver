@@ -8,6 +8,8 @@ param(
     [ValidateSet('unit','stress','quick','numeric-release','legacy','belt','complex','coverage','extended','challenge','holdout','validation','crosscheck','shuffle','varied','catalog','defaults','full','release')][string]$Suite='quick',
     [string]$SolverJar,
     [string]$BaselineJar,
+    [switch]$FixedWork,
+    [switch]$ResumeGuards,
     [ValidateRange(1,8)][int]$Workers=([Math]::Min(7,[Math]::Max(1,[int][Math]::Floor([Environment]::ProcessorCount/2.0)))),
     [ValidateRange(1,900000000)][int]$ChallengeSeed=34385807,
     [switch]$SeparateProcesses,
@@ -17,6 +19,8 @@ param(
     [string]$WorkshopDir = "$SteamDir\steamapps\workshop\content\646570"
 )
 $ErrorActionPreference='Stop'
+if ($FixedWork -and $Suite -ne 'quick') { throw 'FixedWork requires quick. Release requires timed results.' }
+if ($ResumeGuards -and $Suite -notin @('quick','numeric-release')) { throw 'ResumeGuards requires quick or numeric-release' }
 if ($SolverJar -and $Suite -notin @('quick','numeric-release','legacy')) { throw 'SolverJar is only valid for quick, numeric-release and legacy checks. Release and full require a fresh build.' }
 if ($Suite -eq 'legacy' -and !$SolverJar) { throw '-Suite legacy requires -SolverJar pointing to a hybrid binary' }
 if ($SolverJar) { $SolverJar=(Resolve-Path -LiteralPath $SolverJar).ProviderPath }
@@ -103,7 +107,7 @@ function Invoke-CombatVerification {
             & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry CardInteractions -Cases all -Compiled -Jar "$run\solver.jar" |
                 Tee-Object -FilePath "$run\card-interactions.txt" | Write-Output
             $cards=Select-String -LiteralPath "$run\card-interactions.txt" -Pattern 'CARD INTERACTIONS roots=(\d+) .* errors=0$'
-            if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 301 -or
+            if (!$cards -or [int]$cards.Matches[0].Groups[1].Value -lt 308 -or
                 (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Incomplete card interactions or changed solver.' }
             & "$root\tools\bench\vanilla\check.ps1" @locationArgs -Entry EnemyBossCheck -Cases Queue -RawDiscovery -Compiled -Jar "$run\solver.jar" |
                 Tee-Object -FilePath "$run\end-turn-queue.txt" | Write-Output
@@ -144,7 +148,7 @@ function Invoke-CombatVerification {
             if ($Workers -eq 1) { & $checks @params }
             else { $job=Start-Job -ScriptBlock $checks -ArgumentList $params }
             $slots=[Math]::Max(1,$Workers-1)
-            & "$PSScriptRoot\bench.ps1" @locationArgs -Mode encounter-guards -Workers $slots `
+            & "$PSScriptRoot\bench.ps1" @locationArgs -Mode encounter-guards -Workers $slots -FixedWork:$FixedWork -ResumeGuards:$ResumeGuards `
                 -SolverJar "$run\solver.jar" -LocalReport "$run\local-guards.csv" -Report "$run\encounter-guards.csv" |
                 Tee-Object -FilePath "$run\encounter-guards.txt" | Write-Output
             if ($job) {
@@ -155,7 +159,9 @@ function Invoke-CombatVerification {
             if ($job) { Remove-Job -Job $job -Force }
         }
         if ((Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) { throw 'Solver binary changed during quick' }
-        & python -B "$PSScriptRoot\tools\guard_baselines.py" audit $run
+        $auditFlags=@()
+        if ($FixedWork) { $auditFlags+='--fixed-work' }
+        & python -B "$PSScriptRoot\tools\guard_baselines.py" audit $run @auditFlags
         if ($LASTEXITCODE -ne 0) { throw 'Invalid fixed battle batch' }
         Write-Host "Quick combat checks completed in $($elapsed.Elapsed)"
         if ($BaselineJar) {

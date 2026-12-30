@@ -1,6 +1,6 @@
 {
   "title": "尖塔求解 · SpireSolver | 高速 SL 战斗求解器 & 自动出牌",
   "visibility": "private",
-  "changeNote": "1.0.2 修复发掘选牌、觉醒者复活期间的破灭、回合末抽牌和自动出牌顺序。破灭消耗无法打出的牌时，枯木树枝、无惧疼痛和黑暗之拥会正确结算。修复禁止抽牌时逃脱计划和刮削的判定。\nFixed Exhume selection, Havoc during revival, exhaust triggers, end-of-turn draws, autoplay order, and Escape Plan and Scrape under No Draw.",
+  "changeNote": "1.0.3 修复扭曲团块等敌人带有格挡时，回合末势不可当和火焰吐息的伤害结算时机，避免路线复核因敌人生命值不一致而中止。\nFixed the timing of Juggernaut and Fire Breathing damage triggered by end-of-turn exhausts. This prevents replay mismatches against enemies with Block, including Writhing Mass.",
   "tags": ["Utility"]
 }

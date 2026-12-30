@@ -3676,6 +3676,8 @@ public final class Solver {
         public final boolean win;
         public final int hpLoss;
         public int goldDelta, growthHp, curses;
+        // Immutable numerical route for independent valuation after verification.
+        List<sts1solver.fast.vanilla.Move> verifiedMoves;
         public List<String> gains = Collections.emptyList();
         boolean priceConflict;
         public sts1solver.fast.VictoryOrder order = sts1solver.fast.VictoryOrder.HP_FIRST;

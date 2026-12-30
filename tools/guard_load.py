@@ -38,6 +38,7 @@ class LoadGate:
         self.active = []
         self.cores = os.cpu_count() or 1
         self.last = sample()
+        self.load = None
         self.updated = time.monotonic()
 
     def schedule(self):
@@ -58,16 +59,16 @@ class LoadGate:
         elapsed = total - self.last[1]
         if elapsed <= 0:
             return
-        load = (busy - self.last[0]) / elapsed
+        self.load = (busy - self.last[0]) / elapsed
         self.updated, self.last = now, (busy, total, free)
-        slots = capacity(self.cores, load, min(len(self.active), self.slots), self.limit)
+        slots = capacity(self.cores, self.load, min(len(self.active), self.slots), self.limit)
         if slots != self.slots:
             self.slots = slots
             self.schedule()
-            print(f"Timed search slots={slots}/{self.limit} host CPU={load:.0%}", flush=True)
+            print(f"Timed search slots={slots}/{self.limit} host CPU={self.load:.0%}", flush=True)
 
     @contextmanager
-    def admit(self, root):
+    def admit(self, root, *, quiet=False):
         marker = root / "pause"
         start = time.monotonic()
         while True:
@@ -75,7 +76,10 @@ class LoadGate:
                 self.update()
                 # Reserve space for each 2 GiB heap, including near-simultaneous
                 # launches before the OS has seen the processes allocate.
-                if self.last[2] >= 2304 * 1024**2:
+                # Defer a load-sensitive launch before its clock starts.
+                # Never interrupt a running solve or add time to its budget.
+                ready = not quiet or (self.load is not None and self.load < .65)
+                if ready and self.last[2] >= 2304 * 1024**2:
                     self.active.append(marker)
                     self.schedule()
                     self.last = (*self.last[:2], self.last[2] - 2048 * 1024**2)

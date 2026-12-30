@@ -57,6 +57,8 @@ param(
     [string]$SolverJar,
     [string]$Report,
     [string]$LocalReport,
+    [switch]$FixedWork,
+    [switch]$ResumeGuards,
     [ValidateRange(1,1000000000)][int]$Candidates,
     [switch]$ReplayChecks,
     [switch]$StabilityChecks,
@@ -109,6 +111,8 @@ if ($LocalReport -and ($Mode -ne 'encounter-guards' -or $Only -or !$Report -or
         $PSBoundParameters.ContainsKey('BudgetMs') -or $PSBoundParameters.ContainsKey('SliceMs'))) {
     throw 'LocalReport requires both complete fixed groups with their own default budgets.'
 }
+if ($ResumeGuards -and !$LocalReport) { throw 'ResumeGuards requires both groups' }
+if ($FixedWork -and $Mode -ne 'encounter-guards') { throw 'FixedWork requires encounter-guards' }
 if ($fixedBattles) {
     if ($Legacy -or $Audit -or $Nodes -or $SeedOffset -or $SeedStep -or
         ($Repeats -ne 1 -and $PSBoundParameters.ContainsKey('Repeats'))) {
@@ -336,12 +340,12 @@ function Write-FixedResults([string]$Mode, [string]$Report) {
 }
 $splitLocal = $LocalReport -or ($Mode -eq 'local-guards' -and !$Only -and $Workers -gt 1)
 if ($Mode -eq 'encounter-guards' -or $splitLocal) {
-    @{java=$java; args=$argv; workers=$Workers; timeout=$TimeoutSeconds; only=$Only; local=$splitLocal} |
+    @{java=$java; args=$argv; workers=$Workers; timeout=$TimeoutSeconds; only=$Only; local=$splitLocal; fixedWork=$FixedWork.IsPresent; resumeGuards=$ResumeGuards.IsPresent} |
         ConvertTo-Json -Depth 3 | Set-Content -Encoding UTF8 -LiteralPath "$work\workers.json"
     & python -B "$PSScriptRoot\tools\encounter_workers.py" $work
     if ($LASTEXITCODE -ne 0) { throw "Fixed regression failed, see $work" }
     if ((Get-FileHash -LiteralPath "$work\solver.jar").Hash -ne $solverHash) { throw 'Fixed solver changed' }
-    if ($splitLocal) {
+    if ($splitLocal -and (Test-Path "$work\local-rest\home\sts1-battle-solver\solver.log")) {
         Select-String -LiteralPath "$work\local-rest\home\sts1-battle-solver\solver.log" -Pattern 'LOCAL witness' |
             ForEach-Object { Write-Output $_.Line }
     }

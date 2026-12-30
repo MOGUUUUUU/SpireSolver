@@ -11,10 +11,10 @@ from zipfile import ZipFile
 
 BASELINES = Path(__file__).resolve().parents[1] / "tests" / "guard-baselines.csv"
 ENCOUNTERS = BASELINES.with_name("encounter-guards.tsv")
-GROUPS = {"guards": 9, "native": 9, "local-guards": 32, "encounter-guards": 150}
+GROUPS = {"guards": 9, "native": 9, "local-guards": 33, "encounter-guards": 150}
 BENEFIT_GROUPS = {"local-guards", "encounter-guards"}
 GROWTH = ("maxHpGain", "upgrades", "dagger", "genetic", "bottleDelta")
-FIELDS = ("hp", "postHeal", "resources", "gold", *GROWTH, "turn")
+FIELDS = ("hp", "postHeal", "resources", "gold", *GROWTH, "turn", "resourceHp", "growthHp")
 
 
 def read_rows(path):
@@ -74,16 +74,21 @@ def load(path):
     return indexed
 
 
+def victory_hp(row):
+    return int(row["hp"]) + int(row["postHeal"])
+
+
 def score(row):
     values = {k: int(row[k]) for k in FIELDS}
     if (values["hp"] <= 0 or values["turn"] <= 0 or values["postHeal"] < 0
-            or values["resources"] < 0):
+            or values["resources"] < 0 or values["resourceHp"] < 0):
         raise ValueError(f"Invalid win for {row['case']}")
-    return (values["hp"] + values["postHeal"], -values["resources"], values["gold"],
+    net = victory_hp(row) + values["growthHp"] - values["resourceHp"]
+    return (net, -values["resources"], -values["resourceHp"], values["gold"],
             *(values[k] for k in GROWTH))
 
 
-def compare(baselines, group, rows, only=None, digest=None):
+def compare(baselines, group, rows, only=None, digest=None, limits=None):
     fixtures = encounters() if group == "encounter-guards" else {}
     expected = {case for g, case in baselines if g == group}
     if group == "guards":
@@ -100,7 +105,15 @@ def compare(baselines, group, rows, only=None, digest=None):
                 raise ValueError(f"Wrong solver binary for {name}")
             budget = {("local-guards", "slavers-regen"): "600000",
                       ("local-guards", "repto-thorns"): "120000"}.get((group, name), "30000")
-            if group in BENEFIT_GROUPS and (row["budgetMs"], row["sliceMs"]) != (budget, "10"):
+            if group in BENEFIT_GROUPS and limits is not None:
+                limit = limits[name]
+                work = int(row["workNodes"])
+                if ((row["budgetMs"], row["sliceMs"]) != ("0", "0") or int(row["candidateLimit"]) != limit
+                        or not 0 <= work <= limit or row["searchDone"] not in ("true", "false")
+                        or work < limit and row["searchDone"] != "true"):
+                    raise ValueError(f"Invalid fixed work for {name}")
+            elif group in BENEFIT_GROUPS and ((row["budgetMs"], row["sliceMs"]) != (budget, "10")
+                                              or int(row.get("candidateLimit", 0)) != 0):
                 raise ValueError(f"Unexpected battle budget for {name}")
             if group == "guards" and (row["budgetMs"], row["nodeLimit"], row["rep"]) != ("20000", "5200", "0"):
                 raise ValueError(f"Unexpected guard budget for {name}")
@@ -124,6 +137,11 @@ def compare(baselines, group, rows, only=None, digest=None):
         if group not in BENEFIT_GROUPS:
             for field in GROWTH:
                 row[field] = 0
+            if drinks:
+                raise ValueError(f"Missing default resource valuation for {name}")
+            row["resourceHp"] = row["growthHp"] = 0
+        elif any(row.get(field) in (None, "") for field in ("resourceHp", "growthHp")):
+            raise ValueError(f"Missing default valuation for {name}")
         new_score, old_score = score(row), score(old)
         if fixtures:
             fixture = fixtures[name]
@@ -133,22 +151,35 @@ def compare(baselines, group, rows, only=None, digest=None):
             if "Potion Belt" in fixture["relics"].split(",") and (
                     drinks != 3 or passive or int(row["bottleDelta"]) != -3 or int(row["beltProofNodes"]) <= 0):
                 raise ValueError(f"Missing three-potion proof for {name}")
-            row["hpLoss"] = start - new_score[0]
+            row["hpLoss"] = start - victory_hp(row)
             row["highLoss"] = int(row["hpLoss"] >= 10 and 2 * row["hpLoss"] >= start)
         if new_score < old_score:
             work = f" after {row['workNodes']} candidates in {row['measuredMs']} ms" if "measuredMs" in row else ""
             raise ValueError(f"Guard regression {name}: {new_score} below {old_score}{work}")
         if new_score > old_score:
             better[group, name] = {key: row[key] for key in FIELDS}
-        row["victoryHp"] = new_score[0]
-        row["baselineVictoryHp"] = old_score[0]
+        row["netHp"] = new_score[0]
+        row["baselineNetHp"] = old_score[0]
+        row["victoryHp"] = victory_hp(row)
+        row["baselineVictoryHp"] = victory_hp(old)
         for field in FIELDS:
             row["baseline" + field[0].upper() + field[1:]] = old[field]
         row["guardQuality"] = "improved" if new_score > old_score else "tied"
     return better
 
 
-def audit(run, baselines):
+def work_limits():
+    with BASELINES.with_name("guard-work.tsv").open(encoding="utf8") as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    limits = {r["case"]: int(r["candidates"]) for r in rows}
+    expected = [name for group, name in load(BASELINES) if group in BENEFIT_GROUPS]
+    if sorted(limits) != sorted(expected) or len(rows) != len(limits) or not all(
+            0 < n <= 2147483647 for n in limits.values()):
+        raise ValueError("Invalid fixed work manifest")
+    return limits
+
+
+def audit(run, baselines, fixed_work=False):
     """Validate the assembled batch, including grants and binary identity, without writing."""
     jar = run / "solver.jar"
     digest = hashlib.sha256(jar.read_bytes()).hexdigest().upper()
@@ -159,9 +190,10 @@ def audit(run, baselines):
         if report["passed"] is not True or report["solverSha256"].upper() != digest:
             raise ValueError(f"Failed or unrelated {stage}")
     changes = {}
+    limits = work_limits() if fixed_work else None
     for group in GROUPS:
         rows = read_rows(run / (group + ".csv"))
-        changes.update(compare(baselines, group, rows, digest=digest))
+        changes.update(compare(baselines, group, rows, digest=digest, limits=limits))
     check_stability(read_rows(run / "stability.csv"), baselines, digest)
     return digest, changes
 
@@ -197,12 +229,14 @@ def main():
     check.add_argument("group", choices=GROUPS)
     check.add_argument("report", type=Path)
     check.add_argument("--only")
-    commands.add_parser("audit").add_argument("run", type=Path)
+    audit_parser = commands.add_parser("audit")
+    audit_parser.add_argument("run", type=Path)
+    audit_parser.add_argument("--fixed-work", action="store_true")
     commands.add_parser("promote").add_argument("run", type=Path)
     args = parser.parse_args()
     if args.command == "audit":
         baselines = load(BASELINES)
-        _, changes = audit(args.run, baselines)
+        _, changes = audit(args.run, baselines, args.fixed_work)
         total = sum(GROUPS.values())
         print(f"Fixed wins={total} tied={total-len(changes)} improved={len(changes)} unsupported=1")
     elif args.command == "promote":

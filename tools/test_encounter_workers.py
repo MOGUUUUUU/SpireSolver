@@ -19,6 +19,18 @@ class WorkerTests(unittest.TestCase):
         self.assertLess(capacity(16, .9, 5, 6), 5)
         self.assertEqual(capacity(16, .10, 1, 1), 1)
 
+    def test_quiet_worker_waits_before_starting(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as directory, patch("time.sleep") as sleep:
+            with patch(LoadGate.__module__ + ".sample", return_value=(0, 1, 8 * 1024**3)):
+                gate = LoadGate(1)
+            loads = iter([None, .99, .40])
+            gate.update = lambda: setattr(gate, "load", next(loads))
+            with gate.admit(Path(directory), quiet=True):
+                self.assertEqual(sleep.call_count, 2)
+                self.assertEqual(len(gate.active), 1)
+            self.assertFalse(gate.active)
+
     def test_paused_worker_resumes_when_a_slot_opens(self):
         with TemporaryDirectory() as directory:
             gate = LoadGate.__new__(LoadGate)
