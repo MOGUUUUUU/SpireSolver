@@ -11,9 +11,8 @@ import sts1solver.mirror.World;
 import sts1solver.util.Log;
 
 /**
- * One immutable routing decision per grant. Only the isolated engine path
- * expands real actions. Numeric jobs still use the game only for import and
- * locked verification, never for ranking or repairing a failed replay.
+ * Only the isolated engine expands real actions. After a rejected replay
+ * Auto can start an independent engine search from the unchanged root.
  */
 public final class QuickSession {
     public enum Mode {
@@ -288,30 +287,45 @@ public final class QuickSession {
                 sts1solver.mirror.RngStamp.of()+"|"+PotionPolicy.cacheTag();
     }
 
-    // Only a positive content inspection can select the engine automatically.
-    // Numeric timeouts, unsupported vanilla boards and mismatches never come here.
+    private boolean startEngine() {
+        String blocked=sts1solver.modsupport.CombatMods.engineBlocker();
+        if(blocked!=null || retained!=null)
+            return stop("unsupported","unsupported","无法安全隔离 · "+(blocked==null?"求解模式已变化":blocked),false);
+        Solver.resetGuards();
+        BossSplit.noteSearchStart();
+        engine=new Solver.Session(root,narrow?16:24,160,budgetMs,0,0,true);
+        path="engine";
+        if(restorationErrors()!=restorationMark || !engineRoot.equals(position()))
+            return stop("mismatch","engine","引擎启动时现场恢复不一致",false);
+        return false;
+    }
+
+    private boolean rejectedReplay() {
+        String why=tactics.detail();
+        if(requested!=Mode.AUTO || restorationErrors()!=restorationMark || World.anyInstalled()
+                || sts1solver.drive.Driver.isInstalled() || !engineRoot.equals(position()))
+            return stop("mismatch","mismatch","复核不一致，已停止执行 · "+why,false);
+        snapshotCounters=tactics.counters();
+        tactics.release();
+        tactics=null;
+        if(eligible(best)) return stop("verified",best.reason,"新路线复核失败，保留已复核胜局",false);
+        if(Solver.guardLatched()) return stop("mismatch","mismatch","内存保护已触发，已停止 · "+why,false);
+        Log.warn("Auto discarded numeric replay, starting isolated engine: "+why);
+        // Keep spent time and the original grant. Only a new, fully
+        // verified engine result may be published from this point on.
+        priorWork=0;
+        return startEngine();
+    }
+
     private boolean route(long sliceMs) {
         routed=true;
-        if(requested==Mode.FAST || requested==Mode.AUTO
-                && com.evacipated.cardcrawl.modthespire.Loader.MODINFOS!=null
-                && com.evacipated.cardcrawl.modthespire.Loader.MODINFOS.length==0) return false;
+        if(requested==Mode.FAST) return false;
         startSlice=System.nanoTime();
         try {
-            if(requested==Mode.AUTO && sts1solver.modsupport.CombatMods.unsupportedMod()==null) return false;
-            String blocked=sts1solver.modsupport.CombatMods.engineBlocker();
-            if(blocked!=null || retained!=null) {
-                stop("unsupported","unsupported","无法安全隔离 · "+(blocked==null?"求解模式已变化":blocked),false);
-                return true;
-            }
             restorationMark=restorationErrors();
             engineRoot=position();
-            Solver.resetGuards();
-            BossSplit.noteSearchStart();
-            engine=new Solver.Session(root,narrow?16:24,160,budgetMs,0,0,true);
-            path="engine";
-            if(restorationErrors()!=restorationMark || !engineRoot.equals(position()))
-                return stop("mismatch","engine","引擎启动时现场恢复不一致",false);
-            return activeNs()>=Math.min(60000L,Math.max(1L,sliceMs))*1000000L;
+            if(requested==Mode.AUTO && sts1solver.modsupport.CombatMods.unsupportedMod()==null) return false;
+            return startEngine() || activeNs()>=Math.min(60000L,Math.max(1L,sliceMs))*1000000L;
         } catch(RuntimeException | LinkageError error) {
             World.forceRestore();
             return stop("unsupported","unsupported","兼容检查失败 · "+error,false);
@@ -415,8 +429,7 @@ public final class QuickSession {
             }
             if("unsupported".equals(tactics.outcome))
                 return stop("unsupported","unsupported","暂不支持此局面 · "+tactics.detail(),false);
-            if(tactics.rejected!=0)
-                return stop("mismatch","mismatch","复核不一致，已停止执行 · "+tactics.detail(),false);
+            if(tactics.rejected!=0) return rejectedReplay();
             if(tactics.proved())
                 return stop("provenLoss","proved","当前规则和用药限制下已证明无胜解",false);
             if(candidate!=null) {

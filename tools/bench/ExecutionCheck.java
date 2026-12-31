@@ -709,17 +709,27 @@ public final class ExecutionCheck {
         return t;
     }
 
-    /** A real candidate is corrupted after planning. Refusal must be
-     * terminal even if another winning route was retained by the search. */
+    // Legacy JARs predate Mode. Keep these checks compilable against them.
+    static QuickSession fastOnly(World root,long budget) throws Exception {
+        Class<?> mode=Class.forName("sts1solver.search.QuickSession$Mode");
+        return QuickSession.class.getConstructor(World.class,long.class,boolean.class,mode)
+                .newInstance(root,budget,false,mode.getField("FAST").get(null));
+    }
+
+    /** A corrupted candidate must never leak actions or be retried.
+     * Auto may continue only with a separate isolated game search. */
     private static void rejectCandidate(World root,NativeTactics tactics) throws Exception {
         QuickSession job=new QuickSession(root,5000L,false,true,20,true);
         Field field=QuickSession.class.getDeclaredField("tactics");
         field.setAccessible(true);
         field.set(job,tactics);
-        require(job.advance(1000L),"Rejected plan should stop immediately");
-        noRoute(job,"mismatch");
-        require(job.advance(1000L) && !tactics.pending && tactics.attempts==1 && tactics.rejected==1,
-                "Rejected plan was retried: "+job.tacticalCounters());
+        require(!job.advance(1000L) && "engine".equals(job.searchPath()) &&
+                job.result()==null && job.previewPath()==null && job.verifiedWinner()==null &&
+                !tactics.pending && tactics.attempts==1 && tactics.rejected==1,
+                "Auto failed to discard a rejected candidate: "+job.planningSummary());
+        for(int i=0;i<10 && job.nodes()==0 && !job.finished() && !job.paused();i++) job.advance(50L);
+        require(job.nodes()>0 && tactics.attempts==1 && (job.verifiedWinner()==null ||
+                job.verifiedWinner().planVerified),"Rejected plan was retried or exposed");
     }
 
     /** The caller has just checked an opening where retargeting shaved one

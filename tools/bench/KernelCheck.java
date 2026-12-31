@@ -887,7 +887,8 @@ final class KernelCheck {
     }
 
     private Solver.Result solve(String expected,NativeTactics injected) throws Exception {
-        QuickSession job=new QuickSession(root,10000,false,true,5200,true);
+        QuickSession job=injected!=null && !ExecutionCheck.LEGACY ? ExecutionCheck.fastOnly(root,10000L)
+                : new QuickSession(root,10000,false,true,5200,true);
         if(injected!=null) {
             Field field=QuickSession.class.getDeclaredField("tactics");
             field.setAccessible(true);
@@ -1101,9 +1102,8 @@ final class KernelCheck {
             AbstractDungeon.cardRandomRng.random(2);
             t.require(stale.inspectInstalled(),"stale fixture was rejected at inspection");
         } finally { other.uninstall(); }
-        // RNG drift alone must invalidate the candidate. Only the legacy
-        // protocol allows a native fallback. Recheck the clean root with
-        // a fresh session after the numeric session has stopped.
+        // RNG drift alone must invalidate the candidate in forced Fast.
+        // Recheck the clean root using a fresh session.
         Solver.Result clean=t.solve(ExecutionCheck.LEGACY?"beam":"mismatch",stale);
         if(!ExecutionCheck.LEGACY) clean=t.solve("tactical",null);
         t.require(clean.endHp()==1 && clean.predictedTurns==2 &&

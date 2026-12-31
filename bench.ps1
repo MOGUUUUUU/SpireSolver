@@ -260,6 +260,7 @@ if ($Mode -eq 'belt' -or $referenceFire) {
 if ($study) {
     $studyFile=if ($StabilityChecks) { 'guard-stability.tsv' } elseif ($ReplayChecks) { 'loss-replays.tsv' } else { 'loss-study.tsv' }
     Copy-Item -LiteralPath "$PSScriptRoot\tests\$studyFile" -Destination $work
+    if ($ReplayChecks) { Copy-Item -LiteralPath "$PSScriptRoot\tests\replay-openings.tsv" -Destination $work }
     $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\LossStudy.java'
     $entry += Join-Path $PSScriptRoot 'tools\bench\vanilla\PrefixTrace.java'
 }

@@ -417,6 +417,19 @@ public final class VanillaBattleTest {
         assert s.hand.n==6 && s.card(s.hand.a[0]).id.equals("Offering") : s;
         assert s.discard.n==1 && s.card(s.discard.top()).id.equals("Defend_R");
     }
+    private static void reachHeaven() {
+        for(int enemies=1;enemies<=2;enemies++) {
+            State s=room(1,"ReachHeaven");
+            if(enemies==2) s.enemies=new Unit[]{s.enemy(0),cultist(40)};
+            s.draw.add(s.create("Strike_P",false));
+            CombatRng expected=s.cardRandom.copy();
+            if(enemies==2) expected.random(0);
+            new Combat(s).step(Move.play(0,0));
+            assert s.won()==(enemies==1) && s.cardRandom.same(expected);
+            assert s.draw.n==enemies;
+            if(enemies==2) assert "ThroughViolence".equals(s.card(s.draw.a[0]).id);
+        }
+    }
     private static void randomDiscard() {
         State s=room(50,"All Out Attack","Calculated Gamble","Strike_G","Defend_G","Slice");
         int serial=s.create("Eviscerate",false);
@@ -431,6 +444,7 @@ public final class VanillaBattleTest {
         assert s.discard.a[0]==serial && s.card(serial).turnCost==0;
     }
     public static void main(String[] args) {
+        reachHeaven();
         isolation(); victoryHealth(); shuffle(); order(); timings(); simultaneous(); stasis(); randomDiscard(); choicesAndQuality(); gold(); growth(); avoidCurse();
         System.out.println("VanillaBattleTest passed");
     }

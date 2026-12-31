@@ -82,7 +82,7 @@ public final class LossStudy {
         String expected=null;
         long start=System.nanoTime();
         for(int i=0;i<REPEATS;i++) {
-            BattlePlanner planner=STABILITY
+            BattlePlanner planner=STABILITY || (REPLAYS && "standalone".equals(row[1]))
                     ?new BattlePlanner(opening).searchToLimit()
                     :new BattlePlanner(opening);
             String result=solve(planner,opening,before,limit);
@@ -139,6 +139,15 @@ public final class LossStudy {
             String[] row=line.split("\t",-1);
             if(row.length!=15 || fixtures.put(row[0],row)!=null) throw new AssertionError("Invalid fixture");
         }
+        if(REPLAYS) {
+            List<String> openings=Files.readAllLines(Paths.get("replay-openings.tsv"));
+            for(String line:openings.subList(1,openings.size())) {
+                // The last two columns are regression scores, never planner input.
+                String[] row=line.split("\t",-1);
+                if(row.length!=17 || fixtures.put(row[0],java.util.Arrays.copyOf(row,15))!=null)
+                    throw new AssertionError("Invalid replay opening");
+            }
+        }
         ExecutionCheck.room(new Synthetic.Spec(),-1);
         Set<String> names=new HashSet<>();
         try(PrintWriter results=new PrintWriter("loss-study.csv","UTF-8");
@@ -180,6 +189,22 @@ public final class LossStudy {
                 if(!only.isEmpty() && !only.equals(row[0])) continue;
                 String deck=row[1];
                 int limit=LIMIT;
+                if(REPLAYS && "standalone".equals(row[1])) {
+                    // These naturally shuffled decks were discovered with the
+                    // full planner and no growth credit, outside the guard pool.
+                    GrowthPolicy saved=CombatObjective.growth();
+                    try {
+                        CombatObjective.setGrowth(EncounterGuards.zeroBudget());
+                        String[] fixture=fixtures.get(row[4]);
+                        if(!row[2].equals(fixture[4])) throw new AssertionError("Changed replay seed");
+                        EncounterGuards.open(fixture);
+                        deck=row[4];
+                        limit=Integer.parseInt(row[5]);
+                        row[4]=row[5]="";
+                        study(row,results,null,null,deck,limit);
+                    } finally { CombatObjective.setGrowth(saved); }
+                    continue;
+                }
                 if("local".equals(row[1])) LocalGuards.opening(row[0]);
                 else {
                     String[] fixture=fixtures.get(row[1]).clone();

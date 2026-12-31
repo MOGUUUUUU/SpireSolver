@@ -147,10 +147,17 @@ function Invoke-CombatVerification {
             & "$root\bench.ps1" @locationArgs -Mode loss-study -ReplayChecks -Repeats 1 -SolverJar "$run\solver.jar" -Report "$run\loss-replays.csv" |
                 Tee-Object -FilePath "$run\loss-replays.txt" | Write-Output
             $replays = @(Import-Csv -LiteralPath "$run\loss-replays.csv")
-            if ($replays.Count -ne 30 -or @($replays | Where-Object {
+            if ($replays.Count -ne 33 -or @($replays | Where-Object {
                 $_.status -ne 'verified' -or $_.discovery -ne 'raw' -or $_.solverSha256 -ne $sha256
             }).Count -or (Get-FileHash -LiteralPath "$run\solver.jar").Hash -ne $sha256) {
                 throw 'Incomplete replay checks or changed solver'
+            }
+            foreach ($opening in (Import-Csv -LiteralPath "$root\tests\replay-openings.tsv" -Delimiter "`t")) {
+                $result = @($replays | Where-Object { $_.case -eq $opening.case })
+                if ($result.Count -ne 1 -or [int]$result[0].victoryHp -lt [int]$opening.victoryHp -or
+                    ([int]$result[0].victoryHp -eq [int]$opening.victoryHp -and [int]$result[0].resources -gt [int]$opening.resources)) {
+                    throw "Replay regression: $($opening.case)"
+                }
             }
             # Diagnostic only. Both DFS runs start from scratch. Their scores
             # never substitute for the timed guard or enter a release baseline.

@@ -28,7 +28,7 @@ Open **设置 → 求解模式**. The setting persists across battles.
 | 极速 (Fast) | Uses only the numeric kernel. Stops on unsupported content. |
 | 兼容 (Compatibility) | Searches by running game actions in isolated copies, including on vanilla boards. All isolation checks still apply. |
 
-Changing modes discards old routes and paused work. Stop execution and let pending actions settle first. Timeouts, failed searches and replay mismatches never trigger a second search in another engine.
+Changing modes manually discards old routes and paused work. Stop execution and let pending actions settle first. If numeric replay disagrees with the game, Auto keeps any previously verified win. Without one, it checks restoration and isolation before starting Compatibility from the original position with the remaining budget. Timeouts and searches without a win do not trigger a switch. Forced Fast stops on replay mismatch.
 
 Compatibility targets simple custom cards using standard game actions. Combat patches, combat subscribers and unisolated mutable objects can block it. It supports potion directives, pause and resume, and playback of verified wins. After the first verified win, it can spend the remaining time exploring alternatives to save HP or potions. It finishes early if it runs out of candidates. Both modes use the budgets for lost gold and new curses. Card and relic growth allowances and numeric refinement apply only to Fast.
 

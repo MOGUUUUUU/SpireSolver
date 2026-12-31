@@ -151,6 +151,15 @@ public final class VanillaEnemyTest {
         EnemyRules.act(c,m);
         assert m.hp==200 && c.player().hp==84;
         assert m.nextMove==5 && m.power("Mode Shift")==50 && m.vars.get("dmgTaken")==0;
+
+        // Combust crosses the threshold during room.endTurn. The new
+        // defensive block must survive exactly the following player turn.
+        m.vars.put("dmgTaken",48); m.set("Mode Shift",2);
+        c.player().set("Combust",5);
+        c.endTurn();
+        assert m.hp==195 && m.block==20 && !m.has("Mode Shift") && m.nextMove==3;
+        c.endTurn();
+        assert m.block==0 && m.nextMove==4;
     }
 
     private static void regrow() {

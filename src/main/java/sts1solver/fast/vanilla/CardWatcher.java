@@ -105,7 +105,11 @@ final class CardWatcher {
                 break;
             case PROSTRATE: c.apply(p,"Mantra",k); c.block(b); break;
             case RAGNAROK: scatter(c,d,k); break;
-            case REACH_HEAVEN: c.attack(m,d); c.addDraw(c.create(id(THROUGH_VIOLENCE),false),true); break;
+            case REACH_HEAVEN:
+                c.attack(m,d);
+                // A lethal DamageAction clears the queued draw-pile insertion.
+                if (!c.battleEnding()) c.addDraw(c.create(id(THROUGH_VIOLENCE),false),true);
+                break;
             case RUSHDOWN: c.apply(p,"Adaptation",k); break;
             case SANCTITY: c.block(b); if (previous(s,Face.SKILL)) c.draw(k); break;
             case SASH_WHIP: c.attack(m,d); if (previous(s,Face.ATTACK)) c.debuff(m,"Weakened",k); break;

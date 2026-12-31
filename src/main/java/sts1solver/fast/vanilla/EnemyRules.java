@@ -304,7 +304,9 @@ public final class EnemyRules {
                 m.vars.add("dmgThreshold",value(m,"dmgThresholdIncrease"));
                 intent(m,1,"BUFF");
                 set(m,"isOpen",0);
-                if(c.current!=0 && c.hasPending()) {
+                // When an end-turn power triggers the change, the appended
+                // defense runs after MonsterStartTurnAction clears old block.
+                if(c.turnBatch || c.current!=0 && c.hasPending()) {
                     later(c,m,"queued.defense",1);
                     continue;
                 }
