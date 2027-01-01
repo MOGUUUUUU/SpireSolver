@@ -75,6 +75,8 @@ public final class Choices {
         private int[] offered;
         private int valid,limit;
 
+        int pick(int rank) { return rank%offered.length; }
+
         void remember(State parent,Combat c) {
             Choices q=c.choices;
             State s=c.s;
@@ -93,7 +95,7 @@ public final class Choices {
         boolean restore(Combat c,int[] ranks) {
             if(ranks==null) { valid=0; return false; }
             if(valid==0 || ranks.length!=1 || ranks[0]>=limit) return false;
-            int count=offered.length,pick=ranks[0]%count;
+            int count=offered.length,pick=pick(ranks[0]);
             if((valid&(1<<pick))==0) return false;
             c.s.copyFrom(after[pick]);
             c.kernelSteps=1;

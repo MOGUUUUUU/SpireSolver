@@ -14,6 +14,12 @@ public final class Combat {
     public static final int NORMAL=0, THORNS=1, HP_LOSS=2, POISON=3;
     public final State s;
     public final Choices choices=new Choices();
+    // These calls advance the real streams but cannot change the result
+    // of this decision. Only the separate loop analysis uses the counts.
+    int singletonShuffles,singletonTargets;
+    // Installed only on the loop checker's private replay interpreter.
+    interface PairOrder { void visit(Pile p); }
+    PairOrder loopShuffles;
     public int current,x;
     public boolean auto,duplicate,drawing,endingDiscard,area,enemyActing,gambling;
     boolean deferring,holdDraw,batchExhaust;
@@ -193,6 +199,7 @@ public final class Combat {
         int n=s.live();
         if(n==0) return null;
         int slot=rng.random(n-1);
+        if(n==1 && rng==s.cardRandom) singletonTargets++;
         if(rng==s.cardRandom) choices.enemyRoll();
         for(Unit m:s.enemies) if(m.alive() && slot--==0) return m;
         return null;
@@ -809,7 +816,9 @@ public final class Combat {
     /** STS1 iterates the existing group in physical order. Unlike a
      * random index draw, one shuffle always consumes just one XS128 long. */
     private void permute(Pile p) {
+        if(p.n<=1) singletonShuffles++;
         permute(p,order,s.shuffle.randomLong());
+        if(p.n==2 && loopShuffles!=null) loopShuffles.visit(p);
     }
     static void permute(Pile p,Random order,long seed) {
         order.setSeed(seed);
@@ -1407,6 +1416,7 @@ public final class Combat {
     }
     private void transition(Move move,boolean trace,int[] ranks,boolean enumerated) {
         kernelSteps=1;
+        singletonShuffles=singletonTargets=0;
         firstAuto=lastAuto=firstPending=lastPending=null;
         impulseCount=reapAmount=events=depth=qHead=qTail=topSize=lastAttacked=0;
         if(reactionCount>0) { Arrays.fill(reactions,0,reactionCount,null); reactionCount=0; }

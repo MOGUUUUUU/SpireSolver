@@ -329,6 +329,28 @@ final class NativeTactics {
         }
         return tokens;
     }
+    // The compact turn planner stops at 16 plays. Let the full planner
+    // check sustained draws, including engines with a separate finisher.
+    private boolean recurringDraws(AbstractPlayer player) {
+        int draws=0;
+        for(int[] pile:new int[][]{in.hand,in.draw,in.discard}) for(int id:pile) {
+            Card c=in.cards[id];
+            if(c.kind==SimpleCards.DROPKICK || c.kind==SimpleCards.HEEL_HOOK ||
+                    c.cost==0 && (c.kind==POMMEL || c.kind==SHRUG)) {
+                draws++;
+            }
+        }
+        if(draws<2) return false;
+        // Powers and exhausts can make a larger opening fit. A full
+        // hand can still alternate with one card in discard.
+        int size=in.hand.length+in.draw.length+in.discard.length;
+        if(size>11) for(CardGroup pile:new CardGroup[]{player.hand,player.drawPile,player.discardPile})
+            for(AbstractCard card:pile.group) {
+                if(card.exhaust || card.isEthereal || card.type==AbstractCard.CardType.POWER) size--;
+                if("Purity".equals(card.cardID)) size-=card.baseMagicNumber;
+            }
+        return size<=11;
+    }
     private boolean readRoot() {
         fastConfirm=com.megacrit.cardcrawl.core.Settings.FAST_HAND_CONF;
         check.chip=Driver.readyChip();
@@ -494,6 +516,7 @@ final class NativeTactics {
         check.stage="cards";
         in.hand=read(p.hand); in.draw=read(p.drawPile); in.discard=read(p.discardPile);
         if(in.hand==null || in.draw==null || in.discard==null) return false;
+        if(recurringDraws(p)) return false;
         for(int i=1;i<=faces;i++) {
             int kind=in.cards[i].kind;
             if(kind==BLADES || kind==CLOAK) {
@@ -1398,7 +1421,7 @@ final class NativeTactics {
         if(retained==null) return true;
         int loss=vanilla!=null?vanilla.best().victoryLoss:finish!=null?finish.victoryLoss():in.victoryLoss(win.loss);
         if(vanilla!=null) return Solver.improvesPublished(win.order,loss,potionCost(win.potions),
-                win.potions,win.goldDelta,win.growthHp,win.curses,vanilla.priceConflict(),retained);
+                win.potions,win.goldDelta,win.growthHp,win.curses,vanilla.priceConflict(),retained,vanilla.best());
         int prior=Solver.netValueOf(retained);
         return win.order.compare(loss,potionCost(win.potions),win.potions,win.goldDelta,turn+win.round,win.growthHp,
                 prior,retained.potionHpSpent,retained.potionsUsed,retained.goldDelta,

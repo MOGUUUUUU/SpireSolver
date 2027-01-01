@@ -49,8 +49,9 @@ public final class BattlePlanner {
     public static final class Result {
         // hp/loss describe the replayed combat action. victoryLoss includes room healing.
         public final int hp,turns,price,used,loss,victoryLoss,turn,goldDelta,growthHp,curses;
+        final int smartSlots;
         public final List<String> gains;
-        private final int maxHp,repair;
+        private final int maxHp,repair,upgrades,dagger,genetic,bottles;
         public final VictoryOrder order;
         public final List<Move> moves;
         Result(State root,State state,Path path,int goldDelta,VictoryOrder order) {
@@ -60,11 +61,49 @@ public final class BattlePlanner {
             hp=state.player.hp; loss=root.player.hp-hp; turn=state.turn;
             victoryLoss=root.player.hp-ItemRules.victoryHp(state);
             maxHp=state.player.maxHp; repair=state.player.power("Repair");
+            upgrades=state.vars.get("master.upgrades");
+            dagger=state.vars.get("master.dagger");
+            genetic=state.vars.get("master.genetic");
+            bottles=occupied(state);
             turns=turn-root.turn; price=state.potionPrice; used=state.consumed;
             Move[] route=new Move[path.length];
-            for(Path link=path;link!=null;link=link.prior) route[link.length-1]=link.move;
+            int drinks=0;
+            for(Path link=path;link!=null;link=link.prior) {
+                Move move=route[link.length-1]=link.move;
+                if(move.kind==Move.DRINK && root.policy[move.slot]==0 && root.price[move.slot]>0)
+                    drinks|=1<<move.slot;
+            }
+            smartSlots=drinks;
             moves=Collections.unmodifiableList(Arrays.asList(route));
             gains=GrowthPolicy.gains(root,state,moves);
+        }
+        private static int occupied(State state) {
+            int n=0;
+            for(String bottle:state.potions) if(bottle!=null) n++;
+            return n;
+        }
+        private static int compareRetained(int maxHp,int upgrades,int dagger,int genetic,int bottles,Result old) {
+            if(maxHp!=old.maxHp) return Integer.compare(maxHp,old.maxHp);
+            if(upgrades!=old.upgrades) return Integer.compare(upgrades,old.upgrades);
+            if(dagger!=old.dagger) return Integer.compare(dagger,old.dagger);
+            if(genetic!=old.genetic) return Integer.compare(genetic,old.genetic);
+            return Integer.compare(bottles,old.bottles);
+        }
+        /** Positive when permanent rewards break an otherwise exact tie. */
+        public int compareRetained(Result old) {
+            return compareRetained(maxHp,upgrades,dagger,genetic,bottles,old);
+        }
+        // Compare already reached leaves before allocating a path. A permanent gain
+        // can still break a tie when its configured HP allowance is zero.
+        boolean beatenBy(State end,int loss,int gold,int growth,int addedCurses,boolean refine) {
+            int comparison=order.compare(loss,end.potionPrice,end.consumed,gold,end.turn,growth,addedCurses,
+                    victoryLoss,price,used,goldDelta,turn,growthHp,curses);
+            if(comparison==0)
+                return compareRetained(end.player.maxHp,end.vars.get("master.upgrades"),end.vars.get("master.dagger"),
+                        end.vars.get("master.genetic"),occupied(end),this)>0;
+            if(refine && growth==growthHp && addedCurses==curses)
+                return order.improvesWin(loss,end.potionPrice,end.consumed,gold,victoryLoss,price,used,goldDelta);
+            return comparison<0;
         }
         public TurnPlanner.Estimate estimate() {
             return new TurnPlanner.Estimate(loss,used,turns,goldDelta,order,maxHp,repair,growthHp,price,curses,gains);
@@ -152,6 +191,142 @@ public final class BattlePlanner {
         int hash,slot;
         Node link;
     }
+    // A repeated suffix is only an ordering hint. Keep the original beam
+    // parked and try one legal play per tick on a private continuation.
+    private static final class Cycle {
+        private static final int MAX_PERIOD=10, MAX_PLAYS=1024;
+        final Node cursor=new Node();
+        final int start,period;
+        final Move[] pattern;
+        final InfiniteSearch.Result confirmed;
+        // Compare energy at the same place in the sequence and at the
+        // same point in Sundial's refund cycle. Never borrow the refund.
+        final int[] energyAtPhase={-1,-1,-1};
+        int plays,remaining,lastDamage,lastGain,guard,reserve,attack,threat;
+        boolean charged;
+        Move next;
+
+        static int period(State s,int depth) {
+            Pile h=s.playedThisTurn;
+            if(h.n<2) return 0;
+            // A B A with the same physical B back in hand is enough to
+            // try B A. A single-card cycle still needs two actual plays.
+            int limit=Math.min(MAX_PERIOD,(Math.min(h.n,depth)+1)/2);
+            for(int n=1;n<=limit;n++) {
+                int matched=0,needed=Math.max(1,n-1);
+                while(matched<needed && h.a[h.n-1-matched]==h.a[h.n-1-matched-n]) matched++;
+                if(matched==needed && s.hand.contains(h.a[h.n-n])) return n;
+            }
+            return 0;
+        }
+        Cycle(Node from,int period) {
+            confirmed=null;
+            this.period=period;
+            cursor.state.copyFrom(from.state);
+            cursor.path=from.path;
+            start=from.state.playedThisTurn.n-period;
+            pattern=new Move[period];
+            Path p=from.path;
+            for(int i=period-1;i>=0;i--,p=p.prior) {
+                if(p.move.kind!=Move.PLAY) return;
+                pattern[i]=p.move;
+            }
+            begin(from.state);
+        }
+        Cycle(Path prefix,InfiniteSearch.Result loop) {
+            confirmed=loop;
+            period=loop.loop.size();
+            start=0;
+            pattern=null;
+            cursor.state.copyFrom(loop.after);
+            cursor.path=prefix;
+            begin(loop.after);
+        }
+        private void begin(State s) {
+            remaining=health(s);
+            energyAtPhase[phase(s)]=reserve=s.energy;
+            guard=s.player.block;
+            attack=attackInHand(s);
+            for(Unit u:s.enemies) threat+=incoming(cursor.legality,u);
+            if(remaining>0) next=suggest(cursor.legality);
+            else if(confirmed!=null) next=Move.END_TURN;
+        }
+        private static int phase(State s) {
+            return s.relic("Sundial")?Math.floorMod(s.counter("Sundial"),3):0;
+        }
+        // A growing attack can be held outside the rotation. Its printed
+        // damage is an ordering hint only. Play it through normal search.
+        private static int attackInHand(State s) {
+            int best=0;
+            for(int i=0;i<s.hand.n;i++) {
+                Face f=s.card(s.hand.a[i]);
+                if(f.type!=Face.ATTACK || !f.free && f.turnCost>s.energy) continue;
+                int damage=f.damage+s.player.power("Strength");
+                if(f.turnCost==-1) damage*=s.energy;
+                best=Math.max(best,damage);
+            }
+            return best;
+        }
+        private static int health(State s) {
+            int left=0;
+            for(Unit u:s.enemies) if(u.alive() && !(u.has("Invincible") && u.power("Invincible")==0))
+                left+=u.hp+u.block;
+            return left;
+        }
+        private Move suggest(Combat legality) {
+            State s=legality.s;
+            int i=plays%period;
+            Move prior=confirmed==null?pattern[i]:confirmed.play(s,i);
+            if(prior==null) return null;
+            int slot=confirmed==null?s.hand.indexOf(s.playedThisTurn.a[start+i]):prior.slot;
+            if(slot<0 || s.opening!=null) return null;
+            // Automatic plays can shift the action history. Targets and
+            // picker answers are suggestions too, never assumed valid.
+            int target=prior.target;
+            if(!legality.canPlay(slot,target)) {
+                if(!s.card(s.hand.a[slot]).aimed()) return null;
+                target=0;
+                while(target<s.enemies.length && !legality.canPlay(slot,target)) target++;
+                if(target==s.enemies.length) return null;
+            }
+            Move move=action(PLAYS,slot,target);
+            return prior.ranks.length==0?move:move.with(prior.ranks);
+        }
+        // Return a charged position to the beam, with all its real
+        // decisions, so the next play need not be part of the loop.
+        boolean handoff(Combat combat) {
+            State s=combat.s;
+            plays++;
+            if(s.opening!=null) { next=null; return false; }
+            int left=health(s);
+            if(left<remaining) { remaining=left; lastDamage=plays; }
+            // Damage may be delayed (Panache), or entirely separate from
+            // the loop. Keep finite attacks even if they spend energy.
+            boolean dealing=plays-lastDamage<Math.max(5,period);
+            boolean more=left>0 && plays<MAX_PLAYS;
+            if(plays%period==0) {
+                int phase=phase(s),prior=energyAtPhase[phase];
+                energyAtPhase[phase]=s.energy;
+                if(prior>=0 && s.energy>=prior) {
+                    int hit=attackInHand(s);
+                    // Cap spare energy at a hand's worth of one-cost
+                    // plays. An X-cost finisher can keep growing beyond it.
+                    if(hit>attack || s.energy>reserve && reserve<10) {
+                        lastGain=plays;
+                        charged=true;
+                    } else if(s.player.block>guard && guard<threat) lastGain=plays;
+                    attack=Math.max(attack,hit);
+                    reserve=Math.max(reserve,s.energy);
+                    guard=Math.max(guard,s.player.block);
+                    if(!dealing && (attack>=left || plays-lastGain>=3*period)) more=false;
+                } else if(!dealing && prior>=0) more=false;
+            }
+            Move follow=more?suggest(combat):null;
+            if(follow==null && (confirmed!=null || charged && lastGain>lastDamage)) return true;
+            next=follow==null?Move.END_TURN:follow;
+            return false;
+        }
+    }
     // Offline only. The observer never chooses a move or supplies a state.
     enum Admission { ACCEPTED, DUPLICATE, SCORE, GROUP, DRAW_ORDER, WIN, PRICE, INCUMBENT }
     interface Trace {
@@ -223,7 +398,7 @@ public final class BattlePlanner {
         Admission offer(State s,Path parent,Move move,int[] ranks,long score,Prefix prefix) {
             boolean full=size==heap.length;
             int hash=0;
-            boolean scatter=mode==Mode.SAVE || mode==Mode.SYNERGY;
+            boolean scatter=mode==Mode.SAVE || mode==Mode.SYNERGY || mode==Mode.WARP;
             if(scatter) {
                 hash=s.tacticalHash();
                 score=RouteDiversity.scatter(score,hash);
@@ -289,14 +464,16 @@ public final class BattlePlanner {
         }
     }
     private final State root,scratch=new State();
+    final LoopTrial loops=new LoopTrial();
+    private final LoopDistance loopDistance;
     private final int openingHeal;
     private final boolean canGrow,longFight;
     private final boolean canEarn,thieves,canCollect;
     private final VictoryOrder order;
     private final int roomGold,alreadyRecovered;
     private enum Mode { NORMAL, SETUP, RESCUE, GOLD, SHORTEN, PROTECT, GROWTH, SAVE, BURST, FOCUS_FIRE,
-        ENCOUNTER, SYNERGY, DRAW_ORDER, NEXT_HAND, FLEXIBLE;
-        boolean opening() { return this==NEXT_HAND || this==FLEXIBLE; }
+        ENCOUNTER, SYNERGY, DRAW_ORDER, NEXT_HAND, FLEXIBLE, WARP, FINALE, CYCLE;
+        boolean opening() { return this==NEXT_HAND || this==FLEXIBLE || this==WARP || this==CYCLE; }
     }
     private static final Mode[] EXPLORE={Mode.GROWTH,Mode.SAVE,Mode.PROTECT,Mode.BURST};
     private final int sustained,preferred;
@@ -336,6 +513,7 @@ public final class BattlePlanner {
         if(state==null || state.ended || state.player.hp<=0 ||
                 state.enemies.length==0 || state.turn<1) throw new IllegalArgumentException("Invalid combat root");
         root=state.copy();
+        loopDistance=new LoopDistance(root);
         openingHeal=ItemRules.victoryHp(root)-root.player.hp;
         boolean growth=false,earn=false;
         for(int i=1;i<=root.count();i++) {
@@ -364,6 +542,8 @@ public final class BattlePlanner {
         // They do not account for the persistent card upgrades from Forge.
         preferred=root.required==0?PotionStrategy.preferred(root,longFight?0:sustained):-1;
         encounter=new EncounterStrategy(root);
+        cycleSetupTurns=CycleSetup.setupTurns(root);
+        openingModes=root.enemies.length==1 && root.enemy(0).has("Time Warp")?WARP_MODES:OPENING_MODES;
         begin();
     }
     private DepthSearch dfs;
@@ -375,10 +555,12 @@ public final class BattlePlanner {
     }
     DepthSearch startDepth(SearchMemory memory,boolean guided) {
         if(generated!=0 || dfs!=null) throw new IllegalStateException("Expected a fresh search");
+        // The independent opener owns this pass for long encounters.
+        if(guided && longFight) cycleSetupTurns=0;
         return dfs=new DepthSearch(this,root,order,memory,guided);
     }
     public int generated() { return (int)Math.min(Integer.MAX_VALUE,work()); }
-    long work() { return generated+(dfs==null?0L:dfs.generated+dfs.openingWork); }
+    long work() { return generated+(dfs==null?0L:dfs.generated+dfs.openingWork+dfs.beltWork); }
     public boolean reuseActive() { return prefixes!=null; }
     public int reuseAt() { return reuseAt; }
     public int reuseHits() { return reuseHits; }
@@ -405,21 +587,89 @@ public final class BattlePlanner {
     public boolean atCeiling() { return dfs!=null && dfs.ceiling; }
     public boolean priceConflict() { return dfs!=null && dfs.priceConflict; }
     public boolean exhausted() { return dfs!=null && dfs.exhausted; }
-    public String depthCounters() { return dfs==null?"":dfs.counters(); }
+    public String depthCounters() { return (dfs==null?"":dfs.counters())+loops.counters(); }
+    public int confirmedLoops() { return loops.confirmed+(dfs==null?0:dfs.openingLoops); }
+    /** Winning continuations reached by following a verified rotation. */
+    public int loopWins() { return loops.wins+(dfs==null?0:dfs.openingLoopWins); }
+    /** Shortest witnessed prefix from this root, counting all decisions
+     * including turn boundaries. An upper bound, or -1 if still unknown. */
+    public int loopSetupSteps() {
+        int length=loops.shortest;
+        if(dfs!=null) length=Math.min(length,dfs.openingSetup);
+        return length==Integer.MAX_VALUE?LoopDistance.UNKNOWN:length;
+    }
     public String progress() { return dfs==null?"束搜索":dfs.progress(); }
     Result guideWin() { return best; }
-    // Long fights get two short, independent rankings. Their counters and
+    // Long fights get short, independent rankings. Their counters and
     // incumbent cannot change the suspended guide's widening schedule.
     private static final Mode[] OPENING_MODES={Mode.NEXT_HAND,Mode.FLEXIBLE};
+    private static final Mode[] WARP_MODES={Mode.NEXT_HAND,Mode.FLEXIBLE,Mode.WARP};
+    private final Mode[] openingModes;
     private static final int OPENING_LIMIT=61440;
     private int openingPass;
     private Beam opening;
+    private int cycleSetupTurns,cycleSetupStart;
+    private static final int SETUP_WORK=16384;
+    // Short fights and standalone searches share the same start as the
+    // independent opener. Charge every play and picker to the normal grant.
+    private void cycleSetupStep() {
+        if(opening==null) {
+            cycleSetupStart=generated;
+            opening=new Beam(new CycleSetup(root),WIDTH[1]);
+        }
+        opening.advanceOne();
+        boolean complete=opening.passDone || opening.round>=cycleSetupTurns;
+        if(complete || generated-cycleSetupStart>=SETUP_WORK || highQuality()) {
+            // Retry only a failed short opener that saw both ways of
+            // spending the draw. Both rankings share the original cap.
+            if(complete && best==null && generated-cycleSetupStart<8192 && opening.cycleSetup.retryWithReserve()) {
+                // A narrower beam leaves room for the next shuffle,
+                // the draw itself and a verified winning continuation.
+                opening=new Beam(opening.cycleSetup,12);
+                cycleSetupTurns=5;
+                return;
+            }
+            opening=null;
+            cycleSetupTurns=0;
+        }
+    }
+    private TurnReview finaleReview;
     boolean openingStep() {
-        if(opening==null) opening=new Beam(OPENING_MODES[openingPass],3,128);
+        if(loops.pending()) { best=loops.advance(best); return highQuality(); }
+        if(cycleSetupTurns>0) { cycleSetupStep(); return false; }
+        if(openingPass==openingModes.length) return finaleStep();
+        if(opening==null) {
+            // The twelfth card ends a turn even if the draw loop could
+            // continue. Explore more orders within the same work cap.
+            Mode mode=openingModes[openingPass];
+            opening=new Beam(mode,3,mode==Mode.WARP?WIDTH[4]:128);
+        }
         opening.advanceOne();
         if(!opening.passDone && generated-opening.start<OPENING_LIMIT) return false;
         opening=null;
-        return ++openingPass==OPENING_MODES.length;
+        return ++openingPass==openingModes.length && (root.required!=0 || !encounter.doubledFinale());
+    }
+
+    // Try lining up an empty draw pile with Double Damage while saving the
+    // belt. Reopen one turn before the largest loss to vary the next draw.
+    // The normal guide and DFS still consider all legal potion choices.
+    private boolean finaleStep() {
+        if(opening==null) {
+            if(finaleReview==null) opening=new Beam(Mode.FINALE,1,WIDTH[2]);
+            else {
+                if(!finaleReview.complete()) return !finaleReview.step();
+                TurnStart anchor=finaleReview.previous;
+                if(anchor==null || anchor.prefix==null) return true;
+                opening=new Beam(Mode.FINALE,2,WIDTH[1],anchor);
+            }
+        }
+        opening.advanceOne();
+        int limit=finaleReview==null?2*OPENING_LIMIT:OPENING_LIMIT;
+        if(!opening.passDone && generated-opening.start<limit) return false;
+        opening=null;
+        if(finaleReview!=null || best==null || best.victoryLoss<=0) return true;
+        finaleReview=new TurnReview(best,TURNS[2]);
+        return false;
     }
     boolean longFight() { return longFight; }
     long priority(Combat combat,State before,Move move) {
@@ -475,6 +725,7 @@ public final class BattlePlanner {
         final Mode mode;
         final boolean setup,rescue,shorten,goldPass,tactical;
         final DrawOrder drawOrder;
+        CycleSetup cycleSetup;
         final int pass,width,start=generated;
         final Result incumbent=best;
         // The DFS follow-up compares against the live winner, without
@@ -486,15 +737,23 @@ public final class BattlePlanner {
         final ArrayList<Move> moves=new ArrayList<>();
         Frontier layer,next,ends;
         int index,action,depth,round,answers;
+        Cycle cycle;
+        int cycleTrials,nextCycleDepth=2;
         int[] ranks;
         // A suspended beam can be in the middle of a picker. Its sibling
         // results must never be shared with another beam's interpreter.
         Choices.DiscardOrders discards;
-        boolean truncated,passDone;
+        final long[] discardScores=new long[10];
+        int scoredDiscards;
+        boolean truncated,passDone,isolated;
 
         final int beamId;
         final boolean trackProgress;
         long progress=Long.MIN_VALUE;
+        Beam(CycleSetup strategy,int width) {
+            this(Mode.CYCLE,2,width);
+            cycleSetup=strategy;
+        }
         Beam(Mode mode,int pass,int width) { this(mode,pass,width,null); }
         Beam(Mode mode,int pass,int width,TurnStart anchor) {
             trackProgress=extension!=null && anchor==null && pass==PILOT_PASS;
@@ -507,7 +766,9 @@ public final class BattlePlanner {
             goldPass=mode==Mode.GOLD;
             drawOrder=mode==Mode.DRAW_ORDER?new DrawOrder():null;
             tactical=mode==Mode.ENCOUNTER || mode==Mode.SYNERGY || mode.opening() || drawOrder!=null;
-            if(tactical && drawOrder==null) tacticalPasses++;
+            // Trying to start a loop must not suppress the later
+            // encounter, synergy and draw-order passes in ordinaryStep.
+            if(tactical && drawOrder==null && mode!=Mode.CYCLE) tacticalPasses++;
             beamId=++passes;
             layer=new Frontier(width,mode);
             next=new Frontier(width,mode);
@@ -549,6 +810,7 @@ public final class BattlePlanner {
                         + Math.min(2,u.power("Weakened"))*4-3*u.power("Strength");
                 threat+=incoming(combat,u);
             }
+            if(mode==Mode.FINALE) return HandScore.finale(s,threat,left,boundary,pass==2);
             if(trackProgress) {
                 // Rank the most promising *live* position seen by this pilot.
                 // The value is only comparable across beams of the same root.
@@ -604,7 +866,19 @@ public final class BattlePlanner {
             int weight=shorten || goldPass?16:setup?(scalingPasses==1?16:31):(pass%3==0?16:pass%3==1?31:23);
             int position=debuff+growth+orbDamage
                     -(live*9+debt+left+defense/3);
-            if(mode.opening()) return HandScore.rank(combat,mode==Mode.NEXT_HAND,boundary,
+            if(cycleSetup!=null) {
+                cycleSetup.observe(before,move,s);
+                // Repeated exhaust changes the available engine every
+                // shuffle. Keep the multi-turn thinning pass independent.
+                if(cycleSetup.thinning) return cycleSetup.rank(s,boundary,value,missing,left);
+                loopDistance.observe(before,move,s);
+                return cycleSetup.rank(s,boundary,value,missing,left)+loopDistance.priority(s);
+            }
+            // A regular opening or DFS successor can reveal a draw or
+            // cost change even if no setup pass was scheduled.
+            if((mode.opening() || mode==Mode.NORMAL) && !isolated && work()<SETUP_WORK)
+                loopDistance.observe(before,move,s);
+            if(mode.opening()) return HandScore.rank(combat,mode==Mode.NEXT_HAND,mode==Mode.WARP,boundary,
                     value,position,required,threat,block,missing);
             int positionWeight=!goldPass && pass%3==2?9:5;
             long score=32L*value-8L*s.consumed-130L*required+(long)positionWeight*position;
@@ -665,7 +939,33 @@ public final class BattlePlanner {
         private void enumerate(Node parent) {
             expanded++;
             moves.clear(); action=0;
-            legalMoves(parent.legality,moves,early && mode==Mode.SAVE);
+            legalMoves(parent.legality,moves,mode==Mode.FINALE || early && mode==Mode.SAVE);
+        }
+        private void tryCycle() {
+            Node pick=null;
+            int length=0,left=Integer.MAX_VALUE;
+            boolean flow=cycleSetup!=null && !cycleSetup.conditional;
+            for(int i=0;i<layer.size;i++) {
+                Node node=layer.heap[i];
+                int period=Cycle.period(node.state,depth);
+                if(period==0) continue;
+                // During setup, rank actual returns and available energy
+                // ahead of incidental damage. Other beams keep racing HP.
+                int hp=Cycle.health(node.state);
+                if(hp==0) continue;
+                if(pick!=null && (flow || hp==left ? node.score<=pick.score : hp>left)) continue;
+                pick=node; length=period; left=hp;
+            }
+            if(pick!=null) {
+                Cycle trial=new Cycle(pick,length);
+                if(trial.next!=null) {
+                    cycle=trial;
+                    cycleTrials++;
+                    // Let the beam try another full rotation before
+                    // spending a second probe on a shifted copy.
+                    nextCycleDepth=depth+Math.max(2,length);
+                }
+            }
         }
         private void layerDone() {
             if(trace!=null) {
@@ -690,12 +990,20 @@ public final class BattlePlanner {
             }
             index=layer.size-1;
             moves.clear();
+            if(!isolated && extension==null && (mode==Mode.NORMAL || mode.opening() || setup)
+                    && !highQuality())
+                loops.consider(layer,cycleSetup!=null && cycleSetup.saving);
+            if(depth==0) { cycleTrials=0; nextCycleDepth=2; }
+            else if(depth>=nextCycleDepth && cycleTrials<3 && (mode==Mode.NORMAL || mode.opening()) && !highQuality())
+                tryCycle();
         }
         private void advanceOne() {
             if(index<0) { layerDone(); return; }
-            Node parent=layer.heap[index];
-            if(moves.isEmpty()) enumerate(parent);
-            Move base=moves.get(action);
+            Cycle attempt=cycle;
+            Node parent=attempt==null?layer.heap[index]:attempt.cursor;
+            if(attempt!=null) expanded++;
+            else if(moves.isEmpty()) enumerate(parent);
+            Move base=attempt==null?moves.get(action):attempt.next;
             generated++;
             if(early) potionWork++;
             if(drawOrder!=null) orderWork++;
@@ -704,12 +1012,19 @@ public final class BattlePlanner {
             Prefix prefix=parent.prefix;
             Prefix child=prefix==null || ranks!=null?null:prefix.find(action,base);
             boolean hit=child!=null;
+            int discard=-1;
+            if(ranks==null) scoredDiscards=0;
             try {
-                if(hit) {
+                if(attempt!=null) {
+                    cycle=null;
+                    scratch.copyFrom(parent.state);
+                    apply.step(base);
+                } else if(hit) {
                     scratch.copyFrom(child.after);
                     reuseHits++;
                 } else if(discards!=null && discards.restore(apply,ranks)) {
                     discardHits++;
+                    if(mode==Mode.NORMAL) discard=discards.pick(ranks[0]);
                 } else {
                     scratch.copyFrom(parent.state);
                     apply.expand(base,ranks);
@@ -727,15 +1042,11 @@ public final class BattlePlanner {
                     if(this==regular && !rescue) primaryWin=true;
                     int gold=goldDelta(scratch);
                     int loss=root.player.hp-ItemRules.victoryHp(scratch);
-                    Result current=localBest!=null?localBest:best;
-                    boolean refine=localBest!=null || extension instanceof Refinement || extension instanceof FollowUp;
+                    Result current=isolated || localBest!=null?localBest:best;
+                    boolean refine=!isolated && (localBest!=null || extension instanceof Refinement || extension instanceof FollowUp);
                     int credit=GrowthPolicy.credit(root,scratch);
                     int curses=scratch.addedCurses(root);
-                    boolean better=current==null || (refine && credit==current.growthHp && curses==current.curses
-                            ? order.improvesWin(loss,scratch.potionPrice,scratch.consumed,gold,
-                                    current.victoryLoss,current.price,current.used,current.goldDelta)
-                            : order.compare(loss,scratch.potionPrice,scratch.consumed,gold,scratch.turn,credit,curses,
-                                    current.victoryLoss,current.price,current.used,current.goldDelta,current.turn,current.growthHp,current.curses)<0);
+                    boolean better=current==null || current.beatenBy(scratch,loss,gold,credit,curses,refine);
                     if(trace!=null) {
                         boolean saved=!better && (loss<current.victoryLoss ||
                                 loss==current.victoryLoss && scratch.consumed<current.used);
@@ -746,32 +1057,70 @@ public final class BattlePlanner {
                     }
                     if(better) {
                         Result win=new Result(root,scratch,new Path(parent.path,ranks==null?base:base.with(ranks)),gold,order);
-                        if(localBest!=null) localBest=win;
+                        if(isolated || localBest!=null) localBest=win;
                         else {
                             best=win;
                             if(avoidableLoss()>0) enableReuse();
                         }
                     }
-                } else if(!scratch.ended && !scratch.lost()) {
+                } else if(attempt!=null && !scratch.ended && !scratch.lost() && scratch.turn==parent.state.turn) {
+                    if(attempt.handoff(apply)) {
+                        long score=rank(false,parent.state,base,apply);
+                        Admission admission=next.offer(scratch,parent.path,base,null,score,null);
+                        if(trace!=null) trace.candidate(beamId,parent.state,base,null,scratch,admission);
+                    } else {
+                        if(trace!=null) trace.candidate(beamId,parent.state,base,null,scratch,Admission.ACCEPTED);
+                        // Leave short turn endings to the parked beam. Offering
+                        // them out of order can crowd out stronger next turns.
+                        if(attempt.next!=null && (attempt.next!=Move.END_TURN || depth+attempt.plays>=LENGTH[pass])) {
+                            parent.path=new Path(parent.path,base);
+                            parent.state.copyFrom(scratch);
+                            cycle=attempt;
+                        }
+                    }
+                } else if(!scratch.ended && !scratch.lost() && (attempt==null || isolated || depth+attempt.plays>=LENGTH[pass])) {
                     boolean boundary=scratch.turn!=parent.state.turn;
-                    long score=rank(boundary,parent.state,base,apply);
+                    // Only the ordinary ranking is reused. Restored
+                    // permutations of one physical discard differ solely
+                    // in hand order, which NORMAL does not score. Each
+                    // order still competes as its own complete state.
+                    long score;
+                    if(discard>=0 && (scoredDiscards & (1<<discard))!=0) score=discardScores[discard];
+                    else {
+                        score=rank(boundary,parent.state,base,apply);
+                        if(discard>=0) {
+                            discardScores[discard]=score;
+                            scoredDiscards|=1<<discard;
+                        }
+                    }
                     if(hints!=null) score+=historyScale*hints.bonus(parent.state,base);
                     Admission admission=(boundary?ends:next).offer(scratch,parent.path,base,ranks,score,child);
                     if(trace!=null) trace.candidate(beamId,parent.state,base,ranks,scratch,admission);
                 }
             } catch(Combat.Invalid | CombatRng.Unavailable invalidBranch) {
-                if(invalid++==0) firstFailure=invalidBranch.getMessage();
-                truncated=true;
+                // A stale picker suggestion does not invalidate any ordinary
+                // edge. The original frontier still owns all its choices.
+                if(attempt==null) {
+                    if(invalid++==0) firstFailure=invalidBranch.getMessage();
+                    truncated=true;
+                }
             } finally { steps+=hit?child.steps:apply.kernelSteps; }
             // A lossless win on the threshold candidate also suppresses the fallback.
             if(generated==REUSE_CANDIDATES && best==null) enableReuse();
+            if(attempt!=null) return;
             ranks=hit?null:apply.choices.nextCursor(ranks);
             // In short exploratory passes, spend the beam on different
             // actions before trying many permutations of one selection.
             // The original passes retain their full answer schedules.
-            int limit=mode==Mode.FOCUS_FIRE || tactical?ANSWERS[0]:setup?20:ANSWERS[pass];
+            int limit=mode==Mode.FINALE?ANSWERS[pass-1]:
+                    mode==Mode.FOCUS_FIRE || tactical?ANSWERS[0]:setup?20:ANSWERS[pass];
+            if(cycleSetup!=null && ranks!=null) limit=cycleSetup.answerLimit(parent.state,base,limit);
             if(ranks!=null && ++answers>=limit) {
                 deferred++; truncated=true; ranks=null;
+                if(cycleSetup!=null && answers==limit && apply.choices.count()==1) {
+                    int pick=cycleSetup.purgeRank(parent.state,base,loopDistance);
+                    if(pick>=limit && pick<apply.choices.limit(0)) ranks=new int[]{pick};
+                }
             }
             if(ranks==null) {
                 answers=0;
@@ -978,6 +1327,158 @@ public final class BattlePlanner {
         // increasing depth until two regular widths in a row stall.
         if(regular.passDone) stale=best==regular.incumbent?stale+1:0;
         return stale>=2;
+    }
+
+    /**
+     * A short, interruptible search from an actual retained position. The
+     * ordinary frontiers and DFS frames stay parked. A cycle is only a way
+     * to reach more decisions, never a bound or a winning leaf.
+     */
+    final class LoopTrial {
+        private static final int TRIALS=12, FINISH=512;
+        private int attempts,confirmed,wins,spent,limit,finishAt;
+        private int shortest=Integer.MAX_VALUE;
+        private long retryAt;
+        private boolean retriedCompactHand;
+        private InfiniteSearch search;
+        private Path prefix;
+        private Beam branch;
+        boolean pending() { return search!=null || branch!=null; }
+        boolean available() { return attempts<TRIALS && !pending() && work()>=retryAt; }
+        String counters() {
+            return " loopProbes="+attempts+" loops="+confirmed+" loopWork="+spent+" loopWins="+wins+
+                    " loopSetupSteps="+loopSetupSteps();
+        }
+
+        // No list of cycle cards. A previously played physical card in
+        // hand, or a newly compacted deck, justifies spending extra work
+        // before the attack/defence ranking discards the opportunity.
+        private int potential(State s) {
+            int outside=s.draw.n+s.discard.n;
+            int removed=root.draw.n+root.discard.n+root.hand.n-outside-s.hand.n;
+            Pile history=s.playedThisTurn;
+            if(outside>5 && (history.n<2 || s.discard.n!=0 && s.draw.n!=0)) return 0;
+            if(s.hand.n==0 || !s.playerTurn || s.opening!=null || (s.required&~s.used)!=0 ||
+                    s.relic("Velvet Choker")) return 0;
+            int returned=0,ready=0;
+            for(int i=0;i<s.hand.n;i++) {
+                int id=s.hand.a[i];
+                Face f=s.card(id);
+                if(f.turnCost==-2 || !f.free && f.turnCost>s.energy) continue;
+                ready++;
+                for(int j=history.n-1;j>=Math.max(0,history.n-12);j--)
+                    if(history.a[j]==id) { returned++; break; }
+            }
+            if(ready==0 || returned==0 && (outside>5 || removed<2 &&
+                    !(removed>0 && s.hand.n>root.hand.n) &&
+                    !((s.turn>root.turn || s.hand.n>root.hand.n) && outside<=1 && ready>=2))) return 0;
+            if(Cycle.health(s)==0) return 0;
+            for(Unit m:s.enemies) if(m.alive() && m.has("Time Warp")) return 0;
+            return 100+100*Math.min(2,returned)+10*Math.max(0,5-outside)+
+                    5*Math.min(6,removed)+Math.min(4,ready)+Math.min(4,s.energy);
+        }
+
+        private void start(State s,Path path,int score) {
+            if(score<=0) return;
+            prefix=path;
+            search=new InfiniteSearch(s,true,loopDistance);
+            // Returning cards need a short confirmation. When the deck
+            // is still being thinned, allow room to choose the survivors.
+            limit=score>=200?512:1536;
+            attempts++;
+        }
+        void consider(Frontier layer,boolean saving) {
+            // An expensive failed probe can otherwise suppress the
+            // first compact hand. Share one early retry between delayed
+            // draw and actual card returns close to the estimated goal.
+            boolean early=!available();
+            if(early && (retriedCompactHand || attempts>=TRIALS || pending() || confirmed>0 ||
+                    !saving && (work()>=SETUP_WORK || !loopDistance.learned()))) return;
+            Node pick=null;
+            int highest=0,bestRank=0;
+            for(int i=0;i<layer.size;i++) {
+                Node n=layer.heap[i];
+                if(early && (saving && n.state.turn<=root.turn || n.state.draw.n+n.state.discard.n>1)) continue;
+                int score=potential(n.state);
+                if(score<=0) continue;
+                int distance=loopDistance.estimate(n.state);
+                if(early && !saving && (distance!=1 || score<200)) continue;
+                int rank=score+LoopDistance.proximity(distance);
+                if(rank>bestRank || rank==bestRank && n.score>pick.score) {
+                    pick=n; highest=score; bestRank=rank;
+                }
+            }
+            if(pick!=null) {
+                if(early) retriedCompactHand=true;
+                start(pick.state,pick.path,highest);
+            }
+        }
+        void consider(State state,Path path) {
+            if(path!=null) start(state,path,potential(state));
+        }
+
+        private Path append(List<Move> moves) {
+            for(Move m:moves) prefix=new Path(prefix,m);
+            return prefix;
+        }
+
+        // Charge every selection and confirmation roll, even when a
+        // shuffle fails certification. Only ordinary RNG paths may win.
+        Result advance(Result incumbent) {
+            Result next=incumbent;
+            int before=generated;
+            if(search!=null) {
+                int work=search.generated(),nodes=search.expanded;
+                long stepsBefore=search.steps;
+                boolean done=search.advance(work+1);
+                generated+=search.generated()-work;
+                expanded+=search.expanded-nodes;
+                steps+=search.steps-stepsBefore;
+                if(done || search.generated()>=limit) {
+                    InfiniteSearch.Result loop=search.result();
+                    if(search.victory!=null) {
+                        State s=search.victory;
+                        int gold=goldDelta(s);
+                        if(incumbent==null || incumbent.beatenBy(s,root.player.hp-ItemRules.victoryHp(s),
+                                gold,GrowthPolicy.credit(root,s),s.addedCurses(root),false))
+                            next=new Result(root,s,append(search.winningMoves),gold,order);
+                    } else if(loop!=null) {
+                        confirmed++;
+                        append(loop.setup);
+                        shortest=Math.min(shortest,prefix==null?0:prefix.length);
+                        append(loop.loop);
+                        // Begin at the end of the first real rotation.
+                        // The hypothetical permutations only verified it.
+                        branch=new Beam(Mode.NORMAL,1,WIDTH[0],new TurnStart(loop.after,prefix));
+                        branch.isolated=true;
+                        branch.cycle=new Cycle(prefix,loop);
+                        if(branch.cycle.next==null) branch.cycle=null;
+                        finishAt=branch.cycle==null?generated+FINISH:0;
+                    }
+                    // Neighbouring beam layers often differ by only one
+                    // play. A large failed probe must leave the ordinary
+                    // search enough work to reach a different position.
+                    retryAt=work()+Math.max(2048,64*search.generated());
+                    search=null;
+                    prefix=null;
+                }
+            } else {
+                branch.localBest=incumbent;
+                boolean rotating=branch.cycle!=null;
+                branch.advanceOne();
+                next=branch.localBest;
+                if(rotating && branch.cycle==null && finishAt==0) {
+                    // Only continue from the charged position. Never
+                    // expand the anchor a second time to look for a loop.
+                    branch.index=-1;
+                    finishAt=generated+FINISH;
+                }
+                if(next!=incumbent) wins++;
+                if(branch.passDone || next!=incumbent || finishAt>0 && generated>=finishAt) branch=null;
+            }
+            spent+=generated-before;
+            return next;
+        }
     }
 
     private static final class TurnStart {
@@ -1396,6 +1897,8 @@ public final class BattlePlanner {
     // caller's work boundary can advance the DFS interleave by one tick.
     boolean guideStep() { return step(generated+1); }
     private boolean step(int limit) {
+        if(loops.pending()) { best=loops.advance(best); return highQuality(); }
+        if(cycleSetupTurns>0) { cycleSetupStep(); return highQuality(); }
         if(extension!=null) {
             if(!extension.advance()) return false;
             if(extension instanceof Recovery && shouldRefine()) {

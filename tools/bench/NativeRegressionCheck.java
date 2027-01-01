@@ -1,14 +1,22 @@
 package sts1solver.search;
 
 import com.megacrit.cardcrawl.actions.GameActionManager;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
+import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.helpers.CardLibrary;
+import com.megacrit.cardcrawl.helpers.RelicLibrary;
+import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Field;
 import static sts1solver.fast.TurnPlanner.*;
 import sts1solver.Gameplay;
 import sts1solver.drive.Driver;
+import sts1solver.fast.vanilla.BattlePlanner;
+import sts1solver.fast.vanilla.State;
 import sts1solver.mirror.Cloner;
 import sts1solver.mirror.World;
+import sts1solver.scenario.Synthetic;
 import sts1solver.util.Log;
 
 /**
@@ -185,9 +193,209 @@ final class NativeRegressionCheck {
         }
     }
 
+    // Exercise both the compact-planner routing decision and a line longer
+    // than the widest ordinary beam. Replay the returned clicks independently.
+    private void repeatedDraws(String encounter,int hp,boolean compress) throws Exception {
+        Synthetic.Spec spec=new Synthetic.Spec();
+        spec.seed=73405L;
+        spec.encounterKey=encounter;
+        spec.relics=new String[0];
+        spec.deck=new String[]{"Flash of Steel","Flash of Steel"};
+        AbstractPlayer player=ExecutionCheck.room(spec,2);
+        if(compress) {
+            // Twelve live cards. Make room for the draw while keeping
+            // the two attacks at the front of the selection screen.
+            player.hand.addToTop(CardLibrary.getCopy("Purity"));
+            player.hand.addToTop(CardLibrary.getCopy("Backflip"));
+            for(int i=0;i<6;i++) player.hand.addToTop(CardLibrary.getCopy("Wound"));
+            for(int i=0;i<2;i++) player.drawPile.addToTop(CardLibrary.getCopy("Wound"));
+        } else if(encounter==null) {
+            // A full hand still has a free draw slot once Flash is played.
+            player.discardPile.addToTop(player.hand.group.remove(0));
+            for(int i=0;i<9;i++) player.hand.addToTop(CardLibrary.getCopy("Wound"));
+        }
+        AbstractMonster enemy=AbstractDungeon.getMonsters().monsters.get(0);
+        enemy.currentHealth=enemy.maxHealth=hp;
+        int turn=GameActionManager.turn;
+        String start=(String)signature.invoke(null);
+        QuickSession job=ExecutionCheck.fastOnly(World.captureLive(),5000L);
+        while(!job.advance(40L) && !job.paused()) { }
+        ExecutionCheck.numericResult(job,"verified");
+        Solver.Result r=job.result();
+        if(r==null || !r.win || !r.planVerified || r.predictedTurns!=turn || r.endHp()!=spec.maxHealth ||
+                r.potionsUsed!=0)
+            throw new AssertionError("Missing repeated draw win "+job.tacticalCounters());
+        int attacks=(hp+2)/3;
+        if(compress?r.plan.size()<=attacks:r.plan.size()!=attacks)
+            throw new AssertionError("Unexpected repeated draw plan length "+r.plan.size());
+        checkTurns(r,turn,"repeated draws");
+        if(!(Boolean)replay.invoke(null,World.captureLive(),r) || World.anyInstalled() ||
+                Driver.isInstalled() || !start.equals(signature.invoke(null)))
+            throw new AssertionError("Repeated draw replay or restore failed");
+        Log.info("Repeated draws verified enemy="+enemy.id+" hp="+hp+" plays="+r.plan.size());
+    }
+
+    private enum CycleGoal { VICTORY, OPENING_LOOP, LOOP }
+
+    // Natural deals, no fixed line. Check both fast starts and the two
+    // openings that lost a verified victory with an overly long/short pass.
+    private void cycleSetup(boolean watcher,long seed,int hash,int limit,int hp,String... deck) throws Exception {
+        Synthetic.Spec spec=new Synthetic.Spec();
+        if(watcher) {
+            spec.playerClass="com.megacrit.cardcrawl.characters.Watcher";
+            spec.maxHealth=72;
+        }
+        spec.relics=watcher?new String[]{"Bag of Preparation"}:
+                new String[]{"Bag of Marbles","Lantern","Bag of Preparation"};
+        cycleSetup(spec,CycleGoal.VICTORY,seed,hash,limit,hp,deck);
+    }
+
+    // One deal starts with the two draw cards but needs to find Purity.
+    // The other starts with Purity and must draw the block finisher.
+    private void cycleDraws(long seed,int hash,String first,String second,String last,String... relics) throws Exception {
+        Synthetic.Spec spec=new Synthetic.Spec();
+        spec.playerClass="com.megacrit.cardcrawl.characters.Ironclad";
+        spec.relics=relics;
+        cycleSetup(spec,CycleGoal.OPENING_LOOP,seed,hash,8192,80,first,second,"Purity+","Master of Strategy+","Swift Strike",
+                "Good Instincts","Defend_R","Strike_R","Defend_R","Strike_R","Master of Strategy+",
+                "Defend_R","Strike_R","Defend_R",last);
+    }
+
+    private void watcherDraws(long seed,int hash,String first,String second,String last,String... relics) throws Exception {
+        Synthetic.Spec spec=new Synthetic.Spec();
+        spec.playerClass="com.megacrit.cardcrawl.characters.Watcher";
+        spec.maxHealth=72;
+        spec.relics=relics;
+        cycleSetup(spec,CycleGoal.OPENING_LOOP,seed,hash,8192,72,first,second,"Purity+","Master of Strategy+","Swift Strike",
+                "Good Instincts","Defend_P","Strike_P","Defend_P","Strike_P","Master of Strategy+",
+                "Defend_P","Strike_P","Defend_P",last);
+    }
+
+    // The last card in both draw piles is Purity. Spending both draws
+    // to reach it leaves two cards outside the next five-card hand.
+    private void delayedDraws() throws Exception {
+        Synthetic.Spec ironclad=new Synthetic.Spec();
+        ironclad.playerClass="com.megacrit.cardcrawl.characters.Ironclad";
+        ironclad.relics=new String[]{"Bag of Preparation"};
+        cycleSetup(ironclad,CycleGoal.LOOP,14,121987082,8192,50,"Finesse","Body Slam","Purity+",
+                "Master of Strategy+","Swift Strike","Good Instincts","Defend_R","Strike_R","Defend_R",
+                "Strike_R","Master of Strategy+","Defend_R","Strike_R","Defend_R","Finesse");
+        Synthetic.Spec silent=new Synthetic.Spec();
+        silent.playerClass="com.megacrit.cardcrawl.characters.TheSilent";
+        silent.maxHealth=70;
+        silent.relics=new String[]{"Letter Opener","Bag of Preparation"};
+        cycleSetup(silent,CycleGoal.LOOP,14,919492340,8192,47,"Escape Plan","Strike_G","Purity+",
+                "Master of Strategy+","Swift Strike","Good Instincts","Defend_G","Strike_G","Defend_G",
+                "Strike_G","Master of Strategy+","Defend_G","Strike_G","Defend_G","Escape Plan");
+    }
+
+    // No target, discount outcome or action sequence is supplied. The
+    // same budget includes finding the engine and turning it into a win.
+    private void learnedDraws() throws Exception {
+        Synthetic.Spec attacks=new Synthetic.Spec();
+        attacks.playerClass="com.megacrit.cardcrawl.characters.Ironclad";
+        attacks.relics=new String[]{"Bag of Preparation"};
+        cycleSetup(attacks,CycleGoal.OPENING_LOOP,13,2030948402,8192,80,"Pommel Strike","Strike_R",
+                "Purity+","Master of Strategy+","Swift Strike","Good Instincts","Good Instincts",
+                "Madness+","Madness+","Strike_R","Master of Strategy+","Swift Strike",
+                "Strike_R","Defend_R","Pommel Strike");
+        Synthetic.Spec armor=new Synthetic.Spec();
+        armor.playerClass="com.megacrit.cardcrawl.characters.Ironclad";
+        armor.relics=new String[]{"Bag of Preparation"};
+        cycleSetup(armor,CycleGoal.LOOP,13,924321203,8192,80,"Master of Strategy+","Madness+","Madness+",
+                "Body Slam+","Shrug It Off","Shrug It Off","Good Instincts","Swift Strike","Swift Strike",
+                "Swift Strike","Good Instincts","Purity+","Master of Strategy+","Defend_R","Strike_R");
+        Synthetic.Spec refill=new Synthetic.Spec();
+        refill.playerClass="com.megacrit.cardcrawl.characters.TheSilent";
+        refill.maxHealth=70;
+        refill.relics=new String[]{"Sundial","Bag of Preparation"};
+        cycleSetup(refill,CycleGoal.OPENING_LOOP,12,636979061,8192,70,"Expertise+","Panache+","Purity+",
+                "Master of Strategy+","Swift Strike","Good Instincts","Defend_G","Strike_G","Defend_G",
+                "Strike_G","Master of Strategy+","Defend_G","Strike_G","Defend_G","Expertise+");
+    }
+
+    private void cycleSetup(Synthetic.Spec spec,CycleGoal goal,long seed,int hash,int limit,int hp,String... deck) throws Exception {
+        spec.seed=seed;
+        spec.encounterKey="Hexaghost";
+        spec.deck=deck;
+        for(int i=0;i<deck.length;i++) if(deck[i].endsWith("+")) {
+            deck[i]=deck[i].substring(0,deck[i].length()-1);
+            int n=spec.upgradeIndices.length;
+            spec.upgradeIndices=java.util.Arrays.copyOf(spec.upgradeIndices,n+1);
+            spec.upgradeIndices[n]=i;
+        }
+        RelicLibrary.resetForReload();
+        RelicLibrary.initialize();
+        ExecutionCheck.room(spec,7);
+        String start=(String)signature.invoke(null);
+        int turn=GameActionManager.turn;
+        State initial=VanillaSnapshot.forSearch();
+        if(initial.hash()!=hash) throw new AssertionError("Cycle opening changed "+seed+" "+initial.hash());
+        World root=World.captureLive();
+        BattlePlanner planner=new BattlePlanner(initial).searchToLimit();
+        boolean done=planner.advanceTo(limit);
+        // Other benchmark modes compile this class against older frozen
+        // JARs too. Require the new metric only when running this check.
+        int setupSteps=(int)BattlePlanner.class.getMethod("loopSetupSteps").invoke(planner);
+        if(goal!=CycleGoal.VICTORY && (planner.loopWins()==0 || setupSteps<0 || planner.best()==null ||
+                goal==CycleGoal.OPENING_LOOP && planner.best().turn!=turn ||
+                !start.equals(signature.invoke(null)) || VanillaCompare.mismatch(initial)!=null))
+            throw new AssertionError("No automatic loop win "+hash+" "+planner.depthCounters());
+        if(planner.generated()>limit || !done && planner.generated()!=limit ||
+                planner.best()==null || planner.invalid()!=0 || !initial.same(planner.initial()))
+            throw new AssertionError("Cycle setup failed "+seed+" "+planner.depthCounters());
+        Solver.Result r=new VanillaReplay(planner).verify(root,System.currentTimeMillis(),planner.generated());
+        if(r==null || !r.win || !r.planVerified || r.potionsUsed!=0 || r.endHp()+r.postHeal<hp ||
+                r.predictedTurns!=planner.best().turn || World.anyInstalled() || Driver.isInstalled() ||
+                !start.equals(signature.invoke(null)))
+            throw new AssertionError("Cycle setup replay or restore failed "+seed);
+        checkTurns(r,turn,"cycle setup "+seed);
+        Log.info("Cycle setup seed="+seed+" candidates="+planner.generated()+" loops="+planner.confirmedLoops()+" done="+done+
+                " hp="+r.endHp()+" turn="+r.predictedTurns+" initial="+hash+" loopSetupSteps="+setupSteps);
+    }
+
     static void run() throws Exception {
         NativeRegressionCheck test=new NativeRegressionCheck();
         if(Boolean.getBoolean("sts1bench.exactAttrition")) test.exactAttrition();
+        if(!ExecutionCheck.LEGACY) {
+            test.repeatedDraws(null,120,false);
+            test.repeatedDraws(null,120,true);
+            test.repeatedDraws("Hexaghost",600,false);
+            test.cycleSetup(false,2,1947669613,8192,80,"Corruption+","Dark Embrace+","Burning Pact+",
+                    "Strike_R","Dropkick","Swift Strike","Anger","Defend_R","Burning Pact+","Strike_R","Rage",
+                    "Defend_R","Defend_R","Defend_R","Bash","Strike_R","Shrug It Off","True Grit+","Dropkick");
+            test.cycleSetup(true,4,-1009278649,8192,72,"Purity+","Scrawl+","Adaptation+","Defend_P","Strike_P",
+                    "Consecrate","Swift Strike","Strike_P","Strike_P","Strike_P","Defend_P","Defend_P","Defend_P",
+                    "Master of Strategy+","Halt","InnerPeace","Eruption+");
+            test.cycleSetup(true,16,711819422,32768,52,"Adaptation+","Scrawl+","MentalFortress","Halt",
+                    "Defend_P","Swift Strike","Consecrate","Strike_P","Strike_P","Strike_P","Defend_P","InnerPeace","Eruption+");
+            test.cycleSetup(false,6,586616972,32768,55,"Corruption+","Dark Embrace+","True Grit+","Strike_R",
+                    "Dropkick","Swift Strike","Anger","Shrug It Off","Defend_R","True Grit+","Strike_R","Defend_R",
+                    "Defend_R","Shrug It Off","Defend_R","Bash","Dropkick");
+            test.cycleDraws(6,1286365927,"Pommel Strike+","Strike_R","Shrug It Off","Sundial","Bag of Preparation");
+            test.cycleDraws(2,-430823971,"Finesse","Body Slam","Finesse","Bag of Preparation");
+            // Spending the setup pass on permutations of the same Purity
+            // selection used to leave too little work to find the discards.
+            Synthetic.Spec discard=new Synthetic.Spec();
+            discard.playerClass="com.megacrit.cardcrawl.characters.TheSilent";
+            discard.maxHealth=70;
+            discard.relics=new String[]{"Tingsha","Bag of Preparation"};
+            test.cycleSetup(discard,CycleGoal.OPENING_LOOP,7,537620102,8192,70,"Prepared","Reflex+","Purity+","Master of Strategy+",
+                    "Swift Strike","Good Instincts","Defend_G","Strike_G","Defend_G","Strike_G",
+                    "Master of Strategy+","Defend_G","Strike_G","Defend_G","Prepared");
+            // Detect the cycle after a draw, without any of the opening
+            // pass's known pairs. One of the loops builds only block.
+            test.watcherDraws(2,-1084393709,"EmptyMind","Strike_P","CutThroughFate","Sundial","Bag of Preparation");
+            String[] shard={"Sundial","Bag of Preparation","PrismaticShard"};
+            test.watcherDraws(2,778312220,"Sanctity","Body Slam+","Sanctity",shard);
+            test.watcherDraws(2,-1012238147,"Sanctity","Body Slam+","EmptyMind",shard);
+            // The five-card exhaust can destroy the only block finisher.
+            // Keep it even when it starts ahead of the basic cards.
+            test.watcherDraws(12,-265281336,"Sanctity","Body Slam+","Sanctity",shard);
+            test.watcherDraws(13,1750081896,"Sanctity","Body Slam+","Sanctity",shard);
+            test.delayedDraws();
+            test.learnedDraws();
+        }
         test.solve("complex","sentries",3118L,"wzyyZJZM5VrevKTeQxHo84j4kSMQYvs8GTu3wr3XvAA",72,7);
         test.solve("complex","sentries",77213988L,"Bs1FyICLsV5vPT4nsVVJrmgEYBCNiQYfVNXovF0nDZY",68,5);
         test.solve("field","red-boss",77118928L,"tI2fbG9N5DOWd4IVZXymRLFrm1LrWHf7GlcByvKN3jU",57,9);

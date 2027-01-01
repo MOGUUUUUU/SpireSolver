@@ -38,6 +38,9 @@ final class EncounterStrategy {
 
     final boolean enabled;
     private boolean exhaust,poison,multi,stance,block,shiv,discard;
+    private boolean finale,phantasmal;
+
+    boolean doubledFinale() { return finale && phantasmal; }
 
     EncounterStrategy(State root) {
         boolean important=root.live()>1;
@@ -53,6 +56,8 @@ final class EncounterStrategy {
     private void inspect(State s,Pile pile) {
         for(int i=0;i<pile.n;i++) {
             switch(s.card(pile.a[i]).kind) {
+                case CardIndex.GRAND_FINALE: finale=true; break;
+                case CardIndex.PHANTASMAL_KILLER: phantasmal=true; break;
                 case CardIndex.DARK_EMBRACE: case CardIndex.FEEL_NO_PAIN:
                 case CardIndex.SECOND_WIND: case CardIndex.CORRUPTION: exhaust=true; break;
                 case CardIndex.CATALYST: case CardIndex.DEADLY_POISON:

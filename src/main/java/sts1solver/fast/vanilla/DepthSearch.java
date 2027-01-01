@@ -19,6 +19,9 @@ final class DepthSearch {
     private final BattlePlanner guide;
     private final BattlePlanner.Revisit revisit,recall;
     private BattlePlanner opening;
+    private BattlePlanner beltTrial;
+    private int remainingSlots;
+    long beltWork;
     private final State root;
     private final VictoryOrder order;
     private final VictoryBound bound;
@@ -37,7 +40,8 @@ final class DepthSearch {
     boolean done,ceiling,exhausted;
     String failure="";
     long generated,expanded;
-    int invalid,openingWork,openingExpanded;
+    int invalid,openingWork,openingExpanded,openingLoops,openingLoopWins;
+    int openingSetup=Integer.MAX_VALUE;
     long steps,pruned,restored,compressed,backtracks,rounds,parked,reopened;
     final BranchScheduler pending;
     private BranchScheduler.Lane active;
@@ -112,7 +116,8 @@ final class DepthSearch {
                 " · 缓存约 "+(memory.bytes>>20)+"/"+(memory.budget>>20)+" MiB";
     }
     String counters() {
-        return " opening="+openingWork+" handoff="+handoff+" dfs="+generated+" dfsExpanded="+(expanded-openingExpanded)+" backtracks="+backtracks+
+        return " opening="+openingWork+" openingLoops="+openingLoops+" openingLoopWins="+openingLoopWins+
+                " handoff="+handoff+" beltWork="+beltWork+" dfs="+generated+" dfsExpanded="+(expanded-openingExpanded)+" backtracks="+backtracks+
                 " bounded="+pruned+" memoHits="+memory.hits+" memoStores="+memory.writes+
                 " memoDeferred="+memory.deferredHits+" memoDeferredStores="+memory.deferredWrites+
                 " memoDominated="+memory.hpHits+" parked="+parked+" reopened="+reopened+" compressed="+compressed+
@@ -131,6 +136,7 @@ final class DepthSearch {
     private void push(State s,int hash,Path path,int left) {
         if(++top==stack.size()) stack.add(new Frame());
         stack.get(top).open(s,hash,path,left,generated);
+        if(revisit!=null && guide.loops.available()) guide.loops.consider(s,path);
         expanded++;
     }
     private void drop(Edge e) {
@@ -290,12 +296,11 @@ final class DepthSearch {
         if(priced!=null && (!guideDone || guide.guideWin()!=null)) return guide.guideWin();
         return winner;
     }
-    private boolean better(int loss,int price,int used,int gold,int credit,int curses,Result old) {
-        return old==null || order.compare(loss,price,used,gold,0,credit,curses,
-                old.victoryLoss,old.price,old.used,old.goldDelta,0,old.growthHp,old.curses)<0;
-    }
     private boolean better(Result r,Result old) {
-        return better(r.victoryLoss,r.price,r.used,r.goldDelta,r.growthHp,r.curses,old);
+        if(old==null) return true;
+        int comparison=order.compare(r.victoryLoss,r.price,r.used,r.goldDelta,0,r.growthHp,r.curses,
+                old.victoryLoss,old.price,old.used,old.goldDelta,0,old.growthHp,old.curses);
+        return comparison<0 || comparison==0 && r.compareRetained(old)>0;
     }
     private int bucket(int price) {
         if(priced!=null) for(int i=0;i<priced.size();i++) if(priced.get(i).price==price) return i;
@@ -314,7 +319,9 @@ final class DepthSearch {
             Result unrestricted=base;
             for(Result r:priced) {
                 if(better(r,unrestricted)) unrestricted=r;
-                if(base!=null && r.price<base.price && r.growthHp<=base.growthHp &&
+                // A multi-bottle win cannot set an HP floor for its own
+                // subsets. The marginal price decides whether each drink pays.
+                if(base!=null && Integer.bitCount(base.smartSlots)<2 && r.price<base.price && r.growthHp<=base.growthHp &&
                         (r.victoryLoss>base.victoryLoss || r.victoryLoss==base.victoryLoss && r.used>base.used))
                     continue;
                 if(better(r,winner)) winner=r;
@@ -334,6 +341,9 @@ final class DepthSearch {
             expanded+=opening.expanded()-nodes;
             openingExpanded=opening.expanded();
             openingWork=opening.generated();
+            openingLoops=opening.confirmedLoops();
+            if(openingLoops>0) openingSetup=opening.loopSetupSteps();
+            openingLoopWins=opening.loopWins();
             next=opening.guideWin();
             if(finished) opening=null;
         } else {
@@ -344,6 +354,40 @@ final class DepthSearch {
             priorGuide=next;
             accept(next,bucket(next.price));
         }
+        // Only supplement a shared multi-drink choice. When DFS has
+        // already beaten that combination, keep improving its own line
+        // instead of spending the grant on the displaced guide's slots.
+        if(guideDone && next!=null && Integer.bitCount(next.smartSlots)>1 &&
+                winner.smartSlots==next.smartSlots) remainingSlots=next.smartSlots;
+    }
+
+    // The main beam can fill entirely with lines using the same combination.
+    // Try saving each paid bottle once, most expensive first. Each trial is a
+    // plain guide (no nested DFS), sliced and charged against the same grant.
+    private void compareDrinks() {
+        if(beltTrial==null) {
+            int slot=Integer.numberOfTrailingZeros(remainingSlots);
+            for(int i=slot+1;i<root.price.length;i++)
+                if((remainingSlots&(1<<i))!=0 && root.price[i]>root.price[slot]) slot=i;
+            remainingSlots&=~(1<<slot);
+            State trial=root.copy();
+            trial.policy[slot]=-1;
+            trial.price[slot]=0;
+            beltTrial=new BattlePlanner(trial,order);
+        }
+        long before=beltTrial.steps();
+        int nodes=beltTrial.expanded(),work=beltTrial.generated();
+        boolean finished=beltTrial.guideStep();
+        beltWork+=beltTrial.generated()-work;
+        steps+=beltTrial.steps()-before;
+        expanded+=beltTrial.expanded()-nodes;
+        Result next=beltTrial.guideWin();
+        if(next!=null && better(next,winner)) accept(next,bucket(next.price));
+        if(finished) {
+            invalid+=beltTrial.invalid();
+            if(failure.isEmpty()) failure=beltTrial.failure();
+            beltTrial=null;
+        }
     }
     private void win(State s,Path p,Move base,int[] ranks) {
         int gold=guide.goldDelta(s);
@@ -351,7 +395,7 @@ final class DepthSearch {
         int credit=GrowthPolicy.credit(root,s);
         int index=bucket(s.potionPrice);
         Result incumbent=priced==null?winner:index<0?null:priced.get(index);
-        if(!better(loss,s.potionPrice,s.consumed,gold,credit,s.addedCurses(root),incumbent)) return;
+        if(incumbent!=null && !incumbent.beatenBy(s,loss,gold,credit,s.addedCurses(root),false)) return;
         accept(new Result(root,s,new Path(p,ranks==null?base:base.with(ranks)),gold,order),index);
     }
 
@@ -488,7 +532,7 @@ final class DepthSearch {
             for(int i=0;i<16 && !done && guide.work()<limit;i++) {
                 if(!started) {
                     // DFS ranks edges with the current regular beam. Hand off
-                    // exactly after the two independent opening passes (before
+                    // exactly after the independent opening passes (before
                     // that beam changes). Without a dedicated opener, use
                     // the first win or a fixed work cap. JIT speed and slice
                     // boundaries must not choose the order of the deferred FIFO.
@@ -499,7 +543,16 @@ final class DepthSearch {
                     }
                     continue;
                 }
+                if(guide.loops.pending()) {
+                    Result next=guide.loops.advance(winner);
+                    if(next!=winner) accept(next,bucket(next.price));
+                    continue;
+                }
                 if(guideDone && revisit!=null) {
+                    if(beltTrial!=null || remainingSlots!=0) {
+                        compareDrinks();
+                        continue;
+                    }
                     BattlePlanner.Revisit pass=revisit.pending(winner)?revisit:
                             historyReady() && recall.pending(winner)?recall:null;
                     if(pass!=null) {
@@ -532,6 +585,7 @@ final class DepthSearch {
             active=null;
             replay=null;
             opening=null;
+            beltTrial=null;
             if(revisit!=null) { revisit.clear(); recall.clear(); }
             memory.clear();
         }
