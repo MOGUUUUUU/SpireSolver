@@ -1,6 +1,6 @@
 # 尖塔求解 · SpireSolver | 高速 SL 战斗求解器 & 自动出牌
 
-**1.0.4** · [English](#english--spiresolver) · [手动安装](docs/guide.zh-CN.md#安装) · [Manual installation](docs/guide.md#installation) · [Releases](https://github.com/MOGUUUUUU/SpireSolver/releases)
+**1.0.5** · [English](#english--spiresolver) · [手动安装](docs/guide.zh-CN.md#安装) · [Manual installation](docs/guide.md#installation) · [Releases](https://github.com/MOGUUUUUU/SpireSolver/releases)
 
 《杀戮尖塔》一代的单场战斗求解器，支持原版四职业，界面为中文。
 
@@ -10,6 +10,7 @@
 - **局外成长** 可为每种成长单独设置血量预算。
 - **智能用药** 逐瓶设置省血门槛，也可强制使用或禁用。
 - **高速求解** 首条胜局通过复核后即可执行，也可继续搜索更省血的打法。
+- **自动寻找无限** 通过烧牌、过牌和降费尝试启动循环，复核后继续寻找收尾路线。[搜索架构](docs/infinite-search.zh-CN.md)
 - **本地战斗模拟** 用原版引擎重放验证，可自动执行本回合或整场战斗。
 - **卡牌 MOD 支持（测试中）** 检测到受支持的新增卡牌包时，自动切换到兼容模式。
 
@@ -47,6 +48,7 @@ Combat solver for all four original Slay the Spire characters. Chinese UI.
 - **Permanent gains** In Fast mode, set an HP budget for each type of gain.
 - **Potions** Set how much HP each potion should save, require its use or disable it.
 - **Fast search** Use the first verified win or keep searching to save more HP.
+- **Automatic loop search** Explore deck thinning, draw timing and discounts, verify repeatable sequences and look for a finisher. [How it works](docs/guide.md#automatic-loop-search)
 - **Local simulation** The game engine verifies each route. Auto-play one turn or the whole fight.
 - **Card mods (experimental)** Auto mode selects Compatibility mode for supported packs.
 

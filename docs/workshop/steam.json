@@ -1,6 +1,6 @@
 {
   "title": "尖塔求解 · SpireSolver | 高速 SL 战斗求解器 & 自动出牌",
   "visibility": "private",
-  "changeNote": "1.0.4 全面对齐原版行动队列、选牌校验与回合结算顺序：修复自动出牌、延迟消耗、洗牌、静滞返还、召唤类首领战后清理、多能力触发顺序以及选牌防误触与撤回回滚等边缘问题，并补齐长期回归覆盖。\nAligned action queue ordering, selection validation, and turn-boundary settlement with vanilla STS1: fixed autoplay, deferred exhaust/shuffle triggers, Stasis returns, summoner post-combat clearing, power acquisition order, and selection rollback/safety edge cases with expanded regression coverage.",
+  "changeNote": "1.0.5 极速搜索会主动压缩牌组、保留过牌和尝试降费，复核可持续的循环并寻找收尾路线。改进药水选择和重放失败后的恢复。\nFast search now explores deck thinning, draw timing and discounts to start repeatable loops and find a finishing move. Improved potion selection and recovery after replay failures.",
   "tags": ["Utility"]
 }
