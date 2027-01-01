@@ -79,15 +79,19 @@ def verified_jar(run):
     return jar, mod
 
 
-def manual_files(jar):
+def manual_files(jar, version):
     files = {"SpireSolver.jar": jar}
     for name in ("README.md", "docs/guide.md", "docs/guide.zh-CN.md",
                  "docs/images/battle.png", "docs/images/settings.png",
                  "docs/images/potions.png", "docs/images/growth.png"):
         files[name] = (ROOT / name).read_bytes()
-    # Contribution instructions are not part of the install archive.
-    files["README.md"] = re.sub(rb"\]\((CONTRIBUTING[^)]*)\)",
-                                rb"](https://github.com/MOGUUUUUU/SpireSolver/blob/main/\1)", files["README.md"])
+    # Developer docs stay online. Pin links to the code this archive ships.
+    base = f"https://github.com/MOGUUUUUU/SpireSolver/blob/v{version}/".encode()
+    files["README.md"] = re.sub(rb"\]\((CONTRIBUTING[^)]*|docs/infinite-search\.zh-CN\.md)\)",
+                                rb"](" + base + rb"\1)", files["README.md"])
+    for guide in ("docs/guide.md", "docs/guide.zh-CN.md"):
+        files[guide] = re.sub(rb"\]\((infinite-search\.zh-CN\.md|benchmarks/[^)]+)\)",
+                              rb"](" + base + rb"docs/\1)", files[guide])
     return files
 
 
@@ -137,7 +141,7 @@ def workshop_files(jar, mod):
 
 def assemble(run, manual=False):
     jar, mod = verified_jar(run)
-    files = manual_files(jar) if manual else workshop_files(jar, mod)
+    files = manual_files(jar, mod["version"]) if manual else workshop_files(jar, mod)
     location = "SpireSolver.jar" if manual else "workspace/content/SpireSolver.jar"
     files["SpireSolver.jar.sha256"] = f"{sha(jar)}  {location}\n".encode()
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "THIRD-PARTY-NOTICES.zh-CN.md"):
