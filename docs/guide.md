@@ -32,9 +32,24 @@ Changing modes manually discards old routes and paused work. Stop execution and 
 
 Compatibility targets simple custom cards using standard game actions. Combat patches, combat subscribers and unisolated mutable objects can block it. It supports potion directives, pause and resume, and playback of verified wins. After the first verified win, it can spend the remaining time exploring alternatives to save HP or potions. It finishes early if it runs out of candidates. Both modes use the budgets for lost gold and new curses. Card and relic growth allowances and numeric refinement apply only to Fast.
 
+## Automatic loop search
+
+See the [search architecture notes in Chinese](infinite-search.zh-CN.md) for the distance estimate, verification rules and diagnostic counters.
+
+In Fast mode, click **开始搜索** as usual. The planner looks for promising positions during the opening and on later turns. When the active deck shrinks, the hand fills or a card played this turn returns to hand, it can prioritize a short search for a repeatable sequence. It tries legal plays, including exhausting spare cards, drawing and playing powers. Exhausting cards in combat leaves the permanent deck intact.
+
+The planner estimates how many setup decisions remain from the effects it observes in simulated play. It tracks individual copies, including cards that return to hand, draw more cards, thin the deck, refund energy or reduce costs. It can prioritize a line that discounts a reusable draw card and check it again when the card returns. The estimate only guides search. Even a promising line can run out of draws or energy.
+
+Spending every single-use draw card early can leave too many cards outside the next hand. If a quick start fails and saving draw could close the gap, the planner can spend part of the same budget on defending, thinning the deck and drawing after a reshuffle.
+
+The planner can discover a loop without a predefined combo. It checks physical cards, draw and discard piles, costs, stance, powers and relic counters, then tests another rotation for energy and HP loss. With Sundial it compares energy at matching counter values. A loop can deal zero damage. For example, the planner can alternate two copies of Finesse to build block and finish with Body Slam.
+
+Setup, confirmation, repeated plays and finishers share the normal search budget. Complex shuffles or large selection trees can hide a viable loop. If an attempt stalls, the regular search can continue from its saved branches. Time Warp, the Heart’s damage cap and Beat of Death still apply. Execution requires a complete win verified by step-by-step replay in the game engine.
+
 ## Search and execution
 
 - The general planner starts with a short beam search and switches to depth-first search within about half a second. The panel shows depth, pending branches and estimated cache use. Reaching the reward ceiling can end a search early. Turn count does not break ties.
+- Before the first win, the planner explores openings that improve follow-up options. Once it finds a win, it revisits costly turns and earlier decisions. At a net loss of **3 HP or less in normal fights, 8 against elites, or 15 against bosses**, it focuses on saving more HP and potions and improving permanent rewards. This threshold counts actual post-combat healing once, excludes potion prices and lets the search continue.
 - **停止搜索** pauses the search. If the general planner has a winning candidate, it tries to verify it first. Use **继续搜索** to resume from the same position. **暂未找到胜局** means the search has yet to find a win.
 - The general planner makes its first verified win playable immediately. Background search continues and replaces it only after a better route passes replay. Starting playback locks the displayed route and ends refinement.
 - **继续优化** keeps the verified win while looking for a better one. Use it before taking the first action.
@@ -44,7 +59,11 @@ Compatibility targets simple custom cards using standard game actions. Combat pa
 
 ## Potions and growth
 
-Open **药水** to set each bottle to **智能** (smart), **强制** (required) or **禁用** (disabled). In smart mode, use the − / + buttons next to **预期省血** to set the HP value of saving a potion from 0 to 99. Apply changes with **重新搜索**.
+Open **药水** to set each bottle to **智能** (smart), **强制** (required) or **禁用** (disabled). In smart mode, use the − / + buttons next to **预期省血** to set the HP value of saving a potion from 0 to 99.
+
+Editing a potion immediately disables the old route. A running search restarts once, about a second after the last edit. Restore the original settings within that second and the search continues from where it left off if the position is unchanged. If the solver was idle, click **开始搜索** to start or **继续搜索** to resume a paused search after restoring its settings.
+
+Fast mode compares verified wins from the same position that still satisfy the new settings. For example, suppose using both potions prevents all damage and using only Fear Potion costs 5 HP. Distilled Chaos saves just 5 HP, below its default value of 14 HP. With equal rewards, the solver prefers the Fear Potion route of those two. A win without potions may save both.
 
 ![Potion settings](images/potions.png)
 
