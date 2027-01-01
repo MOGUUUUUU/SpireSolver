@@ -102,6 +102,19 @@ public final class NumericCheck {
                 " guardQuality="+quality+NumericProbe.counters());
     }
 
+    // A deliberately rejected replay must stay numeric. ExecutionCheck
+    // covers AUTO fallback. Older numeric JARs predate mode selection.
+    private static QuickSession session(World root,boolean reject) throws Exception {
+        if(reject) {
+            try {
+                Class<?> mode=Class.forName("sts1solver.search.QuickSession$Mode");
+                return QuickSession.class.getConstructor(World.class,long.class,boolean.class,mode)
+                        .newInstance(root,12000L,false,mode.getField("FAST").get(null));
+            } catch(ClassNotFoundException legacy) { /* Numeric only. */ }
+        }
+        return new QuickSession(root,12000L,false);
+    }
+
     private Solver.Result examine(String label,Solver.Result prior,boolean pause,boolean unsupported) throws Exception {
         String before=state();
         World root=World.captureLive();
@@ -115,7 +128,7 @@ public final class NumericCheck {
         NumericProbe.start();
         try {
             NumericProbe.failReplay=mismatch;
-            job=prior==null ? new QuickSession(root,12000L,false)
+            job=prior==null ? session(root,mismatch)
                     : QuickSession.refine(root,12000L,false,5200,prior);
             require(Boolean.TRUE.equals(QuickSession.class.getMethod("numericOnly").invoke(job)),label+" mixed path");
             if(pause) {
@@ -200,7 +213,7 @@ public final class NumericCheck {
     // resume that fork. A refusal on the next frame must leave no plan.
     private void frameReplay(boolean reject) throws Exception {
         String before=state();
-        QuickSession job=new QuickSession(World.captureLive(),12000L,false).background();
+        QuickSession job=session(World.captureLive(),reject).background();
         long end=System.nanoTime()+20000000000L;
         boolean parked=false;
         NumericProbe.start();

@@ -77,6 +77,7 @@ healer-g-envenom	1000000
 heart	1000000
 heart-b-lightning	10000000
 heart-branch	13000000
+heart-finale	1000000
 heart-g-glass	13000000
 heart-g-venom	14000000
 heart-r-fortress	13000000
@@ -85,8 +86,12 @@ heart-turn3	1000000
 heart-w-pressure	15000000
 heart-w-scry	13000000
 hexa-b-frost	1000000
+hexa-chaos	22000000
+hexa-chaos-fear	22000000
+hexa-fear	22000000
 hexa-g-discard	19000000
 hexa-g-skewer	16000000
+hexa-no-potions	30000000
 hexa-r-strength	24000000
 hexa-r-wounds	2000000
 hexa-w-mantra	1000000

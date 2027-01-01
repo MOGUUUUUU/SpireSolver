@@ -116,6 +116,33 @@ public final class LocalGuards {
     static void opening(String id) throws Exception {
         AbstractPlayer p;
         switch(id) {
+        case "hexa-chaos-fear":
+        case "hexa-chaos":
+        case "hexa-fear":
+        case "hexa-no-potions":
+            p=room("TheSilent",20,-4490920859946821181L+16,44,66,"exordium.Hexaghost",
+                    "Ring of the Snake,Paper Crane,HornCleat",
+                    "AscendersBane,Dash,Neutralize+,Defend_G,Survivor,Blade Dance,Defend_G",
+                    "Strike_G,Acrobatics+,Strike_G,PiercingWail,Prepared+,Backflip,Defend_G,Defend_G,Grand Finale,Defend_G,Strike_G,Strike_G",
+                    new DistilledChaosPotion(),new FearPotion());
+            enemy(0).currentHealth=enemy(0).maxHealth=264;
+            if(id.equals("hexa-fear") || id.equals("hexa-no-potions")) PotionPolicy.setMode(0,p.potions.get(0).ID,PotionPolicy.Mode.DISABLED);
+            if(id.equals("hexa-chaos") || id.equals("hexa-no-potions")) PotionPolicy.setMode(1,p.potions.get(1).ID,PotionPolicy.Mode.DISABLED);
+            break;
+        case "heart-finale":
+            p=room("TheSilent",20,-4490920859946821181L+56,74,76,"ending.CorruptHeart",
+                    "Ring of the Snake,Paper Crane,HornCleat,Runic Pyramid,CultistMask,Smiling Mask,Molten Egg 2,"+
+                    "Lantern,Pear,Philosopher's Stone,TheAbacus,Pocketwatch,Centennial Puzzle,Girya,Oddly Smooth Stone",
+                    "AscendersBane,Grand Finale+,Defend_G,Prepared+,Wraith Form v2+,Backflip,Dash",
+                    "Blade Dance,Reflex+,Survivor,Defend_G,Tactician+,Adrenaline,Acrobatics+,Defend_G,"+
+                    "Concentrate,Neutralize+,Defend_G,Burst,Acrobatics+,Phantasmal Killer+,PiercingWail",
+                    new DistilledChaosPotion(),new AncientPotion());
+            p.gold=59;
+            p.energy.energyMaster=p.energy.energy=4;
+            EnergyPanel.totalCount=5; // Lantern only lasts for the opening turn.
+            p.getRelic("Girya").counter=0;
+            PotionPolicy.setMode(0,p.potions.get(0).ID,PotionPolicy.Mode.DISABLED);
+            break;
         case "sphere-turn2":
             opening("sphere");
             State sphere=VanillaCheck.capture();
@@ -838,7 +865,12 @@ public final class LocalGuards {
             suite.check("heart-branch");
             suite.check("book-havoc");
             suite.check("mass-juggernaut");
-            int expected=suite.batch.get(0).isEmpty()?(suite.only.isEmpty()?(split?32:33):1):suite.batch.size();
+            suite.check("hexa-chaos-fear");
+            suite.check("hexa-chaos");
+            suite.check("hexa-fear");
+            suite.check("hexa-no-potions");
+            suite.check("heart-finale");
+            int expected=suite.batch.get(0).isEmpty()?(suite.only.isEmpty()?(split?37:38):1):suite.batch.size();
             if(suite.count!=expected || out.checkError())
                 throw new AssertionError("Incomplete local results for "+suite.only);
             if(suite.selected("heart") || suite.selected("heart-turn3")) witnesses();

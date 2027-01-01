@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 BASELINES = Path(__file__).resolve().parents[1] / "tests" / "guard-baselines.csv"
 ENCOUNTERS = BASELINES.with_name("encounter-guards.tsv")
-GROUPS = {"guards": 9, "native": 9, "local-guards": 33, "encounter-guards": 150}
+GROUPS = {"guards": 9, "native": 9, "local-guards": 38, "encounter-guards": 150}
 BENEFIT_GROUPS = {"local-guards", "encounter-guards"}
 GROWTH = ("maxHpGain", "upgrades", "dagger", "genetic", "bottleDelta")
 FIELDS = ("hp", "postHeal", "resources", "gold", *GROWTH, "turn", "resourceHp", "growthHp")

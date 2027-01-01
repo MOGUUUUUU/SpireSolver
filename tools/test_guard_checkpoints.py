@@ -63,7 +63,7 @@ class CheckpointTests(TestCase):
                 for _ in range(2):
                     batches = cache.resume(work, dict(workers=2), shared, quiet, worker, workers.merge, workers.write)
                     self.assertEqual(len(workers.merge(shared + quiet, batches)), 150)
-                    self.assertEqual(len(guards.read_rows(work / "local-guards.csv")), 33)
+                    self.assertEqual(len(guards.read_rows(work / "local-guards.csv")), 38)
             self.assertCountEqual(calls, list(guards.work_limits()))
 
     def test_fixed_work_never_passes_timed_audit(self):

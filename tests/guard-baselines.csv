@@ -41,6 +41,11 @@ local-guards,self-repair,-0P3ImeQMg7ZCJTSkQnO20_HbIkAXm2T95KqCvO2uyA,50,7,0,0,0,
 local-guards,wish-base,Y6LLRfTjID9cKi_vGIc3yM3tJJF4PGQtuXp_3d9LXtY,50,0,0,25,0,0,0,0,0,1,,,0,2
 local-guards,alchemy,gIHYRbhp10Ey1vQE34r40FpBr3v_frIwg_Vmy8TVIvA,50,0,0,0,0,0,0,0,1,1,,,0,2
 local-guards,thieves,Zp7UgGeidLEUkXKoO1bqJtdB4pBzFCPHX4_9zqBa_LA,50,0,0,51,0,0,0,0,0,1,,,0,-5
+local-guards,hexa-chaos-fear,5zeTuNBq29XelbAbsiteofUELqWEWxd1mkHmNyDcC1c,44,0,1,0,0,0,0,0,-1,12,,,14,0
+local-guards,hexa-chaos,lRa8ldDNdMetl3SBMirmi_LIMdMmemUATnEmi5JBBOY,44,0,1,0,0,0,0,0,-1,12,,,14,0
+local-guards,hexa-fear,CiJ9tyBxxbK_2a8vNqbS1nBZ-2ENydd6etT_MMMF8Dw,39,0,1,0,0,0,0,0,-1,10,,,9,0
+local-guards,hexa-no-potions,QyEBlFcLPISuqSoWAoX4zZQZFSatKk3i0NOOYLqw-sc,29,0,0,0,0,0,0,0,0,13,,,0,0
+local-guards,heart-finale,7G5pNW6Lx-moQVg5JNFa-YU8LmTUku1LrHuNnLO4N9s,70,0,0,0,0,0,0,0,0,6,,,0,0
 native,complex-sentries-3118,wzyyZJZM5VrevKTeQxHo84j4kSMQYvs8GTu3wr3XvAA,72,0,0,0,0,0,0,0,0,7,,,0,0
 native,complex-sentries-77213988,Bs1FyICLsV5vPT4nsVVJrmgEYBCNiQYfVNXovF0nDZY,68,0,0,0,0,0,0,0,0,5,,,0,0
 native,field-red-boss-77118928,tI2fbG9N5DOWd4IVZXymRLFrm1LrWHf7GlcByvKN3jU,57,6,0,0,0,0,0,0,0,9,,,0,0
