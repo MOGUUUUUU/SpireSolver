@@ -307,6 +307,7 @@ final class VanillaReplay implements Solver.LockedChoices,BooleanSupplier {
         result.curses=route.curses;
         result.growthHp=route.growthHp;
         result.verifiedMoves=route.moves;
+        result.verifiedRoute=route;
         result.gains=route.gains;
         result.order=route.order;
         result.netHpLoss=Math.max(0,route.victoryLoss);

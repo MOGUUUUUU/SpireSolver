@@ -842,14 +842,25 @@ public final class Solver {
      * cheaper wins below that floor. Do not reinstate them during publication. */
     static boolean improvesPublished(sts1solver.fast.VictoryOrder order, int loss, int price,
                                      int used, int gold, int growth, int curses, boolean priceConflict, Result old) {
+        return improvesPublished(order,loss,price,used,gold,growth,curses,priceConflict,old,null);
+    }
+
+    static boolean improvesPublished(sts1solver.fast.VictoryOrder order, int loss, int price,
+                                     int used, int gold, int growth, int curses, boolean priceConflict,
+                                     Result old, sts1solver.fast.vanilla.BattlePlanner.Result route) {
         int prior = netValueOf(old);
-        if (order == sts1solver.fast.VictoryOrder.HP_FIRST && growth <= old.growthHp) {
+        // A win carried across a belt edit is an independent alternative.
+        // The new guide's HP floor cannot override the player's SMART prices.
+        if (!old.compareBeltWins && !(old.multipleSmart && price<old.potionHpSpent)
+                && order == sts1solver.fast.VictoryOrder.HP_FIRST && growth <= old.growthHp) {
             if (loss > prior || loss == prior && used > old.potionsUsed) return false;
             if (priceConflict && growth == old.growthHp && price > old.potionHpSpent && loss < prior)
                 return true;
         }
-        return order.compare(loss, price, used, gold, 0, growth, curses, prior, old.potionHpSpent,
-                old.potionsUsed, old.goldDelta, 0, old.growthHp, old.curses) < 0;
+        int comparison=order.compare(loss, price, used, gold, 0, growth, curses, prior, old.potionHpSpent,
+                old.potionsUsed, old.goldDelta, 0, old.growthHp, old.curses);
+        return comparison<0 || comparison==0 && route!=null && old.verifiedRoute!=null &&
+                route.compareRetained(old.verifiedRoute)>0;
     }
 
     /** B171: package-visible so a sliced job (QuickSession) can merge passes the same way. */
@@ -865,7 +876,8 @@ public final class Solver {
         if (result.win && !result.escaped && result2.win && !result2.escaped) {
             if (result.planVerified && "vanilla".equals(result.reason))
                 return improvesPublished(result.order, netValueOf(result), result.potionHpSpent,
-                        result.potionsUsed, result.goldDelta, result.growthHp, result.curses, result.priceConflict, result2);
+                        result.potionsUsed, result.goldDelta, result.growthHp, result.curses, result.priceConflict,
+                        result2, result.verifiedRoute);
             return result.order.compare(netValueOf(result), result.potionHpSpent, result.potionsUsed,
                     result.goldDelta, result.predictedTurns, result.growthHp, result.curses,
                     netValueOf(result2), result2.potionHpSpent, result2.potionsUsed, result2.goldDelta,
@@ -3740,8 +3752,10 @@ public final class Solver {
         public int goldDelta, growthHp, curses;
         // Immutable numerical route for independent valuation after verification.
         List<sts1solver.fast.vanilla.Move> verifiedMoves;
+        sts1solver.fast.vanilla.BattlePlanner.Result verifiedRoute;
         public List<String> gains = Collections.emptyList();
-        boolean priceConflict;
+        boolean priceConflict, compareBeltWins;
+        final boolean multipleSmart;
         public sts1solver.fast.VictoryOrder order = sts1solver.fast.VictoryOrder.HP_FIRST;
         public final int potionsUsed;
         /** Sum of the SMART expectations, kept separate from actual HP loss. */
@@ -3922,6 +3936,7 @@ public final class Solver {
             // like a potion-free one. The plan is the truth: count its potion steps and price them.
             int used = 0;
             int potionHp = 0;
+            int smartSlots=0;
             if (list != null) {
                 for (int i = 0; i < list.size(); i++) {
                     Step step = list.get(i);
@@ -3930,9 +3945,12 @@ public final class Solver {
                     potionHp+=step.passivePrice;
                     if (!step.action.isPotion()) continue;
                     ++used;
-                    potionHp += PotionPolicy.cost(step.action);
+                    int price=PotionPolicy.cost(step.action);
+                    potionHp+=price;
+                    if(price>0 && step.action.potionSlot>=0) smartSlots|=1<<step.action.potionSlot;
                 }
             }
+            this.multipleSmart=Integer.bitCount(smartSlots)>1;
             this.potionsUsed = used;
             this.potionHpSpent = potionHp;
             this.predictedTurns = n3;

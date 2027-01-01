@@ -66,6 +66,40 @@ public final class NativeRoutePreview {
         int original=s.bottles.get(1).hp;
         if(Gameplay.selectPotion(0,"",false,0) || Gameplay.selectPotion(2,"replaced",true,0) || !Gameplay.canExecute())
             throw new AssertionError("Stale menu changed a replacement bottle");
+        // Drive a burst through the actual frame pump. Advance only the
+        // edit deadline, without sleeping or changing the search clock.
+        Field deadline=Gameplay.class.getDeclaredField("potionEditUntil");
+        Field running=Gameplay.class.getDeclaredField("quick");
+        deadline.setAccessible(true);
+        running.setAccessible(true);
+        Gameplay.recompute();
+        Object job=running.get(null);
+        if(job==null || !Gameplay.selectPotion(2,id,false,Mode.DISABLED.ordinal()) ||
+                Gameplay.advanceQuickForTest(40) || !Gameplay.editingPotions() || Gameplay.canExecute() ||
+                Gameplay.previewSummary()!=null || Gameplay.currentPlan()!=null || !Gameplay.route().isEmpty())
+            throw new AssertionError("A disabled route remained available during edits");
+        if(!Gameplay.selectPotion(2,id,false,Mode.SMART.ordinal()) || Gameplay.advanceQuickForTest(40) ||
+                job!=running.get(null)) throw new AssertionError("A burst restarted the search");
+        deadline.setLong(null,1L);
+        Gameplay.advanceQuickForTest(40);
+        if(Gameplay.editingPotions() || Gameplay.searching() && job!=running.get(null))
+            throw new AssertionError("Undo lost the original job");
+        for(int i=0;i<200 && Gameplay.searching();i++) Gameplay.advanceQuickForTest(40);
+        Gameplay.recompute();
+        job=running.get(null);
+        if(!Gameplay.selectPotion(2,id,true,original+1) || Gameplay.advanceQuickForTest(40) ||
+                !Gameplay.selectPotion(2,id,true,original+2) || Gameplay.advanceQuickForTest(40) ||
+                job!=running.get(null)) throw new AssertionError("Intermediate price started a job");
+        deadline.setLong(null,1L);
+        Gameplay.advanceQuickForTest(40);
+        sts1solver.search.QuickSession restarted=(sts1solver.search.QuickSession)running.get(null);
+        if(restarted==null || restarted==job || restarted.verifiedWinner()==null ||
+                restarted.verifiedWinner().potionHpSpent!=original+2)
+            throw new AssertionError("Final edit lost the verified route or its new price");
+        for(int i=0;i<200 && Gameplay.searching();i++) Gameplay.advanceQuickForTest(40);
+        if(!Gameplay.canExecute() || Gameplay.currentPlan().potionsUsed!=0)
+            throw new AssertionError("Exact threshold should keep the bottle after a restart");
+        refresh.invoke(null,System.currentTimeMillis());
         for(int hp:new int[]{11,original}) {
             int value=s.bottles.get(1).hp;
             while(value!=hp) {

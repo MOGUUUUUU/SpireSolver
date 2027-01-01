@@ -332,7 +332,8 @@ public final class BattlePanel {
         s.current=s.search?0:Gameplay.currentStep();
         s.refine=s.won && !r.engineSearch && s.current==0 && r.projected>0;
         if(r!=null) noticeUntil=0;
-        s.notice=now>=noticeUntil?"":changedPolicy+(s.search?"已更新，正在重新搜索":"已更新，请重新搜索");
+        s.notice=Gameplay.editingPotions()?"调整药水中，稍后继续搜索":
+                now>=noticeUntil?"":changedPolicy+(s.search?"已更新，搜索中":s.paused?"已更新，可继续搜索":"已更新，请开始搜索");
         s.noWin=!s.search && r!=null && !s.won;
         s.summary=null; s.outcome=""; s.details=""; s.elapsed="";
         if(s.search) {

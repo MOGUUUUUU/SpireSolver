@@ -435,6 +435,9 @@ public final class QuickSession {
             if(candidate!=null) {
                 if(!eligible(candidate) || retained!=null && !Solver.better(candidate,retained))
                     return stop("mismatch","mismatch","复核结果与所选路线不一致",false);
+                // Later publications must still beat the carried win under
+                // the current prices, even after an intermediate improvement.
+                candidate.compareBeltWins=retained!=null && retained.compareBeltWins;
                 best=candidate;
                 best.totalExpansions=tactics.expanded;
                 best.passes=passes;

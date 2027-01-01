@@ -2,6 +2,11 @@ package sts1solver.search;
 
 import java.util.Collections;
 import sts1solver.fast.VictoryOrder;
+import sts1solver.fast.vanilla.BattlePlanner;
+import sts1solver.fast.vanilla.EnemyCatalog;
+import sts1solver.fast.vanilla.GrowthPolicy;
+import sts1solver.fast.vanilla.State;
+import sts1solver.fast.vanilla.Unit;
 
 /** Exercise the final portfolio merge without launching a game. */
 public final class ObjectiveTest {
@@ -20,9 +25,90 @@ public final class ObjectiveTest {
         if (!ok) throw new AssertionError(reason);
     }
 
-    public static void main(String[] args) {
+    private static Solver.Result beltWin(int hp,Action... actions) throws Exception {
+        java.util.List<Solver.Step> plan=new java.util.ArrayList<>();
+        for(Action a:actions) plan.add(new Solver.Step(a,"test",1,hp,0,0,new int[0],new int[0],new String[0]));
+        java.lang.reflect.Field victory=Solver.Step.class.getDeclaredField("victory");
+        victory.setAccessible(true);
+        victory.setBoolean(plan.get(plan.size()-1),true);
+        Solver.Result r=new Solver.Result(plan,true,44-hp,1,0,0,0L,"vanilla",0,0,
+                Collections.<String>emptyList(),false,0,0,0,0,0,false);
+        r.startHp=44;
+        r.lineFinished=true;
+        return r;
+    }
+
+    private static void beltEdits() throws Exception {
+        Action chaos=Action.potion(0,-1,"精炼混沌","DistilledChaos");
+        Action fear=Action.potion(1,0,"恐惧药水","FearPotion");
+        PotionWins wins=new PotionWins();
+        java.util.Set<String> required=new java.util.LinkedHashSet<>();
+        Solver.Result both=beltWin(44,chaos,fear);
+        Solver.Result one=beltWin(39,fear);
+        wins.remember(both);
+        wins.remember(one);
+        check(Solver.better(one,both) && !Solver.better(both,one),
+                "An initial multi-drink win must not lock in raw HP");
+        Solver.Result saved=wins.best(required);
+        check(saved.endHp()==39 && saved.potionHpSpent==9 && both.potionHpSpent==23,
+                "Five HP cannot justify Distilled Chaos on top of Fear");
+        check(!Solver.improvesPublished(saved.order,0,23,2,0,0,0,true,saved),
+                "A fresh guide cannot bypass the carried route's price threshold");
+        PotionPolicy.setMode(0,chaos.cardId,PotionPolicy.Mode.DISABLED);
+        PotionPolicy.setMode(1,fear.cardId,PotionPolicy.Mode.DISABLED);
+        check(wins.best(required)==null,"Never carry a disabled drink");
+        wins.remember(beltWin(29,Action.endTurn()));
+        PotionPolicy.setMode(1,fear.cardId,PotionPolicy.Mode.SMART);
+        check(wins.best(required).endHp()==39,"Spend Fear for ten HP");
+        wins.remember(beltWin(30,Action.endTurn()));
+        check(wins.best(required).endHp()==30,"Save Fear for nine HP");
+        PotionPolicy.setMode(0,chaos.cardId,PotionPolicy.Mode.FORCE);
+        PotionPolicy.require(required,0,chaos.cardId,PotionPolicy.Mode.FORCE);
+        Solver.Result forced=wins.best(required);
+        check(forced.endHp()==44 && forced.potionHpSpent==9 && both.potionHpSpent==23,
+                "Force the exact slot and reprice without modifying the old result");
+        PotionPolicy.setMode(0,chaos.cardId,PotionPolicy.Mode.SMART);
+        required.clear();
+        PotionPolicy.setExpectedHp(0,chaos.cardId,4);
+        check(wins.best(required).endHp()==44,"Spend both after lowering the expectation");
+    }
+
+    private static void retainedTie() throws Exception {
+        State s=new State();
+        s.player.hp=s.player.maxHp=44;
+        Unit u=new Unit(1);
+        u.id=u.species="Cultist";
+        u.enemy=new int[]{EnemyCatalog.CULTIST,100};
+        u.attack=100;
+        u.intent="ATTACK";
+        u.nextMove=1;
+        u.moves.add(1);
+        s.enemies=new Unit[]{u};
+        s.hand.add(s.create("Strike_R",false));
+        s.hand.add(s.create("LessonLearned",false));
+        s.vars.put("card.lessons",1);
+        s.growth=s.growth.with(GrowthPolicy.Source.LESSON.key(false),0);
+        BattlePlanner planner=new BattlePlanner(s).searchToLimit();
+        planner.advanceTo(2);
+        Solver.Result old=beltWin(44,Action.endTurn());
+        old.verifiedRoute=planner.best();
+        check(old.verifiedRoute!=null && old.verifiedRoute.moves.get(0).slot==0,"Initial strike");
+        planner.advanceTo(10000);
+        Solver.Result learned=beltWin(44,Action.endTurn());
+        learned.verifiedRoute=planner.best();
+        check(learned.verifiedRoute.growthHp==0 && learned.verifiedRoute.moves.get(0).slot==1,
+                "Keep a permanent upgrade even at zero assigned price");
+        check(Solver.improvesPublished(old.order,0,0,0,0,0,0,false,old,learned.verifiedRoute),
+                "Offer the improved line for replay");
+        old.planVerified=learned.planVerified=true;
+        check(Solver.better(learned,old) && !Solver.better(old,learned),"Preserve the replayed upgrade");
+    }
+
+    public static void main(String[] args) throws Exception {
         // No settings file should influence a synthetic bottle.
         System.setProperty("user.home", new java.io.File("build", java.util.UUID.randomUUID().toString()).getAbsolutePath());
+        beltEdits();
+        retainedTie();
         check(CombatObjective.compare(true, false, 70, 3, 20, false, false, 0, 0, 1) < 0,
                 "Victory beats a partial line");
         check(CombatObjective.compare(true, true, -1, 0, 1, true, false, 4, 2, 4) > 0,

@@ -33,6 +33,7 @@ import sts1solver.search.PlanCache;
 import sts1solver.search.QuickSession;
 import sts1solver.search.QuickSession.Mode;
 import sts1solver.search.PotionPolicy;
+import sts1solver.search.PotionWins;
 import sts1solver.search.PostCombatHealing;
 import sts1solver.search.Solver;
 import sts1solver.search.ReplayEquivalence;
@@ -71,7 +72,8 @@ public final class Gameplay {
     public static boolean executing() { return autopilot || autoplayArmed || stepTarget > step; }
     public static boolean awaitingSettlement() { return pending != null && !executing(); }
     public static boolean searching() { return quick != null || deep != null || solveQueued; }
-    public static boolean canResumeSearch() { return parked != null; }
+    public static boolean canResumeSearch() { return parked != null && PotionPolicy.cacheTag().equals(parkedPolicy); }
+    public static boolean editingPotions() { return quick!=null && potionEditUntil!=0; }
     public static boolean showBattlePanel() { return inRoomCombat() && !pauseMenuUp(); }
     public static String battleStatus() { return status == null || "idle".equals(status) ? "" : status; }
     // Failed jobs clear the executable plan. Keep only their display data, never
@@ -200,6 +202,7 @@ public final class Gameplay {
     public static void stopSearch() {
         if (!searching()) return;
         disarmExecution();
+        potionEditUntil=0;
         quickRestartRequested = false;
         solveQueued = false;
         if (quick != null) stopQuickSolve();
@@ -215,6 +218,9 @@ public final class Gameplay {
     }
 
     private static String rootBelt;
+    private static final PotionWins potionWins=new PotionWins();
+    private static long potionEditUntil;
+    private static boolean beltEdited;
     private static sts1solver.fast.vanilla.GrowthPolicy rootGrowth;
     private static AbstractPlayer rootPlayer;
     private static boolean sameSearchPolicy() {
@@ -225,7 +231,12 @@ public final class Gameplay {
     private static void rememberRoot(String digest) {
         lastFailure=null;
         executablePlan = null;
-        routeRoot = position(digest);
+        String next=position(digest);
+        if(rootPlayer!=AbstractDungeon.player || !next.equals(routeRoot) || rootGrowth!=CombatObjective.growth()) {
+            potionWins.clear();
+            beltEdited=false;
+        }
+        routeRoot = next;
         rootMode=mode;
         rootPlayer=AbstractDungeon.player;
         rootBelt=PotionPolicy.cacheTag();
@@ -560,6 +571,7 @@ public final class Gameplay {
     private static int previewAfterMs = 0;
     private static int openingHp = -1, openingEnergy = -1;
     public static RouteMetrics previewSummary() {
+        if(editingPotions()) return null;
         if (previewMetrics != null) return previewMetrics;
         sts1solver.fast.TurnPlanner.Estimate estimate=quick==null?null:quick.estimate();
         if(estimate==null) return null;
@@ -767,6 +779,7 @@ public final class Gameplay {
         String numericMessage = deep.diagnostic();
         long elapsed = now() - deepStartedAt;
         if (r != null) {
+            if(r.win && r.projected==0 && job.numericOnly()) r.projected=job.passNodes();
             r.searchMillis = job.measuredMs();
             r.searchWork = deep.workNodes();
         }
@@ -1643,6 +1656,21 @@ public final class Gameplay {
      * separate job and it stores under the key it started with.
      */
     private static void afterPolicyChange(String policy) {
+        potionWins.clear();
+        beltEdited=false;
+        potionEditUntil=0;
+        invalidatePolicyPlan();
+        Gameplay.releaseParked("search policy changed");
+        if (quick != null) {
+            quickRestartRequested = true;
+            Gameplay.stopQuickSolve();
+        } else {
+            status = policy + "已更新，请重新搜索";
+            Hud.set(lines());
+        }
+    }
+
+    private static void invalidatePolicyPlan() {
         smartPlan=executablePlan=null;
         refinable=null;
         refinementPlayer=null;
@@ -1653,14 +1681,6 @@ public final class Gameplay {
         clearPreview();
         clearTierViews();
         Hud.markStep(-1, -1, false);
-        Gameplay.releaseParked("search policy changed");
-        if (quick != null) {
-            quickRestartRequested = true;
-            Gameplay.stopQuickSolve();
-        } else {
-            status = policy + "已更新，请重新搜索";
-            Hud.set(lines());
-        }
     }
 
     /** Only copy display data. The menu must never retain a live bottle.
@@ -1698,7 +1718,14 @@ public final class Gameplay {
             if (value < 0 || value >= modes.length || modes[value] == current.mode) return false;
             PotionPolicy.setMode(slot, current.id, modes[value]);
         }
-        afterPolicyChange("药水策略");
+        // All clicks take effect immediately for execution. Hold the old job
+        // between slices until the last edit, so undoing it costs no progress.
+        if(estimate && sts1solver.search.DeathSaves.FAIRY_POTION.equals(id)) potionWins.forgetFairyUses();
+        invalidatePolicyPlan();
+        beltEdited=true;
+        if(quick!=null) potionEditUntil=now()+1000L;
+        status=quick==null?"药水策略已更新，请开始搜索":"调整药水中，稍后继续搜索";
+        Hud.set(lines());
         return true;
     }
 
@@ -1783,6 +1810,8 @@ public final class Gameplay {
             return;
         }
         rememberRoot(digest);
+        boolean compareBelt=beltEdited;
+        beltEdited=false;
         RenderState.Snap render = RenderState.capture();
         ViewState view = ViewState.capture();
         // m00448 (user m00448 #1): a stopped job on the SAME board is continued, not re-searched --
@@ -1814,6 +1843,18 @@ public final class Gameplay {
         }
         lastSolveDigest = stableNow;
         String cacheKey = battleCacheKey(digest);
+        if(compareBelt && retained==null && cacheKey!=null) {
+            // A previous answer cached for this exact setting can itself
+            // lose to a route found while a different bottle was disabled.
+            PlanCache.Run cached=PlanCache.getRun(cacheKey);
+            if(cached!=null && cacheFits(cached.smart,true)) potionWins.remember(cached.smart);
+            Solver.Result alternative=potionWins.best();
+            if(cacheFits(alternative,true)) {
+                retained=alternative;
+                Log.info("potion policy: retained verified win hp="+retained.endHp()+" postHeal="+retained.postHeal
+                        +" resources="+retained.potionsUsed+" price="+retained.potionHpSpent);
+            }
+        }
         // B227 (user m01039/m01077): a save-scum gets back the tier table the run had -- on every
         // press for as long as the player does not ask for a new search. 重算 removes the entry, and a
         // SECOND 计算 on the same board consumes it (that press is the recompute request). A save-scum
@@ -1846,6 +1887,7 @@ public final class Gameplay {
                 + " shownOnce=" + shownOnce + " accepted=" + (run != null));
         if (run != null) {
             Gameplay.restoreTierViews(run);
+            potionWins.remember(run.smart);
             smartPlan = run.smart;
             showPlan(run.smart);
             automation.solved();
@@ -1990,6 +2032,7 @@ public final class Gameplay {
         }
         long tickStart = System.nanoTime();
         if (!Gameplay.inFight()) {
+            potionEditUntil=0;
             World.forceRestore();
             quick = null;
             sts1solver.ui.FrameStats.finishSearch();
@@ -1999,6 +2042,17 @@ public final class Gameplay {
             status = "战斗已结束，计算取消";
             Hud.set(lines());
             return;
+        }
+        if(potionEditUntil!=0) {
+            if(now()<potionEditUntil) return;
+            potionEditUntil=0;
+            if(sameSearchPolicy() && routeRoot!=null && routeRoot.equals(livePosition())) {
+                beltEdited=false;
+                Log.info("potion policy: restored original settings, continuing search");
+            } else {
+                quickRestartRequested=true;
+                stopQuickSolve();
+            }
         }
         boolean done;
         long phaseStart = System.nanoTime();
@@ -2066,7 +2120,7 @@ public final class Gameplay {
      * Rebuild the rows once per publication, not on every background slice. */
     private static void refreshPreview(long elapsed) {
         sts1solver.search.QuickSession job=quick!=null?quick:deep;
-        if(job==null || elapsed<previewAfterMs || quickRestartRequested) return;
+        if(job==null || elapsed<previewAfterMs || quickRestartRequested || editingPotions()) return;
         Solver.Result verified=job.verifiedWinner();
         if(verified==null || verified==previewReplay) return;
         if(!quickIsReplan && (!sameSearchPolicy() || !automation.matches(livePosition()))) {
@@ -2074,6 +2128,7 @@ public final class Gameplay {
             job.requestStop();
             return;
         }
+        if(!quickIsReplan) potionWins.remember(verified);
         previewMetrics=RouteMetrics.replay(verified);
         previewReplay=verified;
         buildRoute(verified,previewRoute);
@@ -2432,6 +2487,8 @@ public final class Gameplay {
         World.forceRestore();
         if (quickRestartRequested) {
             quickRestartRequested = false;
+            quickIsReplan=false;
+            quickReason=null;
             Gameplay.releaseParked("a restart was requested");
             startQuickSolve(armForRestart);
             return;
@@ -2521,6 +2578,7 @@ public final class Gameplay {
             return;
         }
         if (job!=null && r.win && r.planVerified) {
+            if(!quickIsReplan) potionWins.remember(r);
             rememberRefinement(job,key);
         }
         boolean wasReplan = quickIsReplan;
@@ -3259,6 +3317,9 @@ public final class Gameplay {
     }
 
     public static void reset() {
+        potionWins.clear();
+        beltEdited=false;
+        potionEditUntil=0;
         rootPlayer=null;
         rootGrowth=null;
         rootBelt=null;
